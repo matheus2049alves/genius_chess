@@ -11,6 +11,7 @@ import chess
 import chess.pgn
 
 from app.db.database import get_db
+from app.services.crushing_lines import load_crushing_position_keys
 from app.services.engine import ChessEngine, compute_win_pct_loss
 from app.services.lichess_explorer import (
     LichessExplorerClient,
@@ -22,6 +23,7 @@ from app.services.opening_catalog import (
     list_opening_catalog,
     seed_opening_catalog,
 )
+from app.services.opening_systems import classify_player_opening_system
 from app.services.pgn_parser import normalize_fen_key
 from app.services.practical_score import choose_practical_move, smoothed_user_win_pct
 from app.services.weakness_report import (
@@ -34,6 +36,9 @@ from app.services.weakness_report import (
     to_user_pov,
 )
 
+MIN_FULL_SAMPLE = 5
+MIN_SMALL_SAMPLE = 3
+CATASTROPHIC_CP_LOSS = 300
 MIN_GAMES_LEVEL3 = 10
 LEVEL3_MAX_SCORE_PCT = 45.0
 LEVEL3_MAX_EXIT_EVAL_CP = -40.0
@@ -70,6 +75,11 @@ class MoveAdjustmentRecommendation:
     practical_move_freq_pct: float | None = None
     engine_best_san: str | None = None
     used_practical_override: bool = False
+    is_small_sample: bool = False
+    is_catastrophic_single: bool = False
+    sample_badge: str | None = None
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +98,12 @@ class SiblingVariantRecommendation:
     practical_win_pct: float | None = None
     practical_sample_count: int | None = None
     practical_rating_band: str | None = None
+    current_shrunk_score_pct: float | None = None
+    estimated_gain_pct: float | None = None
+    is_small_sample: bool = False
+    sample_badge: str | None = None
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -275,14 +291,34 @@ async def build_opening_recommendations(
                 FROM game_moves m
                 JOIN games g ON g.id = m.game_id
                 WHERE {' AND '.join(conditions)}
-                  AND m.ply <= 4
+                  AND m.ply <= 6
                 ORDER BY g.id ASC, m.ply ASC
                 """,
                 params,
             )
         ).fetchall()
 
-    # ── Nível 1: Ajuste de lance (menor atrito) ──
+        crushing_keys = await load_crushing_position_keys(db)
+
+    # ── Prefixos mais jogados por jogo, por (eco, user_color) e por (system_slug, user_color) ──
+    game_prefixes: dict[int, tuple[str, str, list[str]]] = {}
+    for row in prefix_rows:
+        gid = int(row["game_id"])
+        eco = str(row["eco"]) if row["eco"] else "N/A"
+        uc = str(row["user_color"])
+        entry = game_prefixes.setdefault(gid, (eco, uc, []))
+        entry[2].append(str(row["played_uci"]))
+
+    prefix_counts: dict[tuple[str, str], Counter[tuple[str, ...]]] = defaultdict(Counter)
+    system_prefix_counts: dict[tuple[str, str], Counter[tuple[str, ...]]] = defaultdict(Counter)
+    for eco, uc, moves in game_prefixes.values():
+        if moves:
+            pref = tuple(moves[:4])
+            prefix_counts[(eco, uc)][pref] += 1
+            sys_p = classify_player_opening_system(uc, moves, eco=eco)
+            system_prefix_counts[(sys_p.slug, uc)][pref] += 1
+
+    # ── Nível 1: Ajuste de lance (menor atrito, deduplicado de crushing_lines) ──
     grouped_l1: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in opening_moves_rows:
         fen_before = str(row["fen_before"])
@@ -291,6 +327,8 @@ async def build_opening_recommendations(
         except ValueError:
             fen_key = " ".join(fen_before.split(" ")[:4])
         user_color = str(row["user_color"])
+        if (user_color, fen_key) in crushing_keys:
+            continue
         played_uci = str(row["played_uci"])
         best_uci = str(row["best_uci"])
         cp_loss = int(row["cp_loss"])
@@ -330,24 +368,51 @@ async def build_opening_recommendations(
         avg_loss = round(sum(losses) / occurrences, 1)
         avg_wp_loss = round(sum(wp_losses) / occurrences, 1)
         max_loss = max(losses)
-        if not ((occurrences >= 2 and avg_loss >= 60.0) or (occurrences == 1 and avg_loss >= 120.0)):
+
+        # Guarda de amostra aprovada:
+        # n >= 5: plena | 3 <= n <= 4: selo amostra pequena | n <= 2: só se erro catastrófico (>= 300 cp)
+        is_small_sample = False
+        is_catastrophic_single = False
+        sample_badge: str | None = None
+        tier = 0
+        if occurrences >= MIN_FULL_SAMPLE and avg_loss >= 60.0:
+            tier = 2
+        elif MIN_SMALL_SAMPLE <= occurrences < MIN_FULL_SAMPLE and avg_loss >= 60.0:
+            is_small_sample = True
+            sample_badge = f"amostra pequena · n={occurrences}"
+            tier = 1
+        elif occurrences < MIN_SMALL_SAMPLE and max_loss >= CATASTROPHIC_CP_LOSS:
+            is_small_sample = True
+            is_catastrophic_single = True
+            sample_badge = "erro grave único"
+            tier = 0
+        else:
             continue
+
         best_uci = str(bucket["best_counter"].most_common(1)[0][0])
         played_san = _uci_to_san(bucket["fen_before"], bucket["played_uci"])
         best_san = _uci_to_san(bucket["fen_before"], best_uci)
+        primary_gid = int(bucket["primary_game_id"])
         primary_ply = int(bucket["primary_ply"])
         move_number = (primary_ply + 1) // 2
         is_tactical = (
             ("x" in best_san or "+" in best_san or "#" in best_san) and avg_loss >= 140.0
         )
-        freq_txt = (
-            f"recorrente em {occurrences} partidas"
-            if occurrences >= 2
-            else "erro precoce grave em 1 partida"
+        early_uci = game_prefixes.get(primary_gid, ("", "", []))[2]
+        sys_obj = classify_player_opening_system(
+            bucket["user_color"],
+            early_uci,
+            eco=bucket["eco"],
+            opening_name=bucket["opening_name"],
         )
-        eco_txt = bucket["eco"] or "N/A"
+        if is_catastrophic_single:
+            freq_txt = f"erro grave único ({max_loss} cp)"
+        elif is_small_sample:
+            freq_txt = f"amostra pequena ({occurrences} partidas)"
+        else:
+            freq_txt = f"recorrente em {occurrences} partidas"
         rationale = (
-            f"Mantenha a abertura ({eco_txt}) e troque {played_san} por {best_san}: "
+            f"Em {sys_obj.name}, troque {played_san} por {best_san}: "
             f"{freq_txt}, perda média de {avg_wp_loss:.1f}% de chance de vitória ({avg_loss:.0f} cp)."
         )
         rec = MoveAdjustmentRecommendation(
@@ -367,11 +432,16 @@ async def build_opening_recommendations(
             rationale=rationale,
             move_number=move_number,
             avg_win_pct_loss=avg_wp_loss,
-            primary_game_id=int(bucket["primary_game_id"]),
+            primary_game_id=primary_gid,
             primary_ply=primary_ply,
             is_tactical_punishment=is_tactical,
+            is_small_sample=is_small_sample,
+            is_catastrophic_single=is_catastrophic_single,
+            sample_badge=sample_badge,
+            system_slug=sys_obj.slug,
+            system_name=sys_obj.name,
         )
-        priority = (1 if occurrences >= 2 else 0, avg_wp_loss * occurrences)
+        priority = (tier, avg_wp_loss * occurrences)
         l1_candidates.append((priority, rec))
 
     l1_candidates.sort(key=lambda item: (-item[0][0], -item[0][1], item[1].played_uci))
@@ -488,42 +558,48 @@ async def build_opening_recommendations(
                     practical_move_freq_pct=practical_move_freq_pct,
                     engine_best_san=engine_best_san,
                     used_practical_override=used_practical_override,
+                    is_small_sample=r.is_small_sample,
+                    is_catastrophic_single=r.is_catastrophic_single,
+                    sample_badge=r.sample_badge,
+                    system_slug=r.system_slug,
+                    system_name=r.system_name,
                 )
             )
 
-    # ── Prefixos mais jogados por (eco, user_color) ──
-    game_prefixes: dict[int, tuple[str, str, list[str]]] = {}
-    for row in prefix_rows:
-        gid = int(row["game_id"])
-        eco = str(row["eco"]) if row["eco"] else "N/A"
-        uc = str(row["user_color"])
-        entry = game_prefixes.setdefault(gid, (eco, uc, []))
-        entry[2].append(str(row["played_uci"]))
-
-    prefix_counts: dict[tuple[str, str], Counter[tuple[str, ...]]] = defaultdict(Counter)
-    for eco, uc, moves in game_prefixes.values():
-        if moves:
-            prefix_counts[(eco, uc)][tuple(moves[:4])] += 1
-
-    # ── Nível 2: Transposição / Variante irmã (atrito médio) ──
+    # ── Nível 2: Transposição / Variante irmã (guarda de amostra >= 3 + shrinkage + sinal correto) ──
     weak_ecos = [
         stat
         for stat in report.opening.by_eco
-        if stat.games_count >= 2
+        if stat.games_count >= MIN_SMALL_SAMPLE
         and (
-            stat.score_pct < 50.0
+            (stat.shrunk_score_pct if stat.shrunk_score_pct is not None else stat.score_pct) < 50.0
             or (stat.avg_exit_eval_cp is not None and stat.avg_exit_eval_cp < -25.0)
             or stat.early_mistakes_per_game >= 0.75
         )
     ]
 
-    l2_candidates: list[tuple[tuple[int, int, float], SiblingVariantRecommendation]] = []
+    l2_candidates: list[tuple[tuple[int, int, int, float], SiblingVariantRecommendation]] = []
     seen_l2_catalog_ids: set[int] = set()
     for stat in weak_ecos:
-        counter = prefix_counts.get((stat.eco, stat.user_color))
+        counter = prefix_counts.get((stat.eco, stat.user_color)) or (
+            system_prefix_counts.get((stat.system_slug, stat.user_color))
+            if stat.system_slug
+            else None
+        )
         if not counter:
             continue
         common_prefix = counter.most_common(1)[0][0]
+        is_small = stat.games_count < MIN_FULL_SAMPLE
+        badge = f"amostra pequena · n={stat.games_count}" if is_small else None
+        shrunk_pct = (
+            stat.shrunk_score_pct if stat.shrunk_score_pct is not None else stat.score_pct
+        )
+        sys_obj = classify_player_opening_system(
+            stat.user_color,
+            common_prefix,
+            eco=stat.eco,
+            opening_name=stat.opening_name,
+        )
         matching_options: list[tuple[tuple[int, int], OpeningCatalogItem, int]] = []
         for item in catalog:
             if item.side != stat.user_color or item.eco == stat.eco:
@@ -544,12 +620,13 @@ async def build_opening_recommendations(
             prefix_san = _prefix_uci_to_san(prefix_tokens)
             rationale = (
                 f"Reaproveita {shared} meio(s)-lance(s) já jogados ({prefix_san}) em "
-                f"{stat.eco} ({stat.score_pct:.1f}% em {stat.games_count} jogos), "
-                f"com perfil {', '.join(item.style_tags)} e complexidade {item.complexity}."
+                f"{sys_obj.name} ({stat.score_pct:.1f}% bruto / {shrunk_pct:.1f}% ajustado "
+                f"em {stat.games_count} jogos), com perfil {', '.join(item.style_tags)} "
+                f"e complexidade {item.complexity}."
             )
             l2_candidates.append(
                 (
-                    (shared, fit, -stat.score_pct),
+                    (1 if not is_small else 0, shared, fit, -shrunk_pct),
                     SiblingVariantRecommendation(
                         current_eco=stat.eco,
                         current_opening_name=stat.opening_name,
@@ -562,17 +639,24 @@ async def build_opening_recommendations(
                         suggested=item,
                         style_match_score=fit,
                         rationale=rationale,
+                        current_shrunk_score_pct=shrunk_pct,
+                        is_small_sample=is_small,
+                        sample_badge=badge,
+                        system_slug=sys_obj.slug,
+                        system_name=sys_obj.name,
                     ),
                 )
             )
 
-    l2_candidates.sort(key=lambda x: (-x[0][0], -x[0][1], -x[0][2]))
-    level2_raw = [rec for _, rec in l2_candidates[:limit_per_level]]
+    l2_candidates.sort(key=lambda x: (-x[0][0], -x[0][1], -x[0][2], -x[0][3]))
     level2: list[SiblingVariantRecommendation] = []
-    for rec in level2_raw:
+    for _, rec in l2_candidates:
+        if len(level2) >= limit_per_level:
+            break
         p_win: float | None = None
         p_cnt: int | None = None
         p_band: str | None = None
+        estimated_gain: float | None = None
         if explorer_client is not None:
             exp_l2 = await explorer_client.get_position(
                 db_path=db_path,
@@ -592,6 +676,16 @@ async def build_opening_recommendations(
                     p_win = round(((wins_sum + 0.5 * draws_sum + 2.0) / (tot_sum + 4.0)) * 100.0, 1)
                     p_cnt = tot_sum
                     p_band = exp_l2.rating_band
+                    base_score = (
+                        rec.current_shrunk_score_pct
+                        if rec.current_shrunk_score_pct is not None
+                        else rec.current_score_pct
+                    )
+                    # Sinal correto: variante_sugerida - score_atual_ajustado
+                    estimated_gain = round(p_win - base_score, 1)
+                    # Não recomenda variante pior ou igual à abertura atual
+                    if estimated_gain <= 0.0:
+                        continue
         level2.append(
             SiblingVariantRecommendation(
                 current_eco=rec.current_eco,
@@ -608,6 +702,12 @@ async def build_opening_recommendations(
                 practical_win_pct=p_win,
                 practical_sample_count=p_cnt,
                 practical_rating_band=p_band,
+                current_shrunk_score_pct=rec.current_shrunk_score_pct,
+                estimated_gain_pct=estimated_gain,
+                is_small_sample=rec.is_small_sample,
+                sample_badge=rec.sample_badge,
+                system_slug=rec.system_slug,
+                system_name=rec.system_name,
             )
         )
 

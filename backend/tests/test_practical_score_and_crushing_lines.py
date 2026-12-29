@@ -77,29 +77,31 @@ async def test_recommendations_use_explorer_applies_practical_override(tmp_path:
     fk = normalize_fen_key(board)
 
     async with get_db(db_path) as db:
-        cur = await db.execute(
-            """
-            INSERT INTO games (
-                source, external_id, pgn_raw, white, black, user_color,
-                time_class, result, eco, opening_name, played_at, analysis_status, analyzed_at
-            ) VALUES (
-                'chesscom', 'p1',
-                '[WhiteElo "1550"]\n[BlackElo "1550"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. a3',
-                'Drunk_Magnus77', 'Opp', 'white', 'rapid', '0-1',
-                'C50', 'Italian Game', '2026-12-25T12:00:00Z', 'done', '2026-12-25T12:05:00Z'
+        for i in range(3):
+            cur = await db.execute(
+                """
+                INSERT INTO games (
+                    source, external_id, pgn_raw, white, black, user_color,
+                    time_class, result, eco, opening_name, played_at, analysis_status, analyzed_at
+                ) VALUES (
+                    'chesscom', ?,
+                    '[WhiteElo "1550"]\n[BlackElo "1550"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. a3',
+                    'Drunk_Magnus77', 'Opp', 'white', 'rapid', '0-1',
+                    'C50', 'Italian Game', '2026-12-25T12:00:00Z', 'done', '2026-12-25T12:05:00Z'
+                )
+                """,
+                (f"p{i}",),
             )
-            """
-        )
-        gid = int(cur.lastrowid)
-        await db.execute(
-            """
-            INSERT INTO game_moves (
-                game_id, ply, phase, fen_before, played_uci, best_uci,
-                eval_before_cp, eval_after_cp, cp_loss, is_user_move
-            ) VALUES (?, 7, 'opening', ?, 'a2a3', 'c2c3', 35, -135, 170, 1)
-            """,
-            (gid, board.fen()),
-        )
+            gid = int(cur.lastrowid)
+            await db.execute(
+                """
+                INSERT INTO game_moves (
+                    game_id, ply, phase, fen_before, played_uci, best_uci,
+                    eval_before_cp, eval_after_cp, cp_loss, is_user_move
+                ) VALUES (?, 7, 'opening', ?, 'a2a3', 'c2c3', 35, -135, 170, 1)
+                """,
+                (gid, board.fen()),
+            )
         await db.commit()
 
     def handler(request: httpx.Request) -> httpx.Response:

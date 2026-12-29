@@ -55,12 +55,33 @@ class ReviewDrillItemResponse(BaseModel):
     occurrences_count: int = 1
 
 
+class OpeningTrailReviewSummaryResponse(BaseModel):
+    review_item_id: int
+    opening_id: int
+    opening_name: str
+    side: str
+    section_id: int
+    section_order: int
+    section_title: str
+    due_at: str
+    due_label: str
+    interval_days: int
+    streak: int
+    last_score: int | None = None
+    last_total: int | None = None
+    last_passed: bool | None = None
+    missed_moves_san: list[str] = Field(default_factory=list)
+    needs_relearn: bool = False
+    repeated_missed_san: list[str] = Field(default_factory=list)
+
+
 class DailySessionResponse(BaseModel):
     daily_goal: int
     active_due_count: int
     backlog_new_count: int
     items: list[ReviewDrillItemResponse]
     recent_ingame_credits: int = 0
+    opening_trail_reviews: list[OpeningTrailReviewSummaryResponse] = Field(default_factory=list)
 
 
 class ReviewMoveCheckRequest(BaseModel):
@@ -85,6 +106,7 @@ class FocusDrillRequest(BaseModel):
     ply: int | None = None
     repertoire_line_id: int | None = None
     crushing_line_id: int | None = None
+    trail_section_id: int | None = None
 
 
 class ReviewDueListResponse(BaseModel):

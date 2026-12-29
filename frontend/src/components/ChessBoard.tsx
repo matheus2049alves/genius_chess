@@ -8,7 +8,7 @@ import { MoveBadge } from "./MoveBadge";
 export interface BoardArrow {
   orig: Key;
   dest: Key;
-  kind: "err" | "best";
+  kind: "err" | "best" | "opp";
 }
 
 export interface BoardBadge {
@@ -22,6 +22,7 @@ interface ChessBoardProps {
   fen: string;
   orientation?: "white" | "black";
   interactive?: boolean;
+  coordinates?: boolean;
   turnColor?: "white" | "black";
   dests?: Map<Key, Key[]>;
   arrows?: BoardArrow[];
@@ -52,6 +53,7 @@ export function ChessBoard({
   fen,
   orientation = "white",
   interactive = false,
+  coordinates = true,
   turnColor = "white",
   dests,
   arrows = [],
@@ -70,7 +72,7 @@ export function ChessBoard({
     const cg = Chessground(containerRef.current, {
       fen,
       orientation,
-      coordinates: true,
+      coordinates,
       animation: { enabled: true, duration: 160 },
       draggable: { enabled: interactive, showGhost: true },
       selectable: { enabled: interactive },
@@ -101,7 +103,7 @@ export function ChessBoard({
     const shapes: DrawShape[] = arrows.map((arrow) => ({
       orig: arrow.orig,
       dest: arrow.dest,
-      brush: arrow.kind === "best" ? "green" : "red",
+      brush: arrow.kind === "best" ? "green" : arrow.kind === "opp" ? "yellow" : "red",
     }));
 
     if (hintSquare) {
@@ -111,6 +113,7 @@ export function ChessBoard({
     cg.set({
       fen,
       orientation,
+      coordinates,
       turnColor,
       lastMove: lastMove ?? undefined,
       selected: undefined,
@@ -126,7 +129,7 @@ export function ChessBoard({
         autoShapes: shapes,
       },
     });
-  }, [fen, orientation, interactive, turnColor, dests, arrows, hintSquare, lastMove]);
+  }, [fen, orientation, coordinates, interactive, turnColor, dests, arrows, hintSquare, lastMove]);
 
   const activeJudgment = badge && !badge.loading && badge.judgment ? badge.judgment : undefined;
 

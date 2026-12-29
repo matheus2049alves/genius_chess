@@ -3,11 +3,14 @@ import type {
   CrushingGenerateResponse,
   CrushingLineItem,
   DailySessionResponse,
+  ExploreOpeningsResponse,
   FocusDrillRequest,
   GameDetail,
   GamesListResponse,
   HealthResponse,
+  OpeningDetailResponse,
   OpeningRecommendationsReport,
+  OpeningsHubResponse,
   Period,
   PositionAnalysisResponse,
   RepertoireLine,
@@ -17,6 +20,9 @@ import type {
   ReviewKind,
   ReviewMoveCheckResponse,
   ReviewStats,
+  SectionLearnResponse,
+  SectionTestSubmitRequest,
+  SectionTestSubmitResponse,
   SideFilter,
   SyncResponse,
   TheoryDeviation,
@@ -163,6 +169,81 @@ export const api = {
 
   deleteCrushingLine: (lineId: number) =>
     requestJson<void>(`/api/openings/crushing/${lineId}`, { method: "DELETE" }),
+
+  getOpeningsHub: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      side: params.side,
+      time_classes: params.timeClasses,
+    });
+    return requestJson<OpeningsHubResponse>(`/api/openings/hub?${qs.toString()}`);
+  },
+
+  getOpeningDetail: (
+    openingId: number,
+    params: { period: Period; timeClasses: string },
+  ) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      time_classes: params.timeClasses,
+    });
+    return requestJson<OpeningDetailResponse>(`/api/openings/${openingId}?${qs.toString()}`);
+  },
+
+  getOpeningSection: (
+    openingId: number,
+    sectionId: number,
+    params?: { useExplorer?: boolean; timeClasses?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.useExplorer) qs.set("use_explorer", "true");
+    if (params?.timeClasses) qs.set("time_classes", params.timeClasses);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<SectionLearnResponse>(
+      `/api/openings/${openingId}/sections/${sectionId}${suffix}`,
+    );
+  },
+
+  submitOpeningSectionTest: (
+    openingId: number,
+    sectionId: number,
+    payload: SectionTestSubmitRequest,
+  ) =>
+    requestJson<SectionTestSubmitResponse>(
+      `/api/openings/${openingId}/sections/${sectionId}/test-result`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  exploreOpenings: (params: {
+    q?: string;
+    side?: SideFilter;
+    style?: string;
+    useExplorer?: boolean;
+    timeClasses?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.q && params.q.trim()) qs.set("q", params.q.trim());
+    if (params.side && params.side !== "both") qs.set("side", params.side);
+    if (params.style && params.style !== "all") qs.set("style", params.style);
+    if (params.useExplorer) qs.set("use_explorer", "true");
+    if (params.timeClasses) qs.set("time_classes", params.timeClasses);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<ExploreOpeningsResponse>(`/api/openings/explore${suffix}`);
+  },
+
+  addRepertoireOpening: (payload: { slug: string; side: "white" | "black" }) =>
+    requestJson<OpeningDetailResponse>("/api/openings/repertoire-openings", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  removeRepertoireOpening: (openingId: number) =>
+    requestJson<void>(`/api/openings/repertoire-openings/${openingId}`, {
+      method: "DELETE",
+    }),
 
   getRepertoire: () =>
     requestJson<{ total: number; items: RepertoireLine[] }>("/api/repertoire"),

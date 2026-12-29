@@ -17,6 +17,7 @@ from app.services.lichess_explorer import (
     speeds_for_time_class,
 )
 from app.services.opening_classifier import classify_game_opening_by_fens
+from app.services.opening_systems import classify_player_opening_system
 from app.services.pgn_parser import extract_pgn_clocks_and_meta, normalize_fen_key
 from app.services.practical_score import choose_practical_move, smoothed_user_win_pct
 from app.services.weakness_report import DEFAULT_TIME_CLASSES, to_user_pov
@@ -891,10 +892,34 @@ async def generate_crushing_lines(
     )
 
 
+async def load_crushing_position_keys(db: Any) -> set[tuple[str, str]]:
+    """Retorna `(side, fen_key)` das posições de gatilho e pós-blunder já cobertas em crushing_lines."""
+    keys: set[tuple[str, str]] = set()
+    rows = await (
+        await db.execute(
+            "SELECT side, trigger_fen, trigger_fen_key, opp_blunder_uci FROM crushing_lines"
+        )
+    ).fetchall()
+    for row in rows:
+        side = str(row["side"])
+        trig_fk = str(row["trigger_fen_key"])
+        keys.add((side, trig_fk))
+        try:
+            board = chess.Board(str(row["trigger_fen"]))
+            mv = chess.Move.from_uci(str(row["opp_blunder_uci"]))
+            if mv in board.legal_moves:
+                board.push(mv)
+                keys.add((side, normalize_fen_key(board)))
+        except ValueError:
+            continue
+    return keys
+
+
 async def list_crushing_lines(
     db_path: Path,
     side: str | None = None,
     eco: str | None = None,
+    system_slug: str | None = None,
     limit: int = 30,
 ) -> list[CrushingLineItem]:
     conds: list[str] = []
@@ -906,7 +931,8 @@ async def list_crushing_lines(
         conds.append("eco = ?")
         params.append(eco.strip().upper())
     where_sql = f"WHERE {' AND '.join(conds)}" if conds else ""
-    params.append(max(1, min(100, limit)))
+    fetch_limit = 200 if system_slug else max(1, min(100, limit))
+    params.append(fetch_limit)
 
     async with get_db(db_path) as db:
         rows = await (
@@ -920,7 +946,21 @@ async def list_crushing_lines(
                 params,
             )
         ).fetchall()
-    return [_row_to_crushing_item(r) for r in rows]
+    items = [_row_to_crushing_item(r) for r in rows]
+    if system_slug:
+        target = system_slug.strip().lower()
+        filtered: list[CrushingLineItem] = []
+        for item in items:
+            sys_obj = classify_player_opening_system(
+                item.side,
+                [],
+                eco=item.eco,
+                opening_name=item.opening_name,
+            )
+            if sys_obj.slug == target:
+                filtered.append(item)
+        return filtered[: max(1, min(100, limit))]
+    return items
 
 
 async def delete_crushing_line(db_path: Path, line_id: int) -> bool:

@@ -27,6 +27,8 @@ class OpeningEcoStatResponse(BaseModel):
     elo_score_delta: float | None = None
     focus_priority_score: float = 0.0
     classified_by_position: bool = False
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 class OpeningFocusItemResponse(BaseModel):
@@ -44,6 +46,8 @@ class OpeningFocusItemResponse(BaseModel):
     avg_exit_eval_cp: float | None = None
     priority_score: float
     reason: str
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 class RepeatedPositionMistakeResponse(BaseModel):
@@ -68,6 +72,11 @@ class RepeatedPositionMistakeResponse(BaseModel):
     primary_ply: int
     line_prefix_san: str | None = None
     refutation_san: str | None = None
+    system_slug: str | None = None
+    system_name: str | None = None
+    is_small_sample: bool = False
+    is_catastrophic_single: bool = False
+    sample_badge: str | None = None
 
 
 class EvalCurvePointResponse(BaseModel):

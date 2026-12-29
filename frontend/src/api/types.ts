@@ -498,12 +498,33 @@ export interface ReviewDrillItem {
   occurrences_count?: number;
 }
 
+export interface OpeningTrailReviewSummary {
+  review_item_id: number;
+  opening_id: number;
+  opening_name: string;
+  side: "white" | "black";
+  section_id: number;
+  section_order: number;
+  section_title: string;
+  due_at: string;
+  due_label: string;
+  interval_days: number;
+  streak: number;
+  last_score: number | null;
+  last_total: number | null;
+  last_passed: boolean | null;
+  missed_moves_san: string[];
+  needs_relearn: boolean;
+  repeated_missed_san: string[];
+}
+
 export interface DailySessionResponse {
   daily_goal: number;
   active_due_count: number;
   backlog_new_count: number;
   items: ReviewDrillItem[];
   recent_ingame_credits?: number;
+  opening_trail_reviews?: OpeningTrailReviewSummary[];
 }
 
 export interface ReviewMoveCheckResponse {
@@ -565,6 +586,7 @@ export interface FocusDrillRequest {
   ply?: number;
   repertoire_line_id?: number;
   crushing_line_id?: number;
+  trail_section_id?: number;
 }
 
 export interface ReviewGenerateResponse {
@@ -597,4 +619,219 @@ export interface ReviewAnswerResponse {
   feedback: string;
   accepted_as_alternative?: boolean;
   explanation_why_best?: string | null;
+}
+
+/* ---------- Sprint 13/14: Cursos de Aberturas, Trilhas, Testes & Explorar ---------- */
+
+export interface FocusOpeningCard {
+  opening_id: number;
+  slug: string;
+  side: "white" | "black";
+  name: string;
+  eco: string | null;
+  score_pct: number | null;
+  shrunk_score_pct: number | null;
+  games_count: number;
+  why_focus: string;
+  current_section_id: number | null;
+  current_section_order: number;
+  current_section_title: string;
+  next_step_text: string;
+  completed_sections: number;
+  total_sections: number;
+  progress_pct: number;
+  progress_label: string;
+}
+
+export interface RepertoireOpeningCard {
+  id: number;
+  slug: string;
+  side: "white" | "black";
+  name: string;
+  eco: string | null;
+  style: string;
+  complexity: number;
+  line_san: string;
+  mini_board_fen: string;
+  score_pct: number | null;
+  shrunk_score_pct: number | null;
+  games_count: number;
+  completed_sections: number;
+  total_sections: number;
+  progress_pct: number;
+  progress_label: string;
+  is_focus: boolean;
+  source: string;
+}
+
+export interface OpeningsHubResponse {
+  period: string;
+  side: string;
+  time_classes: string[];
+  focus_opening: FocusOpeningCard | null;
+  repertoire_openings: RepertoireOpeningCard[];
+}
+
+export interface TrailSectionSummary {
+  id: number;
+  order_index: number;
+  title: string;
+  short_title: string;
+  objective: string;
+  line_san: string;
+  status: "locked" | "unlocked" | "completed";
+  best_score: number | null;
+  total_user_moves: number;
+  pass_threshold: number;
+  attempts_count: number;
+  needs_relearn: boolean;
+  repeated_missed_san: string[];
+  last_tested_at: string | null;
+}
+
+export interface OpeningErrorItem {
+  fen_key: string;
+  fen_before: string;
+  eco: string | null;
+  move_number: number;
+  played_uci: string;
+  played_san: string;
+  best_uci: string;
+  best_san: string;
+  occurrences: number;
+  avg_cp_loss: number;
+  max_cp_loss: number;
+  avg_win_pct_loss: number;
+  is_small_sample: boolean;
+  is_catastrophic_single: boolean;
+  sample_badge: string | null;
+  line_prefix_san: string | null;
+  refutation_san: string | null;
+  why_failed: string | null;
+  why_best: string | null;
+  primary_game_id: number;
+  primary_ply: number;
+  sample_game_ids: number[];
+}
+
+export interface OpeningDetailResponse {
+  id: number;
+  slug: string;
+  side: "white" | "black";
+  name: string;
+  eco: string | null;
+  style: string;
+  complexity: number;
+  short_description: string;
+  line_san: string;
+  score_pct: number | null;
+  shrunk_score_pct: number | null;
+  games_count: number;
+  elo_score_delta: number | null;
+  completed_sections: number;
+  total_sections: number;
+  progress_pct: number;
+  progress_label: string;
+  trail: TrailSectionSummary[];
+  golpes: CrushingLineItem[];
+  my_errors: OpeningErrorItem[];
+}
+
+export interface LikelyReplyItem {
+  uci: string;
+  san: string;
+  freq_pct: number;
+  total_games: number;
+  is_main_line: boolean;
+  note: string;
+}
+
+export interface SectionStepItem {
+  step_index: number;
+  ply_in_section: number;
+  move_number: number;
+  who: "you" | "opp";
+  uci: string;
+  san: string;
+  from_sq: string;
+  to_sq: string;
+  fen_before: string;
+  fen_after: string;
+  title: string;
+  why: string;
+  likely_replies: LikelyReplyItem[];
+  test_options_san: string[];
+}
+
+export interface SectionLearnResponse {
+  opening_id: number;
+  opening_name: string;
+  side: "white" | "black";
+  section_id: number;
+  order_index: number;
+  title: string;
+  short_title: string;
+  objective: string;
+  status: string;
+  total_user_moves: number;
+  pass_threshold: number;
+  start_fen: string;
+  line_san: string;
+  steps: SectionStepItem[];
+  next_section_id: number | null;
+  next_section_title: string | null;
+  rating_band: string | null;
+}
+
+export interface MissedMoveInput {
+  expected_uci: string;
+  expected_san: string;
+}
+
+export interface SectionTestSubmitRequest {
+  score: number;
+  total: number;
+  missed_moves: MissedMoveInput[];
+}
+
+export interface SectionTestSubmitResponse {
+  section_id: number;
+  passed: boolean;
+  score: number;
+  total: number;
+  pass_threshold: number;
+  unlocked_next_section_id: number | null;
+  unlocked_next_section_title: string | null;
+  needs_relearn: boolean;
+  repeated_missed_san: string[];
+  srs_due_in_days: number;
+  srs_due_label: string;
+  srs_review_item_id: number;
+  updated_progress_pct: number;
+  updated_progress_label: string;
+  trail_completed: boolean;
+}
+
+export interface ExploreOpeningCard {
+  slug: string;
+  side: "white" | "black";
+  name: string;
+  eco: string;
+  style: string;
+  complexity: number;
+  line_san: string;
+  root_moves_uci: string;
+  fit_description: string;
+  popularity_pct: number | null;
+  popularity_source: "lichess" | "estimated";
+  rating_band: string | null;
+  in_repertoire: boolean;
+  repertoire_opening_id: number | null;
+  starter_sections_count: number;
+}
+
+export interface ExploreOpeningsResponse {
+  total: number;
+  rating_band: string | null;
+  items: ExploreOpeningCard[];
 }

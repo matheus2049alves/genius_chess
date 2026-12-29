@@ -364,6 +364,10 @@ export function App() {
               onKindConsumed={() => setDrillKindJump("all")}
               onFocusConsumed={() => setFocusedDrill(null)}
               onOpenGame={openGameFromScreen}
+              onGoToOpenings={() => navigate("openings")}
+              onFocusTrailSection={(sectionId) =>
+                void handleFocusDrill({ trail_section_id: sectionId })
+              }
             />
           )}
         </div>

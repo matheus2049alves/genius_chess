@@ -176,3 +176,64 @@ CREATE TABLE IF NOT EXISTS srs_ingame_credits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_srs_ingame_credits_at ON srs_ingame_credits (credited_at DESC);
+
+-- Sprint 13: Cursos de aberturas, trilhas sequenciais e histórico de testes
+CREATE TABLE IF NOT EXISTS repertoire_openings (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug              TEXT NOT NULL,
+    side              TEXT NOT NULL CHECK (side IN ('white', 'black')),
+    name              TEXT NOT NULL,
+    eco               TEXT,
+    style             TEXT NOT NULL DEFAULT 'Sólido',
+    complexity        INTEGER NOT NULL DEFAULT 2 CHECK (complexity BETWEEN 1 AND 5),
+    root_moves_uci    TEXT NOT NULL,
+    short_description TEXT NOT NULL DEFAULT '',
+    source            TEXT NOT NULL DEFAULT 'auto_detected'
+                          CHECK (source IN ('auto_detected', 'catalog_added', 'custom')),
+    catalog_id        INTEGER REFERENCES opening_catalog(id) ON DELETE SET NULL,
+    is_archived       INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+    created_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (side, slug)
+);
+
+CREATE TABLE IF NOT EXISTS opening_trail_sections (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    opening_id       INTEGER NOT NULL REFERENCES repertoire_openings(id) ON DELETE CASCADE,
+    order_index      INTEGER NOT NULL,
+    title            TEXT NOT NULL,
+    short_title      TEXT NOT NULL,
+    objective        TEXT NOT NULL DEFAULT '',
+    start_fen        TEXT NOT NULL,
+    moves_uci_json   TEXT NOT NULL,
+    step_notes_json  TEXT NOT NULL DEFAULT '{}',
+    status           TEXT NOT NULL DEFAULT 'locked'
+                         CHECK (status IN ('locked', 'unlocked', 'completed')),
+    best_score       INTEGER,
+    total_user_moves INTEGER NOT NULL DEFAULT 0,
+    attempts_count   INTEGER NOT NULL DEFAULT 0,
+    unlocked_at      TEXT,
+    completed_at     TEXT,
+    last_tested_at   TEXT,
+    UNIQUE (opening_id, order_index)
+);
+
+CREATE TABLE IF NOT EXISTS opening_section_tests (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    section_id               INTEGER NOT NULL REFERENCES opening_trail_sections(id) ON DELETE CASCADE,
+    score                    INTEGER NOT NULL,
+    total                    INTEGER NOT NULL,
+    pass_threshold           INTEGER NOT NULL,
+    passed                   INTEGER NOT NULL CHECK (passed IN (0, 1)),
+    missed_moves_json        TEXT NOT NULL DEFAULT '[]',
+    needs_relearn            INTEGER NOT NULL DEFAULT 0 CHECK (needs_relearn IN (0, 1)),
+    repeated_missed_json     TEXT NOT NULL DEFAULT '[]',
+    unlocked_next_section_id INTEGER REFERENCES opening_trail_sections(id) ON DELETE SET NULL,
+    srs_review_item_id       INTEGER REFERENCES review_items(id) ON DELETE SET NULL,
+    created_at               TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_opening_trail_sections_opening
+    ON opening_trail_sections (opening_id, order_index);
+CREATE INDEX IF NOT EXISTS idx_opening_section_tests_section
+    ON opening_section_tests (section_id, created_at DESC);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess } from "chess.js";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { ReviewDrillItem, ReviewKind } from "../api/types";
+import type { OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind } from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import {
   KIND_LABELS,
@@ -23,6 +23,8 @@ interface DrillsScreenProps {
   onKindConsumed?: () => void;
   onFocusConsumed?: () => void;
   onOpenGame: (gameId: number, ply?: number) => void;
+  onGoToOpenings?: () => void;
+  onFocusTrailSection?: (sectionId: number) => void;
 }
 
 const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
@@ -41,9 +43,12 @@ export function DrillsScreen({
   onKindConsumed,
   onFocusConsumed,
   onOpenGame,
+  onGoToOpenings,
+  onFocusTrailSection,
 }: DrillsScreenProps) {
   const [kindFilter, setKindFilter] = useState<ReviewKind | "all">(initialKind);
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
+  const [openingTrailReviews, setOpeningTrailReviews] = useState<OpeningTrailReviewSummary[]>([]);
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [recentIngameCredits, setRecentIngameCredits] = useState(0);
@@ -128,6 +133,7 @@ export function DrillsScreen({
           items = [prependItem, ...items.filter((it) => it.id !== prependItem.id)];
         }
         setDrills(items);
+        setOpeningTrailReviews(session.opening_trail_reviews ?? []);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
         setRecentIngameCredits(session.recent_ingame_credits ?? 0);
@@ -722,6 +728,67 @@ export function DrillsScreen({
           </div>
         </div>
       )}
+
+      <hr className="rule" />
+      <section aria-label="Revisões vindas das aberturas">
+        <h3 className="section">Vindo das aberturas</h3>
+        <p className="section-note">
+          Cada teste da trilha de Aberturas agenda a seção aqui: aprovada volta em 3 dias,
+          reprovada volta amanhã — junto com os lances que escaparam.
+        </p>
+
+        {openingTrailReviews.length === 0 ? (
+          <p className="muted-inline" style={{ marginTop: 14 }}>
+            Nenhuma seção testada ainda. Complete um teste em <strong>Aberturas</strong> para
+            acompanhar sua revisão espaçada aqui.
+          </p>
+        ) : (
+          <ul className="queue-list">
+            {openingTrailReviews.map((item) => {
+              const statusTxt =
+                item.last_score !== null && item.last_total !== null
+                  ? `${item.last_passed ? "aprovado" : "reprovado"} ${item.last_score}/${item.last_total}`
+                  : `intervalo ${item.interval_days}d`;
+              const missedTxt =
+                item.missed_moves_san.length > 0
+                  ? ` · errou ${item.missed_moves_san.join(", ")}`
+                  : "";
+              return (
+                <li key={item.review_item_id} className={item.due_label === "hoje" ? "current" : ""}>
+                  <span className="st">{item.due_label}</span>
+                  <span>
+                    {item.opening_name} — Seção {item.section_order} · {item.section_title}
+                    {item.needs_relearn && (
+                      <span className="relearn-tag">revisar linha</span>
+                    )}
+                  </span>
+                  <span className="kind">
+                    {statusTxt}
+                    {missedTxt}
+                  </span>
+                  {onFocusTrailSection && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => onFocusTrailSection(item.section_id)}
+                    >
+                      Treinar
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {onGoToOpenings && (
+          <p style={{ margin: "16px 0 0" }}>
+            <button type="button" className="link-btn" onClick={onGoToOpenings}>
+              Voltar para a trilha de Aberturas
+            </button>
+          </p>
+        )}
+      </section>
     </section>
   );
 }

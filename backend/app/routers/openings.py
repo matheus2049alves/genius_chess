@@ -7,16 +7,23 @@ import chess
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.schemas.openings import (
+    AddRepertoireOpeningRequest,
     CrushingGenerateRequest,
     CrushingGenerateResponse,
     CrushingLineResponse,
     CrushingListResponse,
+    ExploreOpeningsResponse,
     OpeningCatalogItemResponse,
     OpeningCatalogListResponse,
+    OpeningDetailResponse,
     OpeningRecommendationsResponse,
+    OpeningsHubResponse,
     RepertoireCreateRequest,
     RepertoireLineResponse,
     RepertoireListResponse,
+    SectionLearnResponse,
+    SectionTestSubmitRequest,
+    SectionTestSubmitResponse,
 )
 from app.services.crushing_lines import (
     delete_crushing_line,
@@ -30,6 +37,15 @@ from app.services.opening_catalog import (
     list_opening_catalog,
     list_repertoire_lines,
 )
+from app.services.opening_courses import (
+    add_opening_to_repertoire,
+    archive_repertoire_opening,
+    build_openings_hub,
+    get_opening_detail,
+    get_section_learn_data,
+    list_explore_openings,
+    submit_section_test_result,
+)
 from app.services.recommender import MIN_GAMES_LEVEL3, build_opening_recommendations
 
 openings_router = APIRouter(prefix="/api/openings", tags=["openings"])
@@ -38,6 +54,69 @@ repertoire_router = APIRouter(prefix="/api/repertoire", tags=["repertoire"])
 
 def _parse_time_classes(raw: str) -> list[str]:
     return [item.strip().lower() for item in raw.split(",") if item.strip()]
+
+
+@openings_router.get("/hub", response_model=OpeningsHubResponse)
+async def get_openings_hub(
+    request: Request,
+    period: Literal["30d", "90d", "all"] = Query(default="all"),
+    side: Literal["white", "black", "both"] = Query(default="both"),
+    time_classes: str = Query(default="rapid,blitz"),
+) -> OpeningsHubResponse:
+    settings = request.app.state.settings
+    hub = await build_openings_hub(
+        db_path=settings.database_path,
+        period=period,
+        side=side,
+        time_classes=_parse_time_classes(time_classes),
+    )
+    return OpeningsHubResponse(**asdict(hub))
+
+
+@openings_router.get("/explore", response_model=ExploreOpeningsResponse)
+async def explore_openings(
+    request: Request,
+    q: str | None = Query(default=None),
+    side: Literal["white", "black", "both"] | None = Query(default=None),
+    style: str | None = Query(default=None),
+    use_explorer: bool = Query(default=False),
+    time_classes: str = Query(default="rapid,blitz"),
+) -> ExploreOpeningsResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    result = await list_explore_openings(
+        db_path=settings.database_path,
+        q=q,
+        side=None if side == "both" else side,
+        style=style,
+        explorer_client=explorer_client,
+        allow_remote_explorer=use_explorer,
+        time_classes=_parse_time_classes(time_classes),
+    )
+    return ExploreOpeningsResponse(**asdict(result))
+
+
+@openings_router.post("/repertoire-openings", response_model=OpeningDetailResponse, status_code=201)
+async def add_repertoire_opening(
+    payload: AddRepertoireOpeningRequest,
+    request: Request,
+) -> OpeningDetailResponse:
+    settings = request.app.state.settings
+    detail = await add_opening_to_repertoire(
+        db_path=settings.database_path,
+        slug=payload.slug,
+        side=payload.side,
+    )
+    return OpeningDetailResponse(**asdict(detail))
+
+
+@openings_router.delete("/repertoire-openings/{opening_id}", status_code=204)
+async def remove_repertoire_opening(opening_id: int, request: Request) -> Response:
+    settings = request.app.state.settings
+    deleted = await archive_repertoire_opening(settings.database_path, opening_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Abertura {opening_id} não encontrada.")
+    return Response(status_code=204)
 
 
 @openings_router.get("/catalog", response_model=OpeningCatalogListResponse)
@@ -140,6 +219,80 @@ async def remove_crushing_line(line_id: int, request: Request) -> Response:
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Golpe {line_id} não encontrado.")
     return Response(status_code=204)
+
+
+@openings_router.get("/{opening_id:int}", response_model=OpeningDetailResponse)
+async def get_single_opening(
+    opening_id: int,
+    request: Request,
+    period: Literal["30d", "90d", "all"] = Query(default="all"),
+    time_classes: str = Query(default="rapid,blitz"),
+) -> OpeningDetailResponse:
+    settings = request.app.state.settings
+    try:
+        detail = await get_opening_detail(
+            db_path=settings.database_path,
+            opening_id=opening_id,
+            period=period,
+            time_classes=_parse_time_classes(time_classes),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return OpeningDetailResponse(**asdict(detail))
+
+
+@openings_router.get(
+    "/{opening_id:int}/sections/{section_id:int}",
+    response_model=SectionLearnResponse,
+)
+async def get_opening_section(
+    opening_id: int,
+    section_id: int,
+    request: Request,
+    use_explorer: bool = Query(default=False),
+    time_classes: str = Query(default="rapid,blitz"),
+) -> SectionLearnResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    try:
+        data = await get_section_learn_data(
+            db_path=settings.database_path,
+            opening_id=opening_id,
+            section_id=section_id,
+            explorer_client=explorer_client,
+            allow_remote_explorer=use_explorer,
+            time_classes=_parse_time_classes(time_classes),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return SectionLearnResponse(**asdict(data))
+
+
+@openings_router.post(
+    "/{opening_id:int}/sections/{section_id:int}/test-result",
+    response_model=SectionTestSubmitResponse,
+)
+async def post_section_test_result(
+    opening_id: int,
+    section_id: int,
+    payload: SectionTestSubmitRequest,
+    request: Request,
+) -> SectionTestSubmitResponse:
+    settings = request.app.state.settings
+    try:
+        res = await submit_section_test_result(
+            db_path=settings.database_path,
+            opening_id=opening_id,
+            section_id=section_id,
+            score=payload.score,
+            total=payload.total,
+            missed_moves=[m.model_dump() for m in payload.missed_moves],
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SectionTestSubmitResponse(**asdict(res))
 
 
 @repertoire_router.get("", response_model=RepertoireListResponse)

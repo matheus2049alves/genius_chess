@@ -87,12 +87,34 @@ class ReviewDrillItem:
 
 
 @dataclass(frozen=True)
+class OpeningTrailReviewSummary:
+    review_item_id: int
+    opening_id: int
+    opening_name: str
+    side: str
+    section_id: int
+    section_order: int
+    section_title: str
+    due_at: str
+    due_label: str
+    interval_days: int
+    streak: int
+    last_score: int | None = None
+    last_total: int | None = None
+    last_passed: bool | None = None
+    missed_moves_san: list[str] = field(default_factory=list)
+    needs_relearn: bool = False
+    repeated_missed_san: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class DailySessionResult:
     daily_goal: int
     active_due_count: int
     backlog_new_count: int
     items: list[ReviewDrillItem]
     recent_ingame_credits: int = 0
+    opening_trail_reviews: list[OpeningTrailReviewSummary] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -665,6 +687,38 @@ async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
             except ValueError:
                 continue
 
+        # 4) trail_sec:<section_id> (qualquer posição do usuário na seção da trilha)
+        ts_rows = await (
+            await db.execute(
+                """
+                SELECT r.id, r.ref_id, r.ease, r.interval_days, r.streak, r.due_at,
+                       s.start_fen, s.moves_uci_json, o.side
+                FROM review_items r
+                JOIN opening_trail_sections s ON r.ref_id = ('trail_sec:' || s.id)
+                JOIN repertoire_openings o ON o.id = s.opening_id
+                WHERE o.side = ? AND (r.due_at <= ? OR r.streak > 0)
+                """,
+                (uc, now_iso),
+            )
+        ).fetchall()
+        target_chess_color = chess.WHITE if uc == "white" else chess.BLACK
+        for r in ts_rows:
+            try:
+                sb = chess.Board(str(r["start_fen"]))
+                sec_moves = [str(u) for u in json.loads(str(r["moves_uci_json"]))]
+                for u in sec_moves:
+                    mv = chess.Move.from_uci(u)
+                    if mv not in sb.legal_moves:
+                        break
+                    if sb.turn == target_chess_color:
+                        fk = normalize_fen_key(sb)
+                        if fk in accurate_by_fk and accurate_by_fk[fk][1] == u.lower():
+                            candidate_items.append((r, fk))
+                            break
+                    sb.push(mv)
+            except (ValueError, TypeError):
+                continue
+
         for item_row, fk in candidate_items:
             item_id = int(item_row["id"])
             ply, played_u = accurate_by_fk[fk]
@@ -990,6 +1044,90 @@ async def _resolve_review_item(
             line_moves_san=full_san,
         )
 
+    if ref_id.startswith("trail_sec:"):
+        sec_id = int(ref_id.split(":", 1)[1])
+        s_row = await (
+            await db.execute(
+                """
+                SELECT s.id, s.opening_id, s.order_index, s.title, s.objective,
+                       s.start_fen, s.moves_uci_json, o.name AS opening_name,
+                       o.side, o.eco
+                FROM opening_trail_sections s
+                JOIN repertoire_openings o ON o.id = s.opening_id
+                WHERE s.id = ?
+                """,
+                (sec_id,),
+            )
+        ).fetchone()
+        if s_row is None:
+            return None
+        try:
+            moves = [str(m) for m in json.loads(str(s_row["moves_uci_json"]))]
+        except (ValueError, TypeError):
+            return None
+        if not moves:
+            return None
+        root_fen = str(s_row["start_fen"])
+        side = str(s_row["side"])
+        sans = _line_uci_to_san(root_fen, moves)
+        user_chess_color = chess.WHITE if side == "white" else chess.BLACK
+        first_target = moves[0] if chess.Board(root_fen).turn == user_chess_color else (
+            moves[1] if len(moves) > 1 else moves[0]
+        )
+        last_t = await (
+            await db.execute(
+                """
+                SELECT score, total, passed, missed_moves_json
+                FROM opening_section_tests
+                WHERE section_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """,
+                (sec_id,),
+            )
+        ).fetchone()
+        extra_txt = ""
+        if last_t is not None:
+            missed_raw = json.loads(str(last_t["missed_moves_json"] or "[]"))
+            missed_sans = [
+                str(m.get("expected_san") or m.get("expected_uci"))
+                if isinstance(m, dict)
+                else str(m)
+                for m in missed_raw
+            ]
+            st_word = "aprovado" if int(last_t["passed"]) else "reprovado"
+            extra_txt = f" Último teste: {st_word} {last_t['score']}/{last_t['total']}"
+            if missed_sans:
+                extra_txt += f" · errou {', '.join(missed_sans)}"
+            extra_txt += "."
+        context = (
+            f"Vindo das aberturas · {s_row['opening_name']} — "
+            f"Seção {int(s_row['order_index']) + 1}: {s_row['title']}.{extra_txt}"
+        )
+        return ReviewDrillItem(
+            id=item_id,
+            kind=kind,
+            ref_id=ref_id,
+            fen_before=root_fen,
+            user_color=side,
+            played_uci=None,
+            played_san=None,
+            best_uci=first_target,
+            best_san=_uci_to_san(root_fen, first_target),
+            cp_loss=None,
+            eco=str(s_row["eco"]) if s_row["eco"] else None,
+            opening_name=str(s_row["opening_name"]),
+            opponent=None,
+            played_at=None,
+            context_text=context,
+            ease=ease,
+            interval_days=interval_days,
+            streak=streak,
+            due_at=due_at,
+            line_moves_uci=moves,
+            line_moves_san=sans,
+        )
+
     if ref_id.startswith("rep_line:"):
         line_id = int(ref_id.split(":", 1)[1])
         rep = await (
@@ -1179,7 +1317,7 @@ async def get_daily_workout_session(
             selected_rows.append(r)
             selected_ids.add(int(r["id"]))
 
-        # 2) Linhas completas de repertório e golpes (crushing lines) pendentes
+        # 2) Trilhas de aberturas, linhas completas de repertório e golpes pendentes
         if len(selected_rows) < goal and (kind is None or kind == "opening_line"):
             rem = goal - len(selected_rows)
             rep_rows = await (
@@ -1187,7 +1325,11 @@ async def get_daily_workout_session(
                     """
                     SELECT id, kind, ref_id, ease, interval_days, due_at, streak
                     FROM review_items
-                    WHERE (ref_id LIKE 'rep_line:%' OR ref_id LIKE 'crushing:%')
+                    WHERE (
+                        ref_id LIKE 'trail_sec:%'
+                        OR ref_id LIKE 'rep_line:%'
+                        OR ref_id LIKE 'crushing:%'
+                    )
                       AND streak = 0 AND due_at <= ?
                     ORDER BY id ASC
                     LIMIT ?
@@ -1266,6 +1408,86 @@ async def get_daily_workout_session(
             )[0]
         )
 
+        # Bloco "Vindo das aberturas" (todos os trail_sec:% agendados)
+        trail_srs_rows = await (
+            await db.execute(
+                """
+                SELECT r.id AS review_item_id, r.due_at, r.interval_days, r.streak,
+                       s.id AS section_id, s.opening_id, s.order_index, s.title AS section_title,
+                       o.name AS opening_name, o.side
+                FROM review_items r
+                JOIN opening_trail_sections s ON r.ref_id = ('trail_sec:' || s.id)
+                JOIN repertoire_openings o ON o.id = s.opening_id
+                ORDER BY r.due_at ASC, r.id DESC
+                LIMIT 20
+                """
+            )
+        ).fetchall()
+
+        opening_trail_reviews: list[OpeningTrailReviewSummary] = []
+        now_dt = datetime.now(tz=UTC)
+        for tr in trail_srs_rows:
+            sec_id = int(tr["section_id"])
+            lt = await (
+                await db.execute(
+                    """
+                    SELECT score, total, passed, missed_moves_json,
+                           needs_relearn, repeated_missed_json
+                    FROM opening_section_tests
+                    WHERE section_id = ?
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1
+                    """,
+                    (sec_id,),
+                )
+            ).fetchone()
+            missed_sans: list[str] = []
+            rep_sans: list[str] = []
+            if lt is not None:
+                for m in json.loads(str(lt["missed_moves_json"] or "[]")):
+                    if isinstance(m, dict):
+                        lbl = str(m.get("expected_san") or m.get("expected_uci") or "").strip()
+                        if lbl:
+                            missed_sans.append(lbl)
+                    elif isinstance(m, str) and m.strip():
+                        missed_sans.append(m.strip())
+                rep_sans = [str(x) for x in json.loads(str(lt["repeated_missed_json"] or "[]"))]
+
+            due_str = str(tr["due_at"])
+            try:
+                due_dt = datetime.strptime(due_str, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                diff_days = (due_dt.date() - now_dt.date()).days
+            except ValueError:
+                diff_days = int(tr["interval_days"])
+            if diff_days <= 0:
+                due_label = "hoje"
+            elif diff_days == 1:
+                due_label = "amanhã"
+            else:
+                due_label = f"em {diff_days} dias"
+
+            opening_trail_reviews.append(
+                OpeningTrailReviewSummary(
+                    review_item_id=int(tr["review_item_id"]),
+                    opening_id=int(tr["opening_id"]),
+                    opening_name=str(tr["opening_name"]),
+                    side=str(tr["side"]),
+                    section_id=sec_id,
+                    section_order=int(tr["order_index"]) + 1,
+                    section_title=str(tr["section_title"]),
+                    due_at=due_str,
+                    due_label=due_label,
+                    interval_days=int(tr["interval_days"]),
+                    streak=int(tr["streak"]),
+                    last_score=int(lt["score"]) if lt is not None else None,
+                    last_total=int(lt["total"]) if lt is not None else None,
+                    last_passed=bool(int(lt["passed"])) if lt is not None else None,
+                    missed_moves_san=missed_sans,
+                    needs_relearn=bool(int(lt["needs_relearn"])) if lt is not None else False,
+                    repeated_missed_san=rep_sans,
+                )
+            )
+
         items: list[ReviewDrillItem] = []
         for row in selected_rows:
             resolved = await _resolve_review_item(db, row)
@@ -1278,6 +1500,7 @@ async def get_daily_workout_session(
         backlog_new_count=backlog_new_count,
         items=items,
         recent_ingame_credits=recent_ingame_credits,
+        opening_trail_reviews=opening_trail_reviews,
     )
 
 
@@ -1287,10 +1510,36 @@ async def focus_or_create_drill(
     ply: int | None = None,
     repertoire_line_id: int | None = None,
     crushing_line_id: int | None = None,
+    trail_section_id: int | None = None,
 ) -> ReviewDrillItem:
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     async with get_db(db_path) as db:
-        if crushing_line_id is not None:
+        if trail_section_id is not None:
+            ts = await (
+                await db.execute(
+                    "SELECT id FROM opening_trail_sections WHERE id = ?",
+                    (trail_section_id,),
+                )
+            ).fetchone()
+            if ts is None:
+                raise LookupError(f"Seção de trilha {trail_section_id} não encontrada.")
+            ref_id = f"trail_sec:{trail_section_id}"
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+                VALUES ('opening_line', ?, 2.5, 1, ?, 0)
+                """,
+                (ref_id, now_iso),
+            )
+            await db.commit()
+            row = await (
+                await db.execute(
+                    "SELECT id, kind, ref_id, ease, interval_days, due_at, streak "
+                    "FROM review_items WHERE ref_id = ?",
+                    (ref_id,),
+                )
+            ).fetchone()
+        elif crushing_line_id is not None:
             cr = await (
                 await db.execute(
                     "SELECT id FROM crushing_lines WHERE id = ?",

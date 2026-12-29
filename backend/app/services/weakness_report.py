@@ -20,6 +20,7 @@ from app.services.opening_classifier import (
     classify_game_opening_by_fens,
     normalize_opening_family,
 )
+from app.services.opening_systems import classify_player_opening_system
 from app.services.pgn_parser import (
     extract_pgn_clocks_and_meta,
     extract_user_outcome,
@@ -67,6 +68,8 @@ class OpeningEcoStat:
     elo_score_delta: float | None = None
     focus_priority_score: float = 0.0
     classified_by_position: bool = False
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 @dataclass
@@ -85,6 +88,8 @@ class OpeningFocusItem:
     avg_exit_eval_cp: float | None
     priority_score: float
     reason: str
+    system_slug: str | None = None
+    system_name: str | None = None
 
 
 @dataclass
@@ -110,6 +115,11 @@ class RepeatedPositionMistake:
     primary_ply: int
     line_prefix_san: str | None = None
     refutation_san: str | None = None
+    system_slug: str | None = None
+    system_name: str | None = None
+    is_small_sample: bool = False
+    is_catastrophic_single: bool = False
+    sample_badge: str | None = None
 
 
 @dataclass
@@ -953,6 +963,13 @@ async def build_weakness_report(
             fallback_name=raw_opening_name,
             max_ply=16,
         )
+        early_uci = [str(m_e["played_uci"]) for m_e in game_moves[:6]]
+        sys_obj = classify_player_opening_system(
+            user_color,
+            early_uci,
+            eco=op_match.eco,
+            opening_name=op_match.name,
+        )
         eco = op_match.eco
         opening_name = op_match.name
         family = op_match.family or normalize_opening_family(opening_name, eco)
@@ -965,6 +982,8 @@ async def build_weakness_report(
                 "name_counter": Counter(),
                 "sample_counter": Counter(),
                 "user_color": user_color,
+                "system_slug": sys_obj.slug,
+                "system_name": sys_obj.name,
                 "games_count": 0,
                 "wins": 0,
                 "draws": 0,
@@ -1229,6 +1248,8 @@ async def build_weakness_report(
                 elo_score_delta=elo_delta,
                 focus_priority_score=priority_score,
                 classified_by_position=bucket["pos_matches"] > 0,
+                system_slug=bucket["system_slug"],
+                system_name=bucket["system_name"],
             )
         )
         if gc >= 3 and priority_score > 0.0:
@@ -1259,6 +1280,8 @@ async def build_weakness_report(
                     avg_exit_eval_cp=exit_eval,
                     priority_score=priority_score,
                     reason=reason,
+                    system_slug=bucket["system_slug"],
+                    system_name=bucket["system_name"],
                 )
             )
     by_eco.sort(key=lambda item: (-item.games_count, item.score_pct, item.eco, item.user_color))
@@ -1352,6 +1375,20 @@ async def build_weakness_report(
         best_s = uci_to_san(fen_before, best_u) or best_u
         top_e = str(rb["eco_counter"].most_common(1)[0][0]) if rb["eco_counter"] else None
         top_n = str(rb["name_counter"].most_common(1)[0][0]) if rb["name_counter"] else None
+        max_cp = max(rb["cp_losses"]) if rb["cp_losses"] else 0
+        is_small = occ < 5
+        is_catastrophic = occ <= 2 and max_cp >= 300
+        badge: str | None = None
+        if is_catastrophic:
+            badge = "erro grave único"
+        elif is_small:
+            badge = f"amostra pequena · n={occ}"
+        rep_sys = classify_player_opening_system(
+            str(rb["user_color"]),
+            [],
+            eco=None if top_e == "N/A" else top_e,
+            opening_name=top_n,
+        )
         rep_candidates.append(
             RepeatedPositionMistake(
                 user_color=str(rb["user_color"]),
@@ -1373,6 +1410,11 @@ async def build_weakness_report(
                 sample_game_ids=sorted(rb["game_ids"])[:5],
                 primary_game_id=int(rb["primary_game_id"]),
                 primary_ply=int(rb["primary_ply"]),
+                system_slug=rep_sys.slug,
+                system_name=rep_sys.name,
+                is_small_sample=is_small,
+                is_catastrophic_single=is_catastrophic,
+                sample_badge=badge,
             )
         )
     rep_candidates.sort(key=lambda r: (-r.impact_score, -r.occurrences, r.fen_key))
@@ -1439,6 +1481,11 @@ async def build_weakness_report(
                     primary_ply=r.primary_ply,
                     line_prefix_san=prefix_san,
                     refutation_san=ref_san,
+                    system_slug=r.system_slug,
+                    system_name=r.system_name,
+                    is_small_sample=r.is_small_sample,
+                    is_catastrophic_single=r.is_catastrophic_single,
+                    sample_badge=r.sample_badge,
                 )
             )
 

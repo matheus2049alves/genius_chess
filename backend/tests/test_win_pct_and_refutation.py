@@ -68,7 +68,7 @@ async def test_positions_pv_migration_and_refutation_lookup(tmp_path: Path) -> N
             INSERT INTO game_moves (
                 game_id, ply, phase, fen_before, played_uci, best_uci,
                 eval_before_cp, eval_after_cp, cp_loss, is_user_move
-            ) VALUES (?, 3, 'opening', ?, 'd1h5', 'g1f3', 30, -180, 210, 1)
+            ) VALUES (?, 3, 'opening', ?, 'd1h5', 'g1f3', 30, -280, 310, 1)
             """,
             (gid, chess.Board(fen_after_e4).fen()),
         )

@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.schemas.reviews import (
     DailySessionResponse,
     FocusDrillRequest,
+    OpeningTrailReviewSummaryResponse,
     ReviewAnswerRequest,
     ReviewAnswerResponse,
     ReviewDrillItemResponse,
@@ -88,6 +89,9 @@ async def daily_session(
         backlog_new_count=session.backlog_new_count,
         items=[ReviewDrillItemResponse(**asdict(i)) for i in session.items],
         recent_ingame_credits=session.recent_ingame_credits,
+        opening_trail_reviews=[
+            OpeningTrailReviewSummaryResponse(**asdict(t)) for t in session.opening_trail_reviews
+        ],
     )
 
 
@@ -104,6 +108,7 @@ async def focus_drill(
             ply=payload.ply,
             repertoire_line_id=payload.repertoire_line_id,
             crushing_line_id=payload.crushing_line_id,
+            trail_section_id=payload.trail_section_id,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

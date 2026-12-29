@@ -1,0 +1,71 @@
+@import "chessground/assets/chessground.base.css";
+@import "chessground/assets/chessground.cburnett.css";
+
+.cg-board-shell {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  aspect-ratio: 1;
+  border: 1px solid var(--line-strong);
+  background: var(--sq-light);
+}
+
+.cg-board-shell .cg-wrap {
+  width: 100%;
+  height: 100%;
+}
+
+/* Tabuleiro editorial nas cores exatas (#ECE0C6 / #56755F) */
+.cg-board-shell cg-board {
+  background-color: var(--sq-light);
+  background-image: conic-gradient(
+    var(--sq-dark) 90deg,
+    var(--sq-light) 90deg 180deg,
+    var(--sq-dark) 180deg 270deg,
+    var(--sq-light) 270deg
+  );
+  background-size: 25% 25%;
+}
+
+.cg-board-shell coords {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.cg-board-shell coords.ranks coord:nth-child(odd),
+.cg-board-shell coords.files coord:nth-child(even) {
+  color: var(--sq-dark);
+}
+
+.cg-board-shell coords.ranks coord:nth-child(even),
+.cg-board-shell coords.files coord:nth-child(odd) {
+  color: var(--sq-light);
+}
+
+.cg-board-shell cg-board square.selected {
+  background-color: rgba(154, 122, 46, 0.48);
+}
+
+.cg-board-shell cg-board square.last-move {
+  background-color: rgba(154, 122, 46, 0.28);
+}
+
+.cg-board-shell cg-board square.move-dest {
+  background: radial-gradient(
+    rgba(30, 42, 34, 0.36) 21%,
+    transparent 23%
+  );
+}
+
+.cg-board-shell cg-board square.oc.move-dest {
+  background: radial-gradient(
+    transparent 0%,
+    transparent 74%,
+    rgba(30, 42, 34, 0.38) 76%
+  );
+}
+
+.cg-board-shell cg-board square.move-dest:hover {
+  background: rgba(46, 90, 68, 0.34);
+}

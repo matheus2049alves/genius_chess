@@ -1,0 +1,103 @@
+-- Lotus Local Trainer — Esquema Inicial SQLite (MVP)
+-- Referência: CONTEXT.md (Seção 6) & docs/adr/0001-local-stack-and-database-schema.md
+
+CREATE TABLE IF NOT EXISTS games (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    source          TEXT NOT NULL,
+    external_id     TEXT NOT NULL,
+    pgn_raw         TEXT NOT NULL,
+    white           TEXT NOT NULL,
+    black           TEXT NOT NULL,
+    user_color      TEXT NOT NULL CHECK (user_color IN ('white', 'black')),
+    time_class      TEXT NOT NULL,
+    result          TEXT NOT NULL,
+    eco             TEXT,
+    opening_name    TEXT,
+    played_at       TEXT NOT NULL,
+    analysis_status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (analysis_status IN ('pending', 'running', 'done', 'error')),
+    analyzed_at     TEXT,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (source, external_id)
+);
+
+CREATE TABLE IF NOT EXISTS game_moves (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id        INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    ply            INTEGER NOT NULL,
+    phase          TEXT NOT NULL CHECK (phase IN ('opening', 'middlegame', 'endgame')),
+    fen_before     TEXT NOT NULL,
+    played_uci     TEXT NOT NULL,
+    best_uci       TEXT,
+    eval_before_cp INTEGER,
+    eval_after_cp  INTEGER,
+    cp_loss        INTEGER,
+    is_user_move   INTEGER NOT NULL CHECK (is_user_move IN (0, 1)),
+    UNIQUE (game_id, ply)
+);
+
+CREATE TABLE IF NOT EXISTS positions (
+    fen_key       TEXT PRIMARY KEY,
+    eco           TEXT,
+    move_san      TEXT,
+    eval_cp       INTEGER,
+    mate_in       INTEGER,
+    best_move_uci TEXT,
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS repertoire_lines (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    side           TEXT NOT NULL CHECK (side IN ('white', 'black')),
+    name           TEXT NOT NULL,
+    root_fen       TEXT NOT NULL,
+    moves_uci_json TEXT NOT NULL,
+    notes          TEXT,
+    created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+CREATE TABLE IF NOT EXISTS review_items (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind          TEXT NOT NULL CHECK (kind IN ('opening_line', 'tactic', 'game_blunder', 'endgame')),
+    ref_id        TEXT NOT NULL,
+    ease          REAL NOT NULL DEFAULT 2.5,
+    interval_days INTEGER NOT NULL DEFAULT 1,
+    due_at        TEXT NOT NULL,
+    streak        INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (kind, ref_id)
+);
+
+CREATE TABLE IF NOT EXISTS opening_catalog (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    eco             TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    side            TEXT NOT NULL CHECK (side IN ('white', 'black')),
+    root_moves_uci  TEXT NOT NULL,
+    fen_key         TEXT NOT NULL,
+    style_tags_json TEXT NOT NULL,
+    complexity      TEXT NOT NULL CHECK (complexity IN ('low', 'medium', 'high')),
+    short_plan      TEXT NOT NULL,
+    UNIQUE (side, root_moves_uci)
+);
+
+CREATE TABLE IF NOT EXISTS weakness_snapshots (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    period          TEXT NOT NULL,
+    phase           TEXT NOT NULL CHECK (phase IN ('opening', 'middlegame', 'endgame')),
+    eco             TEXT,
+    side            TEXT NOT NULL CHECK (side IN ('white', 'black', 'both')),
+    games_count     INTEGER NOT NULL,
+    avg_cp_loss     REAL,
+    blunder_rate    REAL,
+    conversion_rate REAL,
+    created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
+-- Índices para consultas frequentes de análise, relatórios e drills
+CREATE INDEX IF NOT EXISTS idx_games_played_at ON games (played_at DESC);
+CREATE INDEX IF NOT EXISTS idx_games_eco_color ON games (eco, user_color);
+CREATE INDEX IF NOT EXISTS idx_games_time_status ON games (time_class, analysis_status);
+CREATE INDEX IF NOT EXISTS idx_game_moves_game_phase ON game_moves (game_id, phase);
+CREATE INDEX IF NOT EXISTS idx_game_moves_fen_before ON game_moves (fen_before);
+CREATE INDEX IF NOT EXISTS idx_review_items_due_at ON review_items (due_at);
+CREATE INDEX IF NOT EXISTS idx_opening_catalog_fen_key ON opening_catalog (fen_key);

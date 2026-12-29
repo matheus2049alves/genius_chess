@@ -1,0 +1,21 @@
+:root {
+  --paper: #eae5d8;
+  --sheet: #f8f5ee;
+  --sheet-2: #f1ede1;
+  --ink: #1e221e;
+  --ink-2: #454a43;
+  --muted: #7a7d72;
+  --line: #ddd5c3;
+  --line-strong: #c9c0aa;
+  --green: #2e5a44;
+  --green-deep: #1e2a22;
+  --green-soft: #e3e9df;
+  --red: #a8442a;
+  --red-soft: #f3e2da;
+  --gold: #9a7a2e;
+  --sq-light: #ece0c6;
+  --sq-dark: #56755f;
+  --serif: "Newsreader", Georgia, serif;
+  --sans: "IBM Plex Sans", -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}

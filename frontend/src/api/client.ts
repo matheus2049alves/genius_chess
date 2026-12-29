@@ -1,0 +1,140 @@
+import type {
+  AnalysisStatusResponse,
+  HealthResponse,
+  OpeningRecommendationsReport,
+  Period,
+  RepertoireLine,
+  ReviewAnswerResponse,
+  ReviewDrillItem,
+  ReviewGenerateResponse,
+  ReviewKind,
+  ReviewStats,
+  SideFilter,
+  SyncResponse,
+  WeaknessReport,
+} from "./types";
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    let detail = `Erro HTTP ${response.status}`;
+    try {
+      const data = (await response.json()) as { detail?: string };
+      if (data.detail) detail = data.detail;
+    } catch {
+      // ignora erro de parse
+    }
+    throw new Error(detail);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  return (await response.json()) as T;
+}
+
+export const api = {
+  getHealth: () => requestJson<HealthResponse>("/api/health"),
+
+  syncGames: (payload: { username?: string; months_limit?: number; time_classes?: string[] }) =>
+    requestJson<SyncResponse>("/api/sync", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  enqueueAnalysis: (payload: { limit?: number | null; time_class?: string | null }) =>
+    requestJson<{ enqueued_count: number; enqueued_game_ids: number[] }>("/api/analysis/enqueue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  pauseAnalysis: () =>
+    requestJson<AnalysisStatusResponse>("/api/analysis/pause", {
+      method: "POST",
+    }),
+
+  resumeAnalysis: () =>
+    requestJson<AnalysisStatusResponse>("/api/analysis/resume", {
+      method: "POST",
+    }),
+
+  getAnalysisStatus: () => requestJson<AnalysisStatusResponse>("/api/analysis/status"),
+
+  getWeaknesses: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      side: params.side,
+      time_classes: params.timeClasses,
+      top_blunders: "10",
+    });
+    return requestJson<WeaknessReport>(`/api/analytics/weaknesses?${qs.toString()}`);
+  },
+
+  getRecommendations: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      side: params.side,
+      time_classes: params.timeClasses,
+      limit_per_level: "5",
+    });
+    return requestJson<OpeningRecommendationsReport>(
+      `/api/openings/recommendations?${qs.toString()}`,
+    );
+  },
+
+  getRepertoire: () =>
+    requestJson<{ total: number; items: RepertoireLine[] }>("/api/repertoire"),
+
+  addRepertoireLine: (payload: {
+    catalog_id?: number;
+    side?: "white" | "black";
+    name?: string;
+    root_fen?: string;
+    moves_uci?: string[];
+    notes?: string;
+  }) =>
+    requestJson<RepertoireLine>("/api/repertoire", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteRepertoireLine: (lineId: number) =>
+    requestJson<void>(`/api/repertoire/${lineId}`, { method: "DELETE" }),
+
+  generateReviews: (limit = 200) =>
+    requestJson<ReviewGenerateResponse>("/api/reviews/generate", {
+      method: "POST",
+      body: JSON.stringify({ limit }),
+    }),
+
+  getDueReviews: (params: { kind?: ReviewKind | "all"; limit?: number }) => {
+    const qs = new URLSearchParams({ limit: String(params.limit ?? 30) });
+    if (params.kind && params.kind !== "all") {
+      qs.set("kind", params.kind);
+    }
+    return requestJson<{ total: number; items: ReviewDrillItem[] }>(
+      `/api/reviews/due?${qs.toString()}`,
+    );
+  },
+
+  getReviewStats: () => requestJson<ReviewStats>("/api/reviews/stats"),
+
+  answerReview: (
+    itemId: number,
+    payload: { played_uci: string; used_hint?: boolean; quality_override?: number },
+  ) =>
+    requestJson<ReviewAnswerResponse>(`/api/reviews/${itemId}/answer`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+};

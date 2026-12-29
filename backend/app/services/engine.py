@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+import chess
+import chess.engine
+
+from app.services.pgn_parser import normalize_fen_key
+
+MATE_SCORE_CP = 10_000
+CP_LOSS_CLAMP = 1_000
+
+_PIECE_VALUES: dict[chess.PieceType, int] = {
+    chess.PAWN: 100,
+    chess.KNIGHT: 300,
+    chess.BISHOP: 300,
+    chess.ROOK: 500,
+    chess.QUEEN: 900,
+}
+
+
+@dataclass(frozen=True)
+class PositionEval:
+    """Avaliação normalizada sob a ótica das Brancas."""
+
+    eval_cp: int
+    mate_in: int | None
+    best_move_uci: str | None
+
+
+class ChessEngine(Protocol):
+    async def start(self) -> None: ...
+    async def stop(self) -> None: ...
+    async def analyze(self, board: chess.Board) -> PositionEval: ...
+
+
+def score_to_white_eval(score: chess.engine.PovScore) -> tuple[int, int | None]:
+    """Converte PovScore do python-chess em (eval_cp, mate_in) sob a ótica das Brancas."""
+    white_score = score.white()
+    if white_score.is_mate():
+        mate_val = white_score.mate()
+        if mate_val is None or mate_val == 0:
+            # MateGiven ou mate sem distância numérica: usa o sinal do próprio score
+            sign = 1 if white_score > chess.engine.Cp(0) else -1
+            return sign * MATE_SCORE_CP, 0
+        sign = 1 if mate_val > 0 else -1
+        eval_cp = sign * max(1, MATE_SCORE_CP - abs(mate_val))
+        return eval_cp, mate_val
+
+    cp = white_score.score(mate_score=MATE_SCORE_CP)
+    return int(cp if cp is not None else 0), None
+
+
+def evaluate_terminal_board(board: chess.Board) -> PositionEval | None:
+    """Resolve posições terminais localmente sem acionar a engine UCI."""
+    if not board.is_game_over(claim_draw=False):
+        return None
+    if board.is_checkmate():
+        # Se é a vez das Brancas e estão em xeque-mate, Pretas venceram (-MATE_SCORE_CP)
+        eval_cp = -MATE_SCORE_CP if board.turn == chess.WHITE else MATE_SCORE_CP
+        return PositionEval(eval_cp=eval_cp, mate_in=0, best_move_uci=None)
+    return PositionEval(eval_cp=0, mate_in=None, best_move_uci=None)
+
+
+def compute_cp_loss(
+    eval_before_white_cp: int,
+    eval_after_white_cp: int,
+    mover_color: chess.Color,
+    clamp: int = CP_LOSS_CLAMP,
+) -> int:
+    """Calcula cp_loss (>= 0) sob a ótica de quem realizou o lance."""
+    before = max(-clamp, min(clamp, eval_before_white_cp))
+    after = max(-clamp, min(clamp, eval_after_white_cp))
+    raw_loss = (before - after) if mover_color == chess.WHITE else (after - before)
+    return max(0, raw_loss)
+
+
+class StockfishEngine:
+    """Wrapper assíncrono sobre Stockfish local via UCI (`chess.engine.popen_uci`)."""
+
+    def __init__(
+        self,
+        path: str = "/usr/games/stockfish",
+        depth: int = 14,
+        time_limit_sec: float = 0.15,
+        threads: int = 2,
+        hash_mb: int = 128,
+    ) -> None:
+        self._path = path
+        self._depth = depth
+        self._time_limit_sec = time_limit_sec
+        self._threads = threads
+        self._hash_mb = hash_mb
+        self._transport: asyncio.SubprocessTransport | None = None
+        self._engine: chess.engine.UciProtocol | None = None
+        self._lock = asyncio.Lock()
+
+    async def start(self) -> None:
+        async with self._lock:
+            await self._ensure_started_unlocked()
+
+    async def _ensure_started_unlocked(self) -> chess.engine.UciProtocol:
+        if self._engine is not None:
+            return self._engine
+        transport, engine = await chess.engine.popen_uci(self._path)
+        await engine.configure({"Threads": self._threads, "Hash": self._hash_mb})
+        self._transport = transport
+        self._engine = engine
+        return engine
+
+    async def stop(self) -> None:
+        async with self._lock:
+            if self._engine is not None:
+                try:
+                    await self._engine.quit()
+                finally:
+                    self._engine = None
+                    self._transport = None
+
+    async def analyze(self, board: chess.Board) -> PositionEval:
+        terminal = evaluate_terminal_board(board)
+        if terminal is not None:
+            return terminal
+
+        limit = chess.engine.Limit(depth=self._depth, time=self._time_limit_sec)
+        async with self._lock:
+            engine = await self._ensure_started_unlocked()
+            info = await engine.analyse(board, limit)
+
+        score = info.get("score")
+        if score is None:
+            return PositionEval(eval_cp=0, mate_in=None, best_move_uci=None)
+
+        eval_cp, mate_in = score_to_white_eval(score)
+        pv = info.get("pv") or []
+        best_move_uci = pv[0].uci() if pv else None
+        return PositionEval(eval_cp=eval_cp, mate_in=mate_in, best_move_uci=best_move_uci)
+
+
+class FakeEngine:
+    """Engine determinística para testes automatizados sem depender do binário Stockfish."""
+
+    def __init__(
+        self,
+        evals_by_fen_key: dict[str, PositionEval] | None = None,
+        eval_fn: Callable[[chess.Board], PositionEval] | None = None,
+    ) -> None:
+        self._evals_by_fen_key = evals_by_fen_key or {}
+        self._eval_fn = eval_fn
+        self.call_count = 0
+        self.started = False
+        self.stopped = False
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+    async def analyze(self, board: chess.Board) -> PositionEval:
+        terminal = evaluate_terminal_board(board)
+        if terminal is not None:
+            return terminal
+
+        self.call_count += 1
+        fen_key = normalize_fen_key(board)
+        if fen_key in self._evals_by_fen_key:
+            return self._evals_by_fen_key[fen_key]
+        if self._eval_fn is not None:
+            return self._eval_fn(board)
+
+        score = 0
+        for piece_type, value in _PIECE_VALUES.items():
+            score += value * (
+                len(board.pieces(piece_type, chess.WHITE))
+                - len(board.pieces(piece_type, chess.BLACK))
+            )
+        first_legal = next(iter(board.legal_moves), None)
+        return PositionEval(
+            eval_cp=score,
+            mate_in=None,
+            best_move_uci=first_legal.uci() if first_legal else None,
+        )

@@ -14,10 +14,13 @@ from app.schemas.reviews import (
     ReviewDueListResponse,
     ReviewGenerateRequest,
     ReviewGenerateResponse,
+    ReviewMoveCheckRequest,
+    ReviewMoveCheckResponse,
     ReviewStatsResponse,
 )
 from app.services.srs_service import (
     answer_review_item,
+    check_drill_move,
     focus_or_create_drill,
     generate_review_items,
     get_daily_workout_session,
@@ -84,6 +87,7 @@ async def daily_session(
         active_due_count=session.active_due_count,
         backlog_new_count=session.backlog_new_count,
         items=[ReviewDrillItemResponse(**asdict(i)) for i in session.items],
+        recent_ingame_credits=session.recent_ingame_credits,
     )
 
 
@@ -108,6 +112,32 @@ async def focus_drill(
     return ReviewDrillItemResponse(**asdict(item))
 
 
+@router.post("/{item_id}/check-move", response_model=ReviewMoveCheckResponse)
+async def check_review_move(
+    item_id: int,
+    payload: ReviewMoveCheckRequest,
+    request: Request,
+) -> ReviewMoveCheckResponse:
+    settings = request.app.state.settings
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        result = await check_drill_move(
+            db_path=settings.database_path,
+            item_id=item_id,
+            played_uci=payload.played_uci,
+            engine=engine,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ReviewMoveCheckResponse(**asdict(result))
+
+
 @router.post("/{item_id}/answer", response_model=ReviewAnswerResponse)
 async def submit_review_answer(
     item_id: int,
@@ -115,6 +145,11 @@ async def submit_review_answer(
     request: Request,
 ) -> ReviewAnswerResponse:
     settings = request.app.state.settings
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
     try:
         result = await answer_review_item(
             db_path=settings.database_path,
@@ -122,6 +157,7 @@ async def submit_review_answer(
             played_uci=payload.played_uci,
             used_hint=payload.used_hint,
             quality_override=payload.quality_override,
+            engine=engine,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

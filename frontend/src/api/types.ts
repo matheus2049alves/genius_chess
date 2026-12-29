@@ -489,6 +489,13 @@ export interface ReviewDrillItem {
   refutation_san: string | null;
   line_moves_uci: string[] | null;
   line_moves_san: string[] | null;
+  line_prefix_san?: string | null;
+  line_prefix_uci?: string[];
+  acceptable_moves_uci?: string[];
+  explanation_why_failed?: string | null;
+  explanation_why_best?: string | null;
+  explanation_themes?: string[];
+  occurrences_count?: number;
 }
 
 export interface DailySessionResponse {
@@ -496,6 +503,20 @@ export interface DailySessionResponse {
   active_due_count: number;
   backlog_new_count: number;
   items: ReviewDrillItem[];
+  recent_ingame_credits?: number;
+}
+
+export interface ReviewMoveCheckResponse {
+  correct: boolean;
+  exact_best: boolean;
+  accepted_as_alternative: boolean;
+  played_uci: string;
+  played_san: string;
+  best_uci: string;
+  best_san: string;
+  cp_loss: number | null;
+  win_pct_loss: number | null;
+  feedback: string;
 }
 
 export interface AltDefenseItem {
@@ -574,4 +595,6 @@ export interface ReviewAnswerResponse {
   streak: number;
   due_at: string;
   feedback: string;
+  accepted_as_alternative?: boolean;
+  explanation_why_best?: string | null;
 }

@@ -46,6 +46,13 @@ class ReviewDrillItemResponse(BaseModel):
     refutation_san: str | None = None
     line_moves_uci: list[str] | None = None
     line_moves_san: list[str] | None = None
+    line_prefix_san: str | None = None
+    line_prefix_uci: list[str] = Field(default_factory=list)
+    acceptable_moves_uci: list[str] = Field(default_factory=list)
+    explanation_why_failed: str | None = None
+    explanation_why_best: str | None = None
+    explanation_themes: list[str] = Field(default_factory=list)
+    occurrences_count: int = 1
 
 
 class DailySessionResponse(BaseModel):
@@ -53,6 +60,24 @@ class DailySessionResponse(BaseModel):
     active_due_count: int
     backlog_new_count: int
     items: list[ReviewDrillItemResponse]
+    recent_ingame_credits: int = 0
+
+
+class ReviewMoveCheckRequest(BaseModel):
+    played_uci: str = Field(min_length=4, max_length=5)
+
+
+class ReviewMoveCheckResponse(BaseModel):
+    correct: bool
+    exact_best: bool
+    accepted_as_alternative: bool
+    played_uci: str
+    played_san: str
+    best_uci: str
+    best_san: str
+    cp_loss: int | None = None
+    win_pct_loss: float | None = None
+    feedback: str
 
 
 class FocusDrillRequest(BaseModel):
@@ -88,6 +113,8 @@ class ReviewAnswerResponse(BaseModel):
     streak: int
     due_at: str
     feedback: str
+    accepted_as_alternative: bool = False
+    explanation_why_best: str | None = None
 
 
 class ReviewStatsResponse(BaseModel):

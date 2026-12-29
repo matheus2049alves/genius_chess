@@ -20,7 +20,10 @@ from app.services.engine import ChessEngine, PositionEval, compute_cp_loss
 from app.services.opening_classifier import get_static_opening_book_fens
 from app.services.pgn_parser import normalize_fen_key
 from app.services.phase_classifier import classify_game_phases
-from app.services.srs_service import generate_review_items_for_game
+from app.services.srs_service import (
+    credit_reviews_from_game,
+    generate_review_items_for_game,
+)
 
 _UPSERT_POSITION_SQL = """
 INSERT INTO positions (fen_key, eco, move_san, eval_cp, mate_in, best_move_uci, pv_uci, updated_at)
@@ -517,6 +520,7 @@ class AnalysisQueueWorker:
             try:
                 await analyze_single_game(self._db_path, engine, game_id)
                 if self._auto_generate_drills:
+                    await credit_reviews_from_game(self._db_path, game_id)
                     await generate_review_items_for_game(self._db_path, game_id)
                 self._processed_in_session += 1
             except asyncio.CancelledError:

@@ -15,6 +15,7 @@ import type {
   ReviewDrillItem,
   ReviewGenerateResponse,
   ReviewKind,
+  ReviewMoveCheckResponse,
   ReviewStats,
   SideFilter,
   SyncResponse,
@@ -213,6 +214,12 @@ export const api = {
     requestJson<ReviewDrillItem>("/api/reviews/focus", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  checkDrillMove: (itemId: number, playedUci: string) =>
+    requestJson<ReviewMoveCheckResponse>(`/api/reviews/${itemId}/check-move`, {
+      method: "POST",
+      body: JSON.stringify({ played_uci: playedUci }),
     }),
 
   answerReview: (

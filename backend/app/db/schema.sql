@@ -162,3 +162,17 @@ CREATE TABLE IF NOT EXISTS crushing_lines (
 );
 
 CREATE INDEX IF NOT EXISTS idx_crushing_lines_side_gain ON crushing_lines (side, win_pct_gain DESC);
+
+-- Sprint 11: Crédito automático no SRS ao acertar posição revisada em partida real
+CREATE TABLE IF NOT EXISTS srs_ingame_credits (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_item_id INTEGER NOT NULL REFERENCES review_items(id) ON DELETE CASCADE,
+    game_id        INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    ply            INTEGER NOT NULL,
+    fen_key        TEXT NOT NULL,
+    played_uci     TEXT NOT NULL,
+    credited_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (review_item_id, game_id, ply)
+);
+
+CREATE INDEX IF NOT EXISTS idx_srs_ingame_credits_at ON srs_ingame_credits (credited_at DESC);

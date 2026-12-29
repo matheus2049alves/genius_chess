@@ -46,12 +46,16 @@ export function DrillsScreen({
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
+  const [recentIngameCredits, setRecentIngameCredits] = useState(0);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [doneIds, setDoneIds] = useState<Record<number, boolean>>({});
   const [answered, setAnswered] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [hadErrorOrReveal, setHadErrorOrReveal] = useState(false);
   const [hintShown, setHintShown] = useState(false);
+  const [checkingAlt, setCheckingAlt] = useState(false);
+  const [acceptedAltUci, setAcceptedAltUci] = useState<string | null>(null);
+  const [previewPrefixIdx, setPreviewPrefixIdx] = useState<number | null>(null);
   const [lastAttemptUci, setLastAttemptUci] = useState<string | null>(null);
   const [boardFen, setBoardFen] = useState<string | null>(null);
   const [boardLastMove, setBoardLastMove] = useState<[Key, Key] | null>(null);
@@ -96,6 +100,9 @@ export function DrillsScreen({
     setRevealed(false);
     setHadErrorOrReveal(false);
     setHintShown(false);
+    setCheckingAlt(false);
+    setAcceptedAltUci(null);
+    setPreviewPrefixIdx(null);
     setLastAttemptUci(null);
     setPendingPromo(null);
     setLineStep(0);
@@ -123,6 +130,7 @@ export function DrillsScreen({
         setDrills(items);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
+        setRecentIngameCredits(session.recent_ingame_credits ?? 0);
         setCurrentIdx(0);
         setDoneIds({});
         resetDrillState();
@@ -197,7 +205,33 @@ export function DrillsScreen({
     }
   }, [currentDrill, isFullLine, lineStep, answered]);
 
-  const activeFen = boardFen ?? currentDrill?.fen_before ?? "";
+  const prefixUci = currentDrill?.line_prefix_uci ?? [];
+  const prefixTokens = useMemo(() => {
+    if (!prefixUci.length) return [];
+    const chess = new Chess();
+    const out: Array<{ idx: number; label: string; fen: string; lastMove: [Key, Key] }> = [];
+    for (let i = 0; i < prefixUci.length; i++) {
+      const u = prefixUci[i];
+      try {
+        const mv = chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+        if (!mv) break;
+        const label = i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${mv.san}` : mv.san;
+        out.push({
+          idx: i,
+          label,
+          fen: chess.fen(),
+          lastMove: [mv.from as Key, mv.to as Key],
+        });
+      } catch {
+        break;
+      }
+    }
+    return out;
+  }, [prefixUci]);
+
+  const previewEntry = previewPrefixIdx !== null ? prefixTokens[previewPrefixIdx] ?? null : null;
+  const activeFen = previewEntry ? previewEntry.fen : (boardFen ?? currentDrill?.fen_before ?? "");
+  const effectiveLastMove = previewEntry ? previewEntry.lastMove : boardLastMove;
   const activeTargetUci = useMemo(() => {
     if (!currentDrill) return "";
     if (isFullLine && currentDrill.line_moves_uci) {
@@ -208,14 +242,15 @@ export function DrillsScreen({
 
   const legalDests = useMemo(
     () =>
-      currentDrill && activeFen && !answered && !sessionFinished
+      currentDrill && activeFen && !answered && !sessionFinished && !previewEntry
         ? getLegalDests(activeFen)
         : new Map<Key, Key[]>(),
-    [currentDrill, activeFen, answered, sessionFinished],
+    [currentDrill, activeFen, answered, sessionFinished, previewEntry],
   );
 
-  const evaluatePlayedUci = (uci: string) => {
-    if (!currentDrill || answered || sessionFinished) return;
+  const evaluatePlayedUci = async (uci: string) => {
+    if (!currentDrill || answered || sessionFinished || checkingAlt) return;
+    setPreviewPrefixIdx(null);
     setLastAttemptUci(uci);
     setPendingPromo(null);
 
@@ -256,23 +291,53 @@ export function DrillsScreen({
           ? `Evita perda de ${formatPctDecimal(currentDrill.win_pct_loss)} de chance de vitória.${refTxt}`
           : `Lance exato.${refTxt}`,
       });
-    } else {
-      setHadErrorOrReveal(true);
-      setFeedback({
-        title: "Não é esse.",
-        tone: "no",
-        body: "Tente novamente — ou peça uma dica para destacar a peça.",
-      });
+      return;
     }
+
+    if (!isFullLine) {
+      setCheckingAlt(true);
+      try {
+        const check = await api.checkDrillMove(currentDrill.id, uci);
+        if (check.correct) {
+          setAcceptedAltUci(uci);
+          setAnswered(true);
+          setRevealed(true);
+          setFeedback({
+            title: `Boa alternativa! ${check.played_san}.`,
+            tone: "ok",
+            body: check.feedback,
+          });
+          return;
+        }
+        setHadErrorOrReveal(true);
+        setFeedback({
+          title: "Não é esse.",
+          tone: "no",
+          body: check.feedback,
+        });
+        return;
+      } catch {
+        // Fallback para mensagem padrão caso checagem remota/engine falhe
+      } finally {
+        setCheckingAlt(false);
+      }
+    }
+
+    setHadErrorOrReveal(true);
+    setFeedback({
+      title: "Não é esse.",
+      tone: "no",
+      body: "Tente novamente — ou peça uma dica para destacar a peça.",
+    });
   };
 
   const handleBoardMove = (orig: Key, dest: Key) => {
-    if (!currentDrill || answered || sessionFinished) return;
+    if (!currentDrill || answered || sessionFinished || previewEntry) return;
     if (isPromotionMove(activeFen, orig, dest)) {
       setPendingPromo({ orig, dest });
       return;
     }
-    evaluatePlayedUci(`${orig}${dest}`);
+    void evaluatePlayedUci(`${orig}${dest}`);
   };
 
   const handleReveal = useCallback(() => {
@@ -308,7 +373,9 @@ export function DrillsScreen({
       setError(null);
       try {
         const submittedMove =
-          quality >= 3 ? currentDrill.best_uci : lastAttemptUci || currentDrill.played_uci || "a1a1";
+          quality >= 3
+            ? acceptedAltUci || currentDrill.best_uci
+            : lastAttemptUci || currentDrill.played_uci || "a1a1";
         await api.answerReview(currentDrill.id, {
           played_uci: submittedMove,
           used_hint: hintShown,
@@ -339,7 +406,7 @@ export function DrillsScreen({
         setSubmitting(false);
       }
     },
-    [currentDrill, answered, submitting, lastAttemptUci, hintShown, doneIds, drills, currentIdx, resetDrillState],
+    [currentDrill, answered, submitting, acceptedAltUci, lastAttemptUci, hintShown, doneIds, drills, currentIdx, resetDrillState],
   );
 
   // Atalhos de teclado
@@ -391,6 +458,11 @@ export function DrillsScreen({
                 : `${Math.min(completedCount + 1, drills.length)} de ${drills.length}`}
             </strong>{" "}
             · {activeDueCount} revisão(ões) ativa(s) · {backlogNewCount} inéditos no banco
+            {recentIngameCredits > 0 && (
+              <span className="credit-pill">
+                ✓ {recentIngameCredits} aplicada(s) em partidas reais
+              </span>
+            )}
           </span>
         </div>
 
@@ -423,15 +495,39 @@ export function DrillsScreen({
       ) : (
         <div className="drill-compact-grid">
           <div>
+            {prefixTokens.length > 0 && (
+              <div className="drill-prefix-strip" aria-label="Linha até esta posição">
+                <span className="drill-prefix-label">Contexto:</span>
+                {prefixTokens.map((tok) => (
+                  <button
+                    key={tok.idx}
+                    type="button"
+                    className={`drill-prefix-mv${previewPrefixIdx === tok.idx ? " active" : ""}`}
+                    onClick={() => setPreviewPrefixIdx(tok.idx)}
+                  >
+                    {tok.label}
+                  </button>
+                ))}
+                {previewPrefixIdx !== null && (
+                  <button
+                    type="button"
+                    className="drill-prefix-back"
+                    onClick={() => setPreviewPrefixIdx(null)}
+                  >
+                    ↩ Voltar ao exercício
+                  </button>
+                )}
+              </div>
+            )}
             <ChessBoard
               fen={activeFen}
               orientation={currentDrill.user_color}
-              interactive={!answered && !sessionFinished && !(isFullLine && getTurnColor(activeFen) !== currentDrill.user_color)}
+              interactive={!answered && !sessionFinished && !previewEntry && !(isFullLine && getTurnColor(activeFen) !== currentDrill.user_color)}
               turnColor={getTurnColor(activeFen)}
               dests={legalDests}
-              arrows={arrows}
-              hintSquare={hintSquare}
-              lastMove={boardLastMove}
+              arrows={previewEntry ? [] : arrows}
+              hintSquare={previewEntry ? null : hintSquare}
+              lastMove={effectiveLastMove}
               onMove={handleBoardMove}
             />
             {pendingPromo && (
@@ -478,10 +574,41 @@ export function DrillsScreen({
 
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                {feedback.title}
+                {checkingAlt ? "Avaliando alternativa…" : feedback.title}
               </p>
               <p>{feedback.body}</p>
             </div>
+
+            {answered &&
+              (currentDrill.explanation_why_failed || currentDrill.explanation_why_best) && (
+                <div className="drill-why-card">
+                  <div className="drill-why-head">
+                    <span>Por quê?</span>
+                    {(currentDrill.occurrences_count ?? 1) > 1 && (
+                      <span className="drill-occ-badge">
+                        Ocorreu {currentDrill.occurrences_count}× nesta posição
+                      </span>
+                    )}
+                  </div>
+                  {currentDrill.explanation_why_failed && (
+                    <p>
+                      <strong>Erro:</strong> {currentDrill.explanation_why_failed}
+                    </p>
+                  )}
+                  {currentDrill.explanation_why_best && (
+                    <p>
+                      <strong>Melhor:</strong> {currentDrill.explanation_why_best}
+                    </p>
+                  )}
+                  {(currentDrill.explanation_themes?.length ?? 0) > 0 && (
+                    <div className="drill-theme-chips">
+                      {currentDrill.explanation_themes!.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
             {!answered && !sessionFinished && (
               <div className="drill-actions">

@@ -40,6 +40,33 @@ class PlayerRatingsResponse(BaseModel):
     latest_rating: int | None = None
 
 
+class MoveRangeBucketResponse(BaseModel):
+    label: str
+    user_moves: int
+    blunders: int
+    blunder_rate_pct: float
+    avg_win_pct_loss: float
+    accuracy_pct: float | None = None
+
+
+class TrendComparisonResponse(BaseModel):
+    recent_games: int
+    recent_accuracy_pct: float | None = None
+    accuracy_delta: float | None = None
+    recent_blunders_per_game: float | None = None
+    blunders_delta: float | None = None
+
+
+class TimeManagementSummaryResponse(BaseModel):
+    games_with_clocks: int
+    lost_on_time: int
+    time_trouble_moves: int
+    time_trouble_blunders: int
+    time_trouble_blunder_rate_pct: float
+    impulsive_blunders: int
+    avg_blunder_time_sec: float | None = None
+
+
 class OpeningPhaseSummaryResponse(BaseModel):
     games_count: int
     user_moves: int
@@ -49,6 +76,7 @@ class OpeningPhaseSummaryResponse(BaseModel):
     early_mistake_rate_pct: float
     avg_exit_eval_cp: float | None = None
     by_eco: list[OpeningEcoStatResponse]
+    accuracy_pct: float | None = None
 
 
 class MiddlegamePhaseSummaryResponse(BaseModel):
@@ -62,6 +90,7 @@ class MiddlegamePhaseSummaryResponse(BaseModel):
     missed_chances_per_game: float
     queen_middlegame_acpl: float | None = None
     queen_middlegame_moves: int
+    accuracy_pct: float | None = None
 
 
 class EndgamePhaseSummaryResponse(BaseModel):
@@ -76,6 +105,7 @@ class EndgamePhaseSummaryResponse(BaseModel):
     inferior_endgames: int
     saved_endgames: int
     defense_rate: float | None = None
+    accuracy_pct: float | None = None
 
 
 class CriticalBlunderResponse(BaseModel):
@@ -93,6 +123,12 @@ class CriticalBlunderResponse(BaseModel):
     eval_before_user_cp: int | None = None
     eval_after_user_cp: int | None = None
     cp_loss: int
+    move_number: int = 1
+    played_san: str | None = None
+    best_san: str | None = None
+    refutation_uci: str | None = None
+    refutation_san: str | None = None
+    win_pct_loss: float = 0.0
 
 
 class PlayerProfileResponse(BaseModel):
@@ -118,6 +154,10 @@ class WeaknessReportResponse(BaseModel):
     eval_curve: list[EvalCurvePointResponse]
     steepest_drop_window: SteepestDropWindowResponse | None = None
     ratings: PlayerRatingsResponse
+    overall_accuracy_pct: float | None = None
+    move_buckets: list[MoveRangeBucketResponse] = Field(default_factory=list)
+    trend_30d: TrendComparisonResponse | None = None
+    time_management: TimeManagementSummaryResponse | None = None
 
 
 class SnapshotCreateRequest(BaseModel):

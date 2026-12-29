@@ -9,16 +9,23 @@ from typing import Any
 import chess
 
 from app.db.database import get_db
-from app.services.weakness_report import to_user_pov
+from app.services.engine import compute_win_pct_loss, cp_to_win_pct
+from app.services.weakness_report import lookup_refutations_batch, to_user_pov
 
-MIN_OPENING_DRILL_CP = 120
+MIN_OPENING_DRILL_CP = 100
+MIN_OPENING_WIN_LOSS = 12.0
 MIN_TACTIC_ADV_CP = 200
-MIN_TACTIC_LOSS_CP = 150
-MIN_BLUNDER_DRILL_CP = 200
-MIN_ENDGAME_DRILL_CP = 150
+MIN_TACTIC_WIN_LOSS = 14.0
+MIN_BLUNDER_WIN_LOSS = 15.0
+MIN_ENDGAME_WIN_LOSS = 14.0
 MIN_EASE = 1.3
 
 VALID_KINDS = ("opening_line", "tactic", "game_blunder", "endgame")
+_PHASE_PT = {
+    "opening": "abertura",
+    "middlegame": "meio-jogo",
+    "endgame": "final",
+}
 
 
 @dataclass(frozen=True)
@@ -49,6 +56,23 @@ class ReviewDrillItem:
     interval_days: int
     streak: int
     due_at: str
+    game_id: int | None = None
+    ply: int | None = None
+    move_number: int | None = None
+    prev_fen: str | None = None
+    opponent_last_move_uci: str | None = None
+    win_pct_loss: float | None = None
+    refutation_san: str | None = None
+    line_moves_uci: list[str] | None = None
+    line_moves_san: list[str] | None = None
+
+
+@dataclass(frozen=True)
+class DailySessionResult:
+    daily_goal: int
+    active_due_count: int
+    backlog_new_count: int
+    items: list[ReviewDrillItem]
 
 
 @dataclass(frozen=True)
@@ -121,25 +145,111 @@ def _uci_to_san(fen: str, move_uci: str | None) -> str:
     return move_uci
 
 
+def _line_uci_to_san(root_fen: str, moves_uci: list[str]) -> list[str]:
+    sans: list[str] = []
+    try:
+        board = chess.Board(root_fen)
+    except ValueError:
+        return sans
+    for uci in moves_uci:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if move not in board.legal_moves:
+            break
+        sans.append(board.san(move))
+        board.push(move)
+    return sans
+
+
 def _classify_move_drill_kind(
     phase: str,
     eval_before_user_cp: int | None,
     cp_loss: int,
+    eval_after_user_cp: int | None = None,
 ) -> str | None:
-    if phase == "opening" and cp_loss >= MIN_OPENING_DRILL_CP:
+    if eval_before_user_cp is not None and eval_after_user_cp is not None:
+        win_before = cp_to_win_pct(eval_before_user_cp)
+        win_after = cp_to_win_pct(eval_after_user_cp)
+        win_loss = compute_win_pct_loss(eval_before_user_cp, eval_after_user_cp)
+
+        # Ignora ruído trivial em posições já decididas
+        if (win_before >= 92.0 and win_after >= 85.0) or win_before <= 8.0:
+            return None
+
+        if phase == "opening" and cp_loss >= MIN_OPENING_DRILL_CP and win_loss >= MIN_OPENING_WIN_LOSS:
+            return "opening_line"
+        if phase == "middlegame":
+            if eval_before_user_cp >= MIN_TACTIC_ADV_CP and win_loss >= MIN_TACTIC_WIN_LOSS:
+                return "tactic"
+            if win_loss >= MIN_BLUNDER_WIN_LOSS:
+                return "game_blunder"
+        if phase == "endgame" and win_loss >= MIN_ENDGAME_WIN_LOSS:
+            return "endgame"
+        return None
+
+    # Fallback caso avaliações antes/depois estejam ausentes
+    if phase == "opening" and cp_loss >= 120:
         return "opening_line"
     if phase == "middlegame":
-        if (
-            eval_before_user_cp is not None
-            and eval_before_user_cp >= MIN_TACTIC_ADV_CP
-            and cp_loss >= MIN_TACTIC_LOSS_CP
-        ):
+        if eval_before_user_cp is not None and eval_before_user_cp >= MIN_TACTIC_ADV_CP and cp_loss >= 150:
             return "tactic"
-        if cp_loss >= MIN_BLUNDER_DRILL_CP:
+        if cp_loss >= 200:
             return "game_blunder"
-    if phase == "endgame" and cp_loss >= MIN_ENDGAME_DRILL_CP:
+    if phase == "endgame" and cp_loss >= 150:
         return "endgame"
     return None
+
+
+async def prune_noisy_untouched_reviews(db_path: Path) -> int:
+    """Remove apenas drills nunca estudados (streak=0) sem queda real de Win% ou rep:<id>:<ply> antigos."""
+    to_delete: list[int] = []
+    async with get_db(db_path) as db:
+        move_rows = await (
+            await db.execute(
+                """
+                SELECT
+                    r.id AS item_id,
+                    m.phase,
+                    m.eval_before_cp,
+                    m.eval_after_cp,
+                    m.cp_loss,
+                    g.user_color
+                FROM review_items r
+                JOIN game_moves m ON r.ref_id = ('move:' || m.id)
+                JOIN games g ON g.id = m.game_id
+                WHERE r.streak = 0
+                """
+            )
+        ).fetchall()
+        for row in move_rows:
+            uc = str(row["user_color"])
+            eb = to_user_pov(row["eval_before_cp"], uc)
+            ea = to_user_pov(row["eval_after_cp"], uc)
+            kind = _classify_move_drill_kind(
+                phase=str(row["phase"]),
+                eval_before_user_cp=eb,
+                cp_loss=int(row["cp_loss"] or 0),
+                eval_after_user_cp=ea,
+            )
+            if kind is None:
+                to_delete.append(int(row["item_id"]))
+
+        legacy_rep_rows = await (
+            await db.execute("SELECT id FROM review_items WHERE streak = 0 AND ref_id LIKE 'rep:%'")
+        ).fetchall()
+        for row in legacy_rep_rows:
+            to_delete.append(int(row["id"]))
+
+        if to_delete:
+            chunk_size = 450
+            for idx in range(0, len(to_delete), chunk_size):
+                chunk = to_delete[idx : idx + chunk_size]
+                ph = ",".join("?" for _ in chunk)
+                await db.execute(f"DELETE FROM review_items WHERE id IN ({ph})", chunk)
+            await db.commit()
+    return len(to_delete)
 
 
 async def generate_review_items(
@@ -157,6 +267,7 @@ async def generate_review_items(
                     m.id AS move_id,
                     m.phase,
                     m.eval_before_cp,
+                    m.eval_after_cp,
                     m.cp_loss,
                     g.user_color
                 FROM game_moves m
@@ -166,19 +277,22 @@ async def generate_review_items(
                   AND m.best_uci IS NOT NULL
                   AND m.played_uci != m.best_uci
                   AND m.cp_loss IS NOT NULL
-                ORDER BY m.cp_loss DESC, g.played_at DESC
+                ORDER BY g.played_at DESC, m.cp_loss DESC
                 LIMIT ?
                 """,
-                (max(limit * 3, 200),),
+                (max(limit * 4, 400),),
             )
         ).fetchall()
 
         for row in move_rows:
-            eval_before_user = to_user_pov(row["eval_before_cp"], str(row["user_color"]))
+            uc = str(row["user_color"])
+            eval_before_user = to_user_pov(row["eval_before_cp"], uc)
+            eval_after_user = to_user_pov(row["eval_after_cp"], uc)
             kind = _classify_move_drill_kind(
                 phase=str(row["phase"]),
                 eval_before_user_cp=eval_before_user,
                 cp_loss=int(row["cp_loss"]),
+                eval_after_user_cp=eval_after_user,
             )
             if kind is None:
                 continue
@@ -190,22 +304,13 @@ async def generate_review_items(
             await db.execute("SELECT id, side, root_fen, moves_uci_json FROM repertoire_lines")
         ).fetchall()
         for rep in rep_rows:
-            target_turn = chess.WHITE if str(rep["side"]) == "white" else chess.BLACK
-            moves = [str(m) for m in json.loads(str(rep["moves_uci_json"]))]
             try:
-                board = chess.Board(str(rep["root_fen"]))
-            except ValueError:
+                moves = [str(m) for m in json.loads(str(rep["moves_uci_json"]))]
+            except (ValueError, TypeError):
                 continue
-            for ply_idx, uci in enumerate(moves):
-                try:
-                    move = chess.Move.from_uci(uci)
-                except ValueError:
-                    break
-                if move not in board.legal_moves:
-                    break
-                if board.turn == target_turn:
-                    candidates.append(("opening_line", f"rep:{rep['id']}:{ply_idx}"))
-                board.push(move)
+            if not moves:
+                continue
+            candidates.append(("opening_line", f"rep_line:{rep['id']}"))
 
         inserted = 0
         skipped_existing = 0
@@ -233,7 +338,7 @@ async def generate_review_items(
 
 
 async def generate_review_items_for_game(db_path: Path, game_id: int) -> int:
-    """Insere de forma idempotente drills qualificados de uma partida recém-analisada."""
+    """Insere de forma idempotente drills qualificados por Win% de uma partida recém-analisada."""
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     inserted = 0
 
@@ -245,6 +350,7 @@ async def generate_review_items_for_game(db_path: Path, game_id: int) -> int:
                     m.id AS move_id,
                     m.phase,
                     m.eval_before_cp,
+                    m.eval_after_cp,
                     m.cp_loss,
                     g.user_color
                 FROM game_moves m
@@ -261,11 +367,14 @@ async def generate_review_items_for_game(db_path: Path, game_id: int) -> int:
         ).fetchall()
 
         for row in move_rows:
-            eval_before_user = to_user_pov(row["eval_before_cp"], str(row["user_color"]))
+            uc = str(row["user_color"])
+            eval_before_user = to_user_pov(row["eval_before_cp"], uc)
+            eval_after_user = to_user_pov(row["eval_after_cp"], uc)
             kind = _classify_move_drill_kind(
                 phase=str(row["phase"]),
                 eval_before_user_cp=eval_before_user,
                 cp_loss=int(row["cp_loss"]),
+                eval_after_user_cp=eval_after_user,
             )
             if kind is None:
                 continue
@@ -301,7 +410,8 @@ async def _resolve_review_item(
             await db.execute(
                 """
                 SELECT
-                    m.fen_before, m.played_uci, m.best_uci, m.cp_loss, m.phase, m.ply,
+                    m.game_id, m.fen_before, m.played_uci, m.best_uci, m.cp_loss,
+                    m.eval_before_cp, m.eval_after_cp, m.phase, m.ply,
                     g.user_color, g.white, g.black, g.eco, g.opening_name, g.played_at
                 FROM game_moves m
                 JOIN games g ON g.id = m.game_id
@@ -312,6 +422,9 @@ async def _resolve_review_item(
         ).fetchone()
         if m_row is None or not m_row["best_uci"]:
             return None
+        game_id = int(m_row["game_id"])
+        ply = int(m_row["ply"])
+        move_number = (ply + 1) // 2
         user_color = str(m_row["user_color"])
         opponent = str(m_row["black"]) if user_color == "white" else str(m_row["white"])
         fen_before = str(m_row["fen_before"])
@@ -321,9 +434,30 @@ async def _resolve_review_item(
         best_san = _uci_to_san(fen_before, best_uci)
         played_at = str(m_row["played_at"])
         cp_loss = int(m_row["cp_loss"]) if m_row["cp_loss"] is not None else None
+        eb_user = to_user_pov(m_row["eval_before_cp"], user_color)
+        ea_user = to_user_pov(m_row["eval_after_cp"], user_color)
+        wp_loss = compute_win_pct_loss(eb_user, ea_user) if (eb_user is not None and ea_user is not None) else None
+        phase_pt = _PHASE_PT.get(str(m_row["phase"]), str(m_row["phase"]))
+
+        prev_fen: str | None = None
+        opp_last_uci: str | None = None
+        if ply > 1:
+            prev_row = await (
+                await db.execute(
+                    "SELECT fen_before, played_uci FROM game_moves WHERE game_id = ? AND ply = ?",
+                    (game_id, ply - 1),
+                )
+            ).fetchone()
+            if prev_row is not None:
+                prev_fen = str(prev_row["fen_before"])
+                opp_last_uci = str(prev_row["played_uci"])
+
+        ref_map = await lookup_refutations_batch(db, [(fen_before, played_uci)])
+        _, ref_san = ref_map.get((fen_before, played_uci), (None, None))
+
         context = (
-            f"Contra {opponent} em {played_at[:10]} ({m_row['phase']}, lance {m_row['ply']}), "
-            f"você jogou {played_san}. Encontre o melhor lance."
+            f"Contra {opponent} ({played_at[:10]}) · {phase_pt}, lance {move_number}: "
+            f"você jogou {played_san}."
         )
         return ReviewDrillItem(
             id=item_id,
@@ -345,6 +479,58 @@ async def _resolve_review_item(
             interval_days=interval_days,
             streak=streak,
             due_at=due_at,
+            game_id=game_id,
+            ply=ply,
+            move_number=move_number,
+            prev_fen=prev_fen,
+            opponent_last_move_uci=opp_last_uci,
+            win_pct_loss=wp_loss,
+            refutation_san=ref_san,
+        )
+
+    if ref_id.startswith("rep_line:"):
+        line_id = int(ref_id.split(":", 1)[1])
+        rep = await (
+            await db.execute(
+                "SELECT side, name, root_fen, moves_uci_json FROM repertoire_lines WHERE id = ?",
+                (line_id,),
+            )
+        ).fetchone()
+        if rep is None:
+            return None
+        try:
+            moves = [str(m) for m in json.loads(str(rep["moves_uci_json"]))]
+        except (ValueError, TypeError):
+            return None
+        if not moves:
+            return None
+        root_fen = str(rep["root_fen"])
+        side = str(rep["side"])
+        sans = _line_uci_to_san(root_fen, moves)
+        first_target = moves[0] if (chess.Board(root_fen).turn == (chess.WHITE if side == "white" else chess.BLACK)) else (moves[1] if len(moves) > 1 else moves[0])
+        context = f"Repertório '{rep['name']}': execute a linha completa ({len(moves)} lances)."
+        return ReviewDrillItem(
+            id=item_id,
+            kind=kind,
+            ref_id=ref_id,
+            fen_before=root_fen,
+            user_color=side,
+            played_uci=None,
+            played_san=None,
+            best_uci=first_target,
+            best_san=_uci_to_san(root_fen, first_target),
+            cp_loss=None,
+            eco=None,
+            opening_name=str(rep["name"]),
+            opponent=None,
+            played_at=None,
+            context_text=context,
+            ease=ease,
+            interval_days=interval_days,
+            streak=streak,
+            due_at=due_at,
+            line_moves_uci=moves,
+            line_moves_san=sans,
         )
 
     if ref_id.startswith("rep:"):
@@ -431,6 +617,219 @@ async def get_due_reviews(
             if resolved is not None:
                 items.append(resolved)
     return items
+
+
+async def get_daily_workout_session(
+    db_path: Path,
+    daily_goal: int = 15,
+    kind: str | None = None,
+    time_class: str | None = None,
+) -> DailySessionResult:
+    now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    goal = max(1, min(50, daily_goal))
+    tc_filter = time_class.strip().lower() if time_class and time_class not in {"all", "rapid,blitz"} else None
+
+    selected_rows: list[Any] = []
+    selected_ids: set[int] = set()
+
+    async with get_db(db_path) as db:
+        active_due_count = int(
+            (
+                await (
+                    await db.execute(
+                        "SELECT COUNT(*) FROM review_items WHERE streak > 0 AND due_at <= ?",
+                        (now_iso,),
+                    )
+                ).fetchone()
+            )[0]
+        )
+        backlog_new_count = int(
+            (
+                await (
+                    await db.execute(
+                        "SELECT COUNT(*) FROM review_items WHERE streak = 0 AND due_at <= ?",
+                        (now_iso,),
+                    )
+                ).fetchone()
+            )[0]
+        )
+
+        # 1) Revisões já estudadas vencidas hoje (streak > 0)
+        conds = ["streak > 0", "due_at <= ?"]
+        params: list[Any] = [now_iso]
+        if kind in VALID_KINDS:
+            conds.append("kind = ?")
+            params.append(kind)
+        params.append(goal)
+        active_rows = await (
+            await db.execute(
+                f"""
+                SELECT id, kind, ref_id, ease, interval_days, due_at, streak
+                FROM review_items
+                WHERE {' AND '.join(conds)}
+                ORDER BY due_at ASC, id ASC
+                LIMIT ?
+                """,
+                params,
+            )
+        ).fetchall()
+        for r in active_rows:
+            selected_rows.append(r)
+            selected_ids.add(int(r["id"]))
+
+        # 2) Linhas completas de repertório pendentes (quando filtro compatível)
+        if len(selected_rows) < goal and (kind is None or kind == "opening_line"):
+            rem = goal - len(selected_rows)
+            rep_rows = await (
+                await db.execute(
+                    """
+                    SELECT id, kind, ref_id, ease, interval_days, due_at, streak
+                    FROM review_items
+                    WHERE ref_id LIKE 'rep_line:%' AND streak = 0 AND due_at <= ?
+                    ORDER BY id ASC
+                    LIMIT ?
+                    """,
+                    (now_iso, rem),
+                )
+            ).fetchall()
+            for r in rep_rows:
+                if int(r["id"]) not in selected_ids:
+                    selected_rows.append(r)
+                    selected_ids.add(int(r["id"]))
+
+        # 3) Erros inéditos de maior impacto/recência (filtrando ritmo quando solicitado)
+        if len(selected_rows) < goal:
+            rem = goal - len(selected_rows)
+            m_conds = ["r.streak = 0", "r.due_at <= ?", "r.ref_id LIKE 'move:%'"]
+            m_params: list[Any] = [now_iso]
+            if kind in VALID_KINDS:
+                m_conds.append("r.kind = ?")
+                m_params.append(kind)
+            if tc_filter in {"rapid", "blitz"}:
+                m_conds.append("g.time_class = ?")
+                m_params.append(tc_filter)
+            m_params.append(rem * 3)
+            new_rows = await (
+                await db.execute(
+                    f"""
+                    SELECT r.id, r.kind, r.ref_id, r.ease, r.interval_days, r.due_at, r.streak
+                    FROM review_items r
+                    JOIN game_moves m ON r.ref_id = ('move:' || m.id)
+                    JOIN games g ON g.id = m.game_id
+                    WHERE {' AND '.join(m_conds)}
+                    ORDER BY g.played_at DESC, m.cp_loss DESC
+                    LIMIT ?
+                    """,
+                    m_params,
+                )
+            ).fetchall()
+            for r in new_rows:
+                if len(selected_rows) >= goal:
+                    break
+                if int(r["id"]) not in selected_ids:
+                    selected_rows.append(r)
+                    selected_ids.add(int(r["id"]))
+
+        items: list[ReviewDrillItem] = []
+        for row in selected_rows:
+            resolved = await _resolve_review_item(db, row)
+            if resolved is not None:
+                items.append(resolved)
+
+    return DailySessionResult(
+        daily_goal=goal,
+        active_due_count=active_due_count,
+        backlog_new_count=backlog_new_count,
+        items=items,
+    )
+
+
+async def focus_or_create_drill(
+    db_path: Path,
+    game_id: int | None = None,
+    ply: int | None = None,
+    repertoire_line_id: int | None = None,
+) -> ReviewDrillItem:
+    now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    async with get_db(db_path) as db:
+        if repertoire_line_id is not None:
+            rep = await (
+                await db.execute(
+                    "SELECT id FROM repertoire_lines WHERE id = ?",
+                    (repertoire_line_id,),
+                )
+            ).fetchone()
+            if rep is None:
+                raise LookupError(f"Linha de repertório {repertoire_line_id} não encontrada.")
+            ref_id = f"rep_line:{repertoire_line_id}"
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+                VALUES ('opening_line', ?, 2.5, 1, ?, 0)
+                """,
+                (ref_id, now_iso),
+            )
+            await db.commit()
+            row = await (
+                await db.execute(
+                    "SELECT id, kind, ref_id, ease, interval_days, due_at, streak "
+                    "FROM review_items WHERE ref_id = ?",
+                    (ref_id,),
+                )
+            ).fetchone()
+        elif game_id is not None and ply is not None:
+            m_row = await (
+                await db.execute(
+                    """
+                    SELECT
+                        m.id, m.phase, m.eval_before_cp, m.eval_after_cp, m.cp_loss,
+                        m.best_uci, g.user_color
+                    FROM game_moves m
+                    JOIN games g ON g.id = m.game_id
+                    WHERE m.game_id = ? AND m.ply = ?
+                    """,
+                    (game_id, ply),
+                )
+            ).fetchone()
+            if m_row is None or not m_row["best_uci"]:
+                raise LookupError(f"Lance game_id={game_id}, ply={ply} não encontrado.")
+            uc = str(m_row["user_color"])
+            eb = to_user_pov(m_row["eval_before_cp"], uc)
+            ea = to_user_pov(m_row["eval_after_cp"], uc)
+            kind = (
+                _classify_move_drill_kind(
+                    str(m_row["phase"]),
+                    eb,
+                    int(m_row["cp_loss"] or 0),
+                    eval_after_user_cp=ea,
+                )
+                or ("opening_line" if m_row["phase"] == "opening" else "endgame" if m_row["phase"] == "endgame" else "tactic")
+            )
+            ref_id = f"move:{m_row['id']}"
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+                VALUES (?, ?, 2.5, 1, ?, 0)
+                """,
+                (kind, ref_id, now_iso),
+            )
+            await db.commit()
+            row = await (
+                await db.execute(
+                    "SELECT id, kind, ref_id, ease, interval_days, due_at, streak "
+                    "FROM review_items WHERE ref_id = ?",
+                    (ref_id,),
+                )
+            ).fetchone()
+        else:
+            raise ValueError("Informe (game_id e ply) ou repertoire_line_id.")
+
+        if row is None:
+            raise LookupError("Não foi possível criar ou localizar o exercício.")
+        resolved = await _resolve_review_item(db, row)
+        if resolved is None:
+            raise ValueError("Exercício inválido ou sem melhor lance disponível.")
+        return resolved
 
 
 async def answer_review_item(

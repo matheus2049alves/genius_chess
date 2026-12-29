@@ -1,27 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type {
-  AnalysisStatusResponse,
   OpeningRecommendationsReport,
   Period,
   SideFilter,
   WeaknessReport,
 } from "../api/types";
-import { EvalCurveChart } from "../components/EvalCurveChart";
+import type { GlobalTimeClass } from "../App";
+import { MovePhaseAccuracyChart } from "../components/MovePhaseAccuracyChart";
 import {
-  formatCp,
   formatDecimalPt,
   formatEvalPawns,
   formatPct,
+  formatPctDecimal,
+  formatPhasePt,
   formatRatioPct,
   uciToSanSafe,
 } from "../utils/chessHelpers";
 
 interface DashboardScreenProps {
   username: string;
-  analysisStatus: AnalysisStatusResponse | null;
-  onRefreshGlobal: () => Promise<void>;
+  timeClasses: GlobalTimeClass;
+  refreshTick: number;
   onGoToDrills: (kind?: "opening_line" | "tactic" | "game_blunder" | "endgame") => void;
+  onFocusGameMove: (gameId: number, ply: number) => void;
+  onOpenGame: (gameId: number, ply?: number) => void;
+  onOpenEcoGames: (eco: string) => void;
 }
 
 type SortKey = "games" | "score" | "exit_eval";
@@ -36,7 +40,7 @@ function getPhaseVerdicts(report: WeaknessReport): {
   if (report.games_analyzed === 0) {
     return {
       opening: "Sem partidas analisadas neste filtro.",
-      middlegame: "Sincronize e rode o Stockfish para medir.",
+      middlegame: "Sincronize e analise partidas para medir.",
       endgame: "Os finais aparecem após a análise.",
       worst: null,
     };
@@ -57,25 +61,31 @@ function getPhaseVerdicts(report: WeaknessReport): {
   const exit = report.opening.avg_exit_eval_cp;
   const openingVerdict =
     exit !== null && exit >= 25
-      ? "Você sai da teoria em pé. O problema não mora aqui."
+      ? "Você sai da teoria bem posicionado. O problema não mora aqui."
       : report.opening.early_mistake_rate_pct >= 12
-        ? "Há erros precoces demais antes de completar o desenvolvimento."
+        ? "Há erros precoces antes de completar o desenvolvimento."
         : "Saída de abertura estável, com ajustes pontuais.";
 
   const middlegameVerdict =
     report.middlegame.blunders_per_game >= 1.2
       ? "Aqui o rating escapa: cálculo tático sob pressão."
       : worst === "middlegame"
-        ? "Maior perda relativa de centipawns da partida."
-        : "Meio-jogo sob controle, com espaço para precisão.";
+        ? "Maior perda relativa de precisão da partida."
+        : "Meio-jogo sob controle, com espaço para ganhar consistência.";
 
   const conv = report.endgame.conversion_rate;
   const def = report.endgame.defense_rate;
   let endgameVerdict = "Amostra de finais ainda pequena neste filtro.";
   if (conv !== null && def !== null) {
-    if (conv >= 0.65 && def < 0.5) endgameVerdict = "Converte bem. Defendendo posição perdida, nem tanto.";
+    if (conv >= 0.65 && def < 0.5)
+      endgameVerdict = "Converte bem posições ganhas. Defendendo pior, ainda oscila.";
     else if (conv < 0.6) endgameVerdict = "Vantagens no final ainda estão escapando.";
     else endgameVerdict = "Técnica sólida tanto para converter quanto para defender.";
+  } else if (conv !== null) {
+    endgameVerdict =
+      conv >= 0.65
+        ? "Boa conversão de vantagens nos finais."
+        : "Vale reforçar a técnica para converter finais ganhos.";
   }
 
   return {
@@ -86,22 +96,27 @@ function getPhaseVerdicts(report: WeaknessReport): {
   };
 }
 
+function getRhythmLabel(tc: GlobalTimeClass): string {
+  if (tc === "rapid") return "Rapid";
+  if (tc === "blitz") return "Blitz";
+  return "Rapid + Blitz";
+}
+
 export function DashboardScreen({
   username,
-  analysisStatus,
-  onRefreshGlobal,
+  timeClasses,
+  refreshTick,
   onGoToDrills,
+  onFocusGameMove,
+  onOpenGame,
+  onOpenEcoGames,
 }: DashboardScreenProps) {
-  const [timeClasses, setTimeClasses] = useState<"rapid" | "blitz" | "rapid,blitz">("rapid,blitz");
   const [side, setSide] = useState<SideFilter>("both");
   const [period, setPeriod] = useState<Period>("all");
   const [report, setReport] = useState<WeaknessReport | null>(null);
   const [recs, setRecs] = useState<OpeningRecommendationsReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
-  const [syncBusy, setSyncBusy] = useState(false);
-  const [analyzeBusy, setAnalyzeBusy] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("games");
   const [goal, setGoal] = useState<number>(() => {
     const saved = Number(localStorage.getItem(GOAL_STORAGE_KEY));
@@ -109,11 +124,10 @@ export function DashboardScreen({
   });
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(String(goal));
-  const lastLoadedDoneRef = useRef<number | null>(null);
-  const wasAnalyzingRef = useRef(false);
 
   const loadData = async () => {
     setError(null);
+    setLoading(true);
     try {
       const [wData, rData] = await Promise.all([
         api.getWeaknesses({ period, side, timeClasses }),
@@ -131,100 +145,7 @@ export function DashboardScreen({
   useEffect(() => {
     void loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeClasses, side, period]);
-
-  const counts = analysisStatus?.counts;
-  const totalImported = counts
-    ? counts.pending + counts.running + counts.done + counts.error
-    : 0;
-  const analyzedCount = counts?.done ?? 0;
-  const pendingCount = (counts?.pending ?? 0) + (counts?.error ?? 0) + (counts?.running ?? 0);
-  const isPaused = analysisStatus?.paused ?? false;
-  const hasQueuedWork =
-    (analysisStatus?.queue_size ?? 0) > 0 ||
-    (analysisStatus?.active_game_ids?.length ?? 0) > 0 ||
-    (counts?.running ?? 0) > 0;
-  const isAnalyzingNow = hasQueuedWork && !isPaused;
-
-  const rapidStats = analysisStatus?.by_time_class?.rapid;
-  const blitzStats = analysisStatus?.by_time_class?.blitz;
-
-  useEffect(() => {
-    if (isAnalyzingNow) {
-      wasAnalyzingRef.current = true;
-      const timer = window.setInterval(() => {
-        void onRefreshGlobal();
-      }, 2000);
-      return () => window.clearInterval(timer);
-    }
-    if (wasAnalyzingRef.current) {
-      wasAnalyzingRef.current = false;
-      void loadData();
-    }
-    return undefined;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAnalyzingNow]);
-
-  useEffect(() => {
-    if (lastLoadedDoneRef.current === null) {
-      lastLoadedDoneRef.current = analyzedCount;
-      return;
-    }
-    if (analyzedCount > lastLoadedDoneRef.current && analyzedCount - lastLoadedDoneRef.current >= 3) {
-      lastLoadedDoneRef.current = analyzedCount;
-      void loadData();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [analyzedCount]);
-
-  const handleSync = async () => {
-    setSyncBusy(true);
-    setError(null);
-    setSyncMsg(null);
-    try {
-      const res = await api.syncGames({ username, months_limit: 12 });
-      const autoText =
-        res.auto_enqueued > 0
-          ? ` Análise automática iniciada (${res.auto_enqueued} na fila).`
-          : "";
-      setSyncMsg(
-        `Sincronizado: ${res.inserted} nova(s), ${res.skipped_existing} já existente(s).${autoText}`,
-      );
-      await onRefreshGlobal();
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha na sincronização.");
-    } finally {
-      setSyncBusy(false);
-    }
-  };
-
-  const handleAnalysisAction = async () => {
-    setAnalyzeBusy(true);
-    setError(null);
-    setSyncMsg(null);
-    try {
-      if (isAnalyzingNow) {
-        await api.pauseAnalysis();
-        setSyncMsg("Análise pausada.");
-      } else if (isPaused && pendingCount > 0) {
-        await api.resumeAnalysis();
-        setSyncMsg("Análise automática retomada (rapid primeiro).");
-      } else if (pendingCount > 0) {
-        const res = await api.enqueueAnalysis({ limit: null });
-        setSyncMsg(
-          res.enqueued_count > 0
-            ? `${res.enqueued_count} partida(s) enfileirada(s) — rapid primeiro.`
-            : "Todas as partidas já estão na fila ou analisadas.",
-        );
-      }
-      await onRefreshGlobal();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Falha ao controlar fila de análise.");
-    } finally {
-      setAnalyzeBusy(false);
-    }
-  };
+  }, [timeClasses, side, period, refreshTick]);
 
   const handleSaveGoal = () => {
     const parsed = Number(goalDraft);
@@ -273,43 +194,90 @@ export function DashboardScreen({
       ? Math.max(0, Math.min(100, ((activeRating.value - 1000) / Math.max(100, goal - 1000)) * 100))
       : 0;
   const gap = activeRating.value !== null ? Math.max(0, goal - activeRating.value) : null;
-  const queuePct = totalImported > 0 ? Math.round((analyzedCount / totalImported) * 100) : 0;
 
   const level1Errors = recs?.level1_move_adjustments ?? [];
-  const topBlunders = report?.top_blunders.slice(0, 3) ?? [];
+  const topBlunders = report?.top_blunders.slice(0, 4) ?? [];
+  const trend = report?.trend_30d;
+
+  const focusHeadline = useMemo(() => {
+    if (!report || report.games_analyzed === 0) return null;
+    if (verdicts?.worst === "middlegame") {
+      return `Em ${getRhythmLabel(timeClasses)}, sua abertura sai com ${formatEvalPawns(report.opening.avg_exit_eval_cp)}, mas você perde ${formatDecimalPt(report.middlegame.blunders_per_game)} chances graves por partida no meio-jogo.`;
+    }
+    if (verdicts?.worst === "endgame") {
+      return `Em ${getRhythmLabel(timeClasses)}, o maior ganho rápido está na técnica de finais (conversão de ${formatRatioPct(report.endgame.conversion_rate)}).`;
+    }
+    return `Em ${getRhythmLabel(timeClasses)}, ajustar poucos lances na abertura já elimina erros precoces (${formatPctDecimal(report.opening.early_mistake_rate_pct)} dos lances iniciais).`;
+  }, [report, verdicts, timeClasses]);
 
   const summaryLede = report
     ? report.games_analyzed === 0
-      ? "Sincronize e analise partidas com o Stockfish para gerar o diagnóstico por fase."
-      : `O Stockfish analisou ${report.games_analyzed} partida(s) (${report.total_user_moves} lances seus). ${
-          verdicts?.worst === "middlegame"
-            ? "Resumo honesto: sua abertura segura a posição, o meio-jogo é onde o rating escapa."
-            : verdicts?.worst === "endgame"
-              ? "Resumo honesto: o maior vazamento atual está acontecendo na conversão e defesa dos finais."
-              : "Resumo honesto: há oportunidades claras logo na abertura para ganhar pontos fáceis."
-        }`
-    : "Carregando diagnóstico das partidas analisadas…";
+      ? "Sincronize e analise partidas para gerar seu diagnóstico por fase."
+      : `${report.games_analyzed} partida(s) em ${getRhythmLabel(timeClasses)} · precisão média ${
+          report.overall_accuracy_pct !== null ? formatPctDecimal(report.overall_accuracy_pct) : "n/d"
+        }.`
+    : "Carregando diagnóstico…";
 
   return (
-    <section aria-label="Dashboard de fraquezas">
+    <section aria-label="Diagnóstico de fraquezas">
       <div className="dash-head">
         <div>
-          <p className="eyebrow">Diagnóstico · partidas analisadas</p>
+          <p className="eyebrow">Diagnóstico · {getRhythmLabel(timeClasses)}</p>
           <h2 className="title">
             Onde você está
             <br />
             perdendo pontos
           </h2>
           <p className="lede">{summaryLede}</p>
+
+          <div className="filters inline-top">
+            <div className="filter-group">
+              <span>Cor</span>
+              <div className="seg" role="group" aria-label="Cor">
+                <button type="button" aria-pressed={side === "both"} onClick={() => setSide("both")}>
+                  Ambas
+                </button>
+                <button type="button" aria-pressed={side === "white"} onClick={() => setSide("white")}>
+                  Brancas
+                </button>
+                <button type="button" aria-pressed={side === "black"} onClick={() => setSide("black")}>
+                  Pretas
+                </button>
+              </div>
+            </div>
+
+            <div className="filter-group">
+              <span>Período</span>
+              <select
+                aria-label="Período"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value as Period)}
+              >
+                <option value="all">Tudo</option>
+                <option value="90d">Últimos 90 dias</option>
+                <option value="30d">Últimos 30 dias</option>
+              </select>
+            </div>
+          </div>
         </div>
+
         <div className="rating">
           <div className="big">
             {activeRating.value ?? "—"} <small>{activeRating.label}</small>
           </div>
           <p>
-            Chess.com · {username}
+            {username}
             {altRating && <span className="alt-rating"> · {altRating}</span>}
           </p>
+          {trend && trend.accuracy_delta !== null && (
+            <p className="trend-line">
+              <span className={trend.accuracy_delta >= 0 ? "eval-pos" : "eval-neg"}>
+                {trend.accuracy_delta >= 0 ? "▲" : "▼"}{" "}
+                {formatDecimalPt(Math.abs(trend.accuracy_delta))} pp precisão
+              </span>{" "}
+              nos últimos 30 dias ({trend.recent_games} jogos)
+            </p>
+          )}
           <div className="goal">
             <div className="goal-track">
               <div className="goal-fill" style={{ width: `${progressPct}%` }} />
@@ -349,7 +317,12 @@ export function DashboardScreen({
                   onChange={(e) => setGoalDraft(e.target.value)}
                   aria-label="Nova meta de rating"
                 />
-                <button type="button" className="btn ghost" style={{ minHeight: 28, padding: "2px 10px" }} onClick={handleSaveGoal}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  style={{ minHeight: 28, padding: "2px 10px" }}
+                  onClick={handleSaveGoal}
+                >
                   OK
                 </button>
               </div>
@@ -358,124 +331,36 @@ export function DashboardScreen({
         </div>
       </div>
 
-      <div className="sync-strip">
-        <div className="sync-stat">
-          <span>Partidas importadas</span>
-          <strong>{totalImported}</strong>
-        </div>
-        <div className="sync-stat">
-          <span>Analisadas</span>
-          <strong>{analyzedCount}</strong>
-        </div>
-        <div className="queue">
-          <div className="sync-stat">
-            <span>
-              {syncMsg
-                ? syncMsg
-                : isPaused && pendingCount > 0
-                  ? `Análise pausada · ${pendingCount} restante(s)`
-                  : isAnalyzingNow
-                    ? `Analisando automaticamente · ${analysisStatus?.concurrency ?? 1} em paralelo · rapid primeiro`
-                    : pendingCount > 0
-                      ? `Fila de análise · ${pendingCount} restante(s)`
-                      : "Fila de análise · tudo analisado"}
-              {(rapidStats || blitzStats) && (
-                <>
-                  {" · "}
-                  {rapidStats ? `Rapid ${rapidStats.done}/${rapidStats.total}` : ""}
-                  {rapidStats && blitzStats ? " · " : ""}
-                  {blitzStats ? `Blitz ${blitzStats.done}/${blitzStats.total}` : ""}
-                </>
-              )}
-            </span>
+      {focusHeadline && (
+        <div className="focus-banner">
+          <div>
+            <span className="focus-eyebrow">Foco de hoje</span>
+            <p>{focusHeadline}</p>
           </div>
-          <div className="queue-track">
-            <div className="queue-fill" style={{ width: `${queuePct}%` }} />
-          </div>
+          <button
+            type="button"
+            className="btn"
+            onClick={() =>
+              onGoToDrills(
+                verdicts?.worst === "endgame"
+                  ? "endgame"
+                  : verdicts?.worst === "opening"
+                    ? "opening_line"
+                    : "tactic",
+              )
+            }
+          >
+            Iniciar treino de hoje
+          </button>
         </div>
-        <button type="button" className="btn ghost" disabled={syncBusy} onClick={() => void handleSync()}>
-          {syncBusy ? "Sincronizando…" : "Sincronizar"}
-        </button>
-        <button
-          type="button"
-          className={`btn${isAnalyzingNow ? " ghost" : ""}`}
-          disabled={analyzeBusy || (!isAnalyzingNow && pendingCount === 0)}
-          onClick={() => void handleAnalysisAction()}
-        >
-          {isAnalyzingNow
-            ? "Pausar análise"
-            : isPaused && pendingCount > 0
-              ? "Retomar análise"
-              : pendingCount > 0
-                ? "Analisar tudo"
-                : "Tudo analisado"}
-        </button>
-      </div>
+      )}
 
       {error && <div className="alert-inline">{error}</div>}
 
-      <div className="filters">
-        <div className="filter-group">
-          <span>Ritmo</span>
-          <div className="seg" role="group" aria-label="Ritmo">
-            <button
-              type="button"
-              aria-pressed={timeClasses === "rapid"}
-              onClick={() => setTimeClasses("rapid")}
-            >
-              Rapid
-            </button>
-            <button
-              type="button"
-              aria-pressed={timeClasses === "blitz"}
-              onClick={() => setTimeClasses("blitz")}
-            >
-              Blitz
-            </button>
-            <button
-              type="button"
-              aria-pressed={timeClasses === "rapid,blitz"}
-              onClick={() => setTimeClasses("rapid,blitz")}
-            >
-              Ambas
-            </button>
-          </div>
-        </div>
-
-        <div className="filter-group">
-          <span>Cor</span>
-          <div className="seg" role="group" aria-label="Cor">
-            <button type="button" aria-pressed={side === "both"} onClick={() => setSide("both")}>
-              Ambas
-            </button>
-            <button type="button" aria-pressed={side === "white"} onClick={() => setSide("white")}>
-              Brancas
-            </button>
-            <button type="button" aria-pressed={side === "black"} onClick={() => setSide("black")}>
-              Pretas
-            </button>
-          </div>
-        </div>
-
-        <div className="filter-group">
-          <span>Período</span>
-          <select
-            aria-label="Período"
-            value={period}
-            onChange={(e) => setPeriod(e.target.value as Period)}
-          >
-            <option value="all">Tudo</option>
-            <option value="90d">Últimos 90 dias</option>
-            <option value="30d">Últimos 30 dias</option>
-          </select>
-        </div>
-      </div>
-
       <hr className="rule" />
-      <h3 className="section">Fraquezas por fase</h3>
+      <h3 className="section">Desempenho por fase</h3>
       <p className="section-note">
-        Fase definida pelo estado do tabuleiro, não pelo número do lance. Erro medido em centipawns
-        perdidos (cp).
+        Fases classificadas pelo estado real do tabuleiro, priorizando precisão e chance de vitória.
       </p>
 
       {loading && !report ? (
@@ -489,26 +374,24 @@ export function DashboardScreen({
                 <p className="verdict">{verdicts?.opening}</p>
                 <div className="metric">
                   <span className="k">
-                    Avaliação ao sair da abertura
-                    <small>média, do seu ponto de vista</small>
+                    Precisão na abertura
+                    <small>média dos seus lances</small>
+                  </span>
+                  <span className="v">{formatPctDecimal(report.opening.accuracy_pct)}</span>
+                </div>
+                <div className="metric">
+                  <span className="k">
+                    Avaliação ao sair
+                    <small>média em peões</small>
                   </span>
                   <span className="v">{formatEvalPawns(report.opening.avg_exit_eval_cp)}</span>
                 </div>
                 <div className="metric">
                   <span className="k">
                     Erros precoces
-                    <small>perda ≥ 120 cp na abertura</small>
+                    <small>{report.opening.early_mistakes} ocorrências</small>
                   </span>
-                  <span className="v">{formatDecimalPt(report.opening.early_mistake_rate_pct)}%</span>
-                </div>
-                <div className="metric">
-                  <span className="k">
-                    Perda média por lance
-                    <small>ACPL da fase</small>
-                  </span>
-                  <span className={`v${verdicts?.worst === "opening" ? " bad" : ""}`}>
-                    {formatCp(report.opening.avg_cp_loss)}
-                  </span>
+                  <span className="v">{formatPctDecimal(report.opening.early_mistake_rate_pct)}</span>
                 </div>
               </article>
 
@@ -517,17 +400,17 @@ export function DashboardScreen({
                 <p className="verdict">{verdicts?.middlegame}</p>
                 <div className="metric">
                   <span className="k">
-                    Perda média por lance
-                    <small>ACPL da fase</small>
+                    Precisão no meio-jogo
+                    <small>média dos seus lances</small>
                   </span>
                   <span className={`v${verdicts?.worst === "middlegame" ? " bad" : ""}`}>
-                    {formatCp(report.middlegame.acpl)}
+                    {formatPctDecimal(report.middlegame.accuracy_pct)}
                   </span>
                 </div>
                 <div className="metric">
                   <span className="k">
-                    Capivaradas
-                    <small>perda ≥ 200 cp, por partida</small>
+                    Erros graves
+                    <small>por partida</small>
                   </span>
                   <span className={`v${report.middlegame.blunders_per_game >= 1.2 ? " bad" : ""}`}>
                     {formatDecimalPt(report.middlegame.blunders_per_game)}
@@ -536,7 +419,7 @@ export function DashboardScreen({
                 <div className="metric">
                   <span className="k">
                     Chances perdidas
-                    <small>estava ≥ +2,0 e perdeu ≥ 150 cp</small>
+                    <small>vantagens claras desperdiçadas</small>
                   </span>
                   <span className="v">{formatDecimalPt(report.middlegame.missed_chances_per_game)}/jogo</span>
                 </div>
@@ -547,8 +430,19 @@ export function DashboardScreen({
                 <p className="verdict">{verdicts?.endgame}</p>
                 <div className="metric">
                   <span className="k">
+                    Precisão no final
+                    <small>média dos seus lances</small>
+                  </span>
+                  <span className={`v${verdicts?.worst === "endgame" ? " bad" : ""}`}>
+                    {formatPctDecimal(report.endgame.accuracy_pct)}
+                  </span>
+                </div>
+                <div className="metric">
+                  <span className="k">
                     Conversão
-                    <small>vitórias saindo de ≥ +1,5 ({report.endgame.converted_wins}/{report.endgame.winning_endgames})</small>
+                    <small>
+                      {report.endgame.converted_wins}/{report.endgame.winning_endgames} finais ganhos
+                    </small>
                   </span>
                   <span
                     className={`v${
@@ -563,18 +457,11 @@ export function DashboardScreen({
                 <div className="metric">
                   <span className="k">
                     Defesa
-                    <small>empates/viradas saindo de ≤ −1,5 ({report.endgame.saved_endgames}/{report.endgame.inferior_endgames})</small>
+                    <small>
+                      {report.endgame.saved_endgames}/{report.endgame.inferior_endgames} finais inferiores
+                    </small>
                   </span>
                   <span className="v">{formatRatioPct(report.endgame.defense_rate)}</span>
-                </div>
-                <div className="metric">
-                  <span className="k">
-                    Perda média por lance
-                    <small>ACPL da fase</small>
-                  </span>
-                  <span className={`v${verdicts?.worst === "endgame" ? " bad" : ""}`}>
-                    {formatCp(report.endgame.acpl)}
-                  </span>
                 </div>
               </article>
             </div>
@@ -582,24 +469,24 @@ export function DashboardScreen({
             <hr className="rule" />
             <div className="split">
               <div>
-                <h3 className="section">Sua avaliação ao longo da partida</h3>
+                <h3 className="section">Onde os erros acontecem na partida</h3>
                 <p className="section-note">
-                  Média por número de lance, em peões.{" "}
-                  {report.steepest_drop_window
-                    ? `A queda mais forte ocorre entre os lances ${report.steepest_drop_window.start_move} e ${report.steepest_drop_window.end_move} (−${formatEvalPawns(report.steepest_drop_window.drop_cp, false)}).`
-                    : "Passe o mouse sobre a linha para ver os detalhes por lance."}
+                  Proporção de erros graves (queda ≥ 15% na chance de vitória) por faixa de lances.
                 </p>
-                <EvalCurveChart
-                  points={report.eval_curve}
-                  dropWindow={report.steepest_drop_window}
-                />
+                <MovePhaseAccuracyChart buckets={report.move_buckets ?? []} />
               </div>
 
               <div className="profile">
                 <h3 className="section">Seu perfil de jogo</h3>
                 <p className="profile-name">{report.profile.label}</p>
                 <p className="profile-conf">
-                  confiança {report.profile.confidence === "high" ? "alta" : report.profile.confidence === "medium" ? "média" : "baixa"} · {report.games_analyzed} jogo(s)
+                  confiança{" "}
+                  {report.profile.confidence === "high"
+                    ? "alta"
+                    : report.profile.confidence === "medium"
+                      ? "média"
+                      : "baixa"}{" "}
+                  · {report.games_analyzed} jogo(s)
                 </p>
                 <p>{report.profile.reasons.join(" ")}</p>
                 <div className="trait">
@@ -612,9 +499,7 @@ export function DashboardScreen({
                 </div>
                 <div className="trait">
                   <span>Cálculo tático</span>
-                  <b>
-                    {report.middlegame.blunders_per_game >= 1.2 ? "o gargalo" : "estável"}
-                  </b>
+                  <b>{report.middlegame.blunders_per_game >= 1.2 ? "prioridade" : "estável"}</b>
                 </div>
                 <div className="trait">
                   <span>Finais técnicos</span>
@@ -626,13 +511,23 @@ export function DashboardScreen({
                         : "em evolução"}
                   </b>
                 </div>
+                {report.time_management && report.time_management.games_with_clocks > 0 && (
+                  <div className="time-insight-strip">
+                    Relógio: <b>{report.time_management.impulsive_blunders}</b> erro(s) impulsivo(s)
+                    (≤ 3s com tempo de sobra) ·{" "}
+                    <b>{report.time_management.time_trouble_blunders}</b> em apuro
+                    {report.time_management.lost_on_time > 0
+                      ? ` · ${report.time_management.lost_on_time} derrota(s) por tempo`
+                      : ""}.
+                  </div>
+                )}
               </div>
             </div>
 
             <hr className="rule" />
             <h3 className="section">Aberturas, por resultado</h3>
             <p className="section-note">
-              Score real contra avaliação ao sair da abertura. Clique no cabeçalho para ordenar.
+              Aberturas agrupadas por família real dentro de cada código ECO. Clique no cabeçalho para ordenar.
             </p>
             {sortedEcos.length === 0 ? (
               <div className="notice-inline">
@@ -682,7 +577,13 @@ export function DashboardScreen({
                     const lPct = Math.max(0, 100 - wPct - dPct);
                     const evalVal = row.avg_exit_eval_cp;
                     return (
-                      <tr key={`${row.eco}-${row.user_color}`}>
+                      <tr
+                        key={`${row.eco}-${row.opening_name}-${row.user_color}`}
+                        className="eco-row-btn"
+                        onClick={() => {
+                          if (row.eco !== "N/A") onOpenEcoGames(row.eco);
+                        }}
+                      >
                         <td className="eco">{row.eco}</td>
                         <td>
                           <span
@@ -702,7 +603,7 @@ export function DashboardScreen({
                             <i className="l" style={{ width: `${lPct}%` }} />
                           </div>
                           <div className="wdl-label">
-                            {wPct} · {dPct} · {lPct}
+                            {row.wins}V · {row.draws}E · {row.losses}D
                           </div>
                         </td>
                         <td className="num">{formatPct(row.score_pct)}</td>
@@ -721,10 +622,9 @@ export function DashboardScreen({
             )}
 
             <hr className="rule" />
-            <h3 className="section">Erros que mais se repetem</h3>
+            <h3 className="section">Erros que mais custaram pontos</h3>
             <p className="section-note">
-              Ajustes de abertura e maiores pontos críticos das suas partidas. Cada um vira
-              exercício na tela de treino.
+              Ajustes recorrentes na abertura e momentos de maior queda na chance de vitória.
             </p>
             {level1Errors.length === 0 && topBlunders.length === 0 ? (
               <div className="notice-inline">Nenhum erro crítico registrado neste filtro.</div>
@@ -733,43 +633,67 @@ export function DashboardScreen({
                 {level1Errors.slice(0, 3).map((item) => (
                   <div className="repeat" key={`${item.user_color}-${item.fen_key}-${item.played_uci}`}>
                     <div className="moves">
-                      {item.eco || "N/A"} · você joga {item.played_san}
-                      <small>o melhor era {item.best_san}</small>
+                      {item.eco || "Abertura"} · lance {item.move_number}: {item.played_san}
+                      <small>
+                        melhor: <strong>{item.best_san}</strong>
+                        {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
+                      </small>
                     </div>
-                    <span className="loss">−{Math.round(item.avg_cp_loss)} cp em média</span>
+                    <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
                     <span className="times">
-                      {item.occurrences === 1 ? "1 ocorrência na abertura" : `${item.occurrences} vezes`}
+                      {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
                     </span>
+                    {item.primary_game_id && (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => onOpenGame(item.primary_game_id!, item.primary_ply ?? undefined)}
+                      >
+                        Ver partida
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="link-btn"
-                      onClick={() => onGoToDrills("opening_line")}
+                      onClick={() => {
+                        if (item.primary_game_id && item.primary_ply) {
+                          onFocusGameMove(item.primary_game_id, item.primary_ply);
+                        } else {
+                          onGoToDrills("opening_line");
+                        }
+                      }}
                     >
-                      Treinar esta posição
+                      Treinar
                     </button>
                   </div>
                 ))}
                 {topBlunders.map((b) => {
-                  const playedSan = uciToSanSafe(b.fen_before, b.played_uci);
-                  const bestSan = uciToSanSafe(b.fen_before, b.best_uci);
+                  const playedSan = b.played_san || uciToSanSafe(b.fen_before, b.played_uci);
+                  const bestSan = b.best_san || uciToSanSafe(b.fen_before, b.best_uci);
                   return (
                     <div className="repeat" key={`${b.game_id}-${b.ply}`}>
                       <div className="moves">
-                        {b.eco || "N/A"} · {b.phase} · jogou {playedSan}
+                        {formatPhasePt(b.phase)} · lance {b.move_number}: {playedSan}
                         <small>
-                          vs {b.opponent} (lance {b.ply}) — melhor {bestSan}
+                          vs {b.opponent} · melhor: <strong>{bestSan}</strong>
+                          {b.refutation_san ? ` · permite ${b.refutation_san}` : ""}
                         </small>
                       </div>
-                      <span className="loss">−{b.cp_loss} cp</span>
+                      <span className="loss">−{formatPctDecimal(b.win_pct_loss)} Win</span>
                       <span className="times">{b.played_at.slice(0, 10)}</span>
                       <button
                         type="button"
                         className="link-btn"
-                        onClick={() =>
-                          onGoToDrills(b.phase === "endgame" ? "endgame" : "tactic")
-                        }
+                        onClick={() => onOpenGame(b.game_id, b.ply)}
                       >
-                        Treinar esta posição
+                        Ver partida
+                      </button>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => onFocusGameMove(b.game_id, b.ply)}
+                      >
+                        Treinar
                       </button>
                     </div>
                   );
@@ -779,11 +703,6 @@ export function DashboardScreen({
           </>
         )
       )}
-
-      <div className="footnote">
-        <span>Genius Chess · estudo local</span>
-        <span>Stockfish local · SQLite · sem conta, sem nuvem</span>
-      </div>
     </section>
   );
 }

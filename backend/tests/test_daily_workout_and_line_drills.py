@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import chess
+import httpx
+
+from app.config import Settings
+from app.db.database import get_db, init_db
+from app.main import create_app
+from app.services.engine import FakeEngine
+from app.services.opening_catalog import create_repertoire_line
+from app.services.pgn_parser import normalize_fen_key
+from app.services.srs_service import (
+    focus_or_create_drill,
+    generate_review_items,
+    get_daily_workout_session,
+    prune_noisy_untouched_reviews,
+)
+
+
+async def test_prune_noisy_untouched_reviews_preserves_studied_items(tmp_path: Path) -> None:
+    db_path = tmp_path / "prune_test.db"
+    await init_db(db_path)
+
+    async with get_db(db_path) as db:
+        cur = await db.execute(
+            """
+            INSERT INTO games (
+                source, external_id, pgn_raw, white, black, user_color,
+                time_class, result, eco, played_at, analysis_status
+            ) VALUES ('chesscom', 'p1', '1. e4 e5', 'Drunk_Magnus77', 'Opp', 'white',
+                      'rapid', '1-0', 'C50', '2026-12-20T12:00:00Z', 'done')
+            """
+        )
+        gid = int(cur.lastrowid)
+        # m1: ruído trivial (+900 -> +650, win_before >= 92, win_after >= 85)
+        c1 = await db.execute(
+            """
+            INSERT INTO game_moves (
+                game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move
+            ) VALUES (?, 10, 'middlegame', ?, 'a2a3', 'e2e4', 900, 650, 250, 1)
+            """,
+            (gid, chess.STARTING_FEN),
+        )
+        m1 = int(c1.lastrowid)
+        # m2: ruído trivial mas JÁ ESTUDADO (streak=2) -> deve ser preservado!
+        c2 = await db.execute(
+            """
+            INSERT INTO game_moves (
+                game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move
+            ) VALUES (?, 12, 'middlegame', ?, 'b2b3', 'e2e4', 920, 700, 220, 1)
+            """,
+            (gid, chess.STARTING_FEN),
+        )
+        m2 = int(c2.lastrowid)
+        # m3: erro real (+50 -> -250) -> deve ser preservado!
+        c3 = await db.execute(
+            """
+            INSERT INTO game_moves (
+                game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move
+            ) VALUES (?, 14, 'middlegame', ?, 'f2f3', 'g1f3', 50, -250, 300, 1)
+            """,
+            (gid, chess.STARTING_FEN),
+        )
+        m3 = int(c3.lastrowid)
+
+        await db.executemany(
+            """
+            INSERT INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+            VALUES (?, ?, 2.5, 1, '2026-12-01T00:00:00Z', ?)
+            """,
+            [
+                ("tactic", f"move:{m1}", 0),
+                ("tactic", f"move:{m2}", 2),
+                ("game_blunder", f"move:{m3}", 0),
+                ("opening_line", "rep:99:0", 0),
+            ],
+        )
+        await db.commit()
+
+    removed = await prune_noisy_untouched_reviews(db_path)
+    assert removed == 2  # m1 (ruído streak=0) + rep:99:0 legado
+
+    async with get_db(db_path) as db:
+        refs = {
+            str(r[0])
+            for r in await (await db.execute("SELECT ref_id FROM review_items")).fetchall()
+        }
+    assert refs == {f"move:{m2}", f"move:{m3}"}
+
+
+async def test_daily_session_focus_drill_and_full_line_repertoire(tmp_path: Path) -> None:
+    db_path = tmp_path / "daily_test.db"
+    await init_db(db_path)
+
+    line = await create_repertoire_line(
+        db_path,
+        side="white",
+        name="Italian Main",
+        moves_uci=["e2e4", "e7e5", "g1f3", "b8c6", "f1c4"],
+    )
+
+    b = chess.Board()
+    fen_0 = b.fen()
+    b.push_san("e4")
+    fen_1 = b.fen()
+    b.push_san("e5")
+    fen_2 = b.fen()
+    b.push_san("Qh5")
+    fk_after_qh5 = normalize_fen_key(b)
+
+    async with get_db(db_path) as db:
+        await db.execute(
+            """
+            INSERT INTO positions (fen_key, eco, move_san, eval_cp, mate_in, best_move_uci, pv_uci)
+            VALUES (?, 'C20', 'Nc6', 250, NULL, 'b8c6', 'b8c6 f1c4 g7g6')
+            """,
+            (fk_after_qh5,),
+        )
+        cur = await db.execute(
+            """
+            INSERT INTO games (
+                source, external_id, pgn_raw, white, black, user_color,
+                time_class, result, eco, played_at, analysis_status
+            ) VALUES ('chesscom', 'd-g1', '1. e4 e5 2. Qh5', 'Drunk_Magnus77', 'Opp', 'white',
+                      'rapid', '0-1', 'C20', '2026-12-27T12:00:00Z', 'done')
+            """
+        )
+        gid = int(cur.lastrowid)
+        await db.executemany(
+            """
+            INSERT INTO game_moves (
+                game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move
+            ) VALUES (?, ?, 'opening', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (gid, 1, fen_0, "e2e4", "e2e4", 20, 20, 0, 1),
+                (gid, 2, fen_1, "e7e5", "e7e5", 20, 20, 0, 0),
+                (gid, 3, fen_2, "d1h5", "g1f3", 20, -250, 270, 1),
+            ],
+        )
+        await db.commit()
+
+    await generate_review_items(db_path)
+
+    session = await get_daily_workout_session(db_path, daily_goal=15, time_class="rapid")
+    assert session.daily_goal == 15
+    assert len(session.items) == 2  # 1 rep_line + 1 erro real
+    rep_item = next(i for i in session.items if i.ref_id == f"rep_line:{line.id}")
+    assert rep_item.line_moves_uci == ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4"]
+    assert rep_item.line_moves_san == ["e4", "e5", "Nf3", "Nc6", "Bc4"]
+
+    focused = await focus_or_create_drill(db_path, game_id=gid, ply=3)
+    assert focused.game_id == gid
+    assert focused.ply == 3
+    assert focused.move_number == 2
+    assert focused.prev_fen == fen_1
+    assert focused.opponent_last_move_uci == "e7e5"
+    assert focused.refutation_san == "Nc6 Bc4 g6"
+    assert "lance 2" in focused.context_text
+
+    settings = Settings(database_path=db_path, auto_analyze_on_startup=False)
+    app = create_app(settings=settings, engine=FakeEngine())
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+            ds = (await api.get("/api/reviews/daily-session", params={"daily_goal": 15})).json()
+            assert len(ds["items"]) == 2
+            fx = (await api.post("/api/reviews/focus", json={"repertoire_line_id": line.id})).json()
+            assert fx["ref_id"] == f"rep_line:{line.id}"
+            assert fx["line_moves_san"][0] == "e4"

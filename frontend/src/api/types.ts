@@ -67,6 +67,91 @@ export interface OpeningEcoStat {
   sample_moves_san: string | null;
 }
 
+export interface MoveRangeBucket {
+  label: string;
+  user_moves: number;
+  blunders: number;
+  blunder_rate_pct: number;
+  avg_win_pct_loss: number;
+  accuracy_pct: number | null;
+}
+
+export interface TrendComparison {
+  recent_games: number;
+  recent_accuracy_pct: number | null;
+  accuracy_delta: number | null;
+  recent_blunders_per_game: number | null;
+  blunders_delta: number | null;
+}
+
+export interface TimeManagementSummary {
+  games_with_clocks: number;
+  lost_on_time: number;
+  time_trouble_moves: number;
+  time_trouble_blunders: number;
+  time_trouble_blunder_rate_pct: number;
+  impulsive_blunders: number;
+  avg_blunder_time_sec: number | null;
+}
+
+export interface GameSummary {
+  id: number;
+  source: string;
+  external_id: string;
+  white: string;
+  black: string;
+  user_color: "white" | "black";
+  time_class: string;
+  result: string;
+  eco: string | null;
+  opening_name: string | null;
+  played_at: string;
+  analysis_status: "pending" | "running" | "done" | "error";
+  analyzed_at: string | null;
+  user_outcome: string | null;
+  opponent: string | null;
+  user_elo: number | null;
+  opponent_elo: number | null;
+  accuracy_pct: number | null;
+  blunders_count: number;
+  termination: string | null;
+}
+
+export interface GameMoveItem {
+  id: number;
+  ply: number;
+  phase: "opening" | "middlegame" | "endgame";
+  fen_before: string;
+  played_uci: string;
+  best_uci: string | null;
+  eval_before_cp: number | null;
+  eval_after_cp: number | null;
+  cp_loss: number | null;
+  is_user_move: boolean;
+  move_number: number;
+  san: string | null;
+  best_san: string | null;
+  refutation_san: string | null;
+  win_pct_user: number | null;
+  win_pct_loss: number | null;
+  judgment: string | null;
+  clock_left_sec: number | null;
+  time_spent_sec: number | null;
+}
+
+export interface GameDetail extends GameSummary {
+  pgn_raw: string;
+  moves: GameMoveItem[];
+  key_moments: number[];
+}
+
+export interface GamesListResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  items: GameSummary[];
+}
+
 export interface OpeningPhaseSummary {
   games_count: number;
   user_moves: number;
@@ -76,6 +161,7 @@ export interface OpeningPhaseSummary {
   early_mistake_rate_pct: number;
   avg_exit_eval_cp: number | null;
   by_eco: OpeningEcoStat[];
+  accuracy_pct: number | null;
 }
 
 export interface MiddlegamePhaseSummary {
@@ -89,6 +175,7 @@ export interface MiddlegamePhaseSummary {
   missed_chances_per_game: number;
   queen_middlegame_acpl: number | null;
   queen_middlegame_moves: number;
+  accuracy_pct: number | null;
 }
 
 export interface EndgamePhaseSummary {
@@ -103,6 +190,7 @@ export interface EndgamePhaseSummary {
   inferior_endgames: number;
   saved_endgames: number;
   defense_rate: number | null;
+  accuracy_pct: number | null;
 }
 
 export interface CriticalBlunder {
@@ -120,6 +208,12 @@ export interface CriticalBlunder {
   eval_before_user_cp: number | null;
   eval_after_user_cp: number | null;
   cp_loss: number;
+  move_number: number;
+  played_san: string | null;
+  best_san: string | null;
+  refutation_uci: string | null;
+  refutation_san: string | null;
+  win_pct_loss: number;
 }
 
 export interface PlayerProfile {
@@ -164,6 +258,10 @@ export interface WeaknessReport {
   eval_curve: EvalCurvePoint[];
   steepest_drop_window: SteepestDropWindow | null;
   ratings: PlayerRatings;
+  overall_accuracy_pct: number | null;
+  move_buckets: MoveRangeBucket[];
+  trend_30d: TrendComparison | null;
+  time_management: TimeManagementSummary | null;
 }
 
 export interface OpeningCatalogItem {
@@ -193,6 +291,14 @@ export interface MoveAdjustment {
   max_cp_loss: number;
   sample_game_ids: number[];
   rationale: string;
+  move_number: number;
+  line_prefix_san: string | null;
+  refutation_uci: string | null;
+  refutation_san: string | null;
+  avg_win_pct_loss: number;
+  primary_game_id: number | null;
+  primary_ply: number | null;
+  is_tactical_punishment: boolean;
 }
 
 export interface SiblingVariant {
@@ -232,6 +338,8 @@ export interface OpeningRecommendationsReport {
   level3_new_openings: NewOpeningRec[];
   level3_eligible_openings: number;
   level3_gate_notice: string;
+  level3_max_sample: number;
+  level3_sample_ready: boolean;
 }
 
 export interface RepertoireLine {
@@ -264,6 +372,28 @@ export interface ReviewDrillItem {
   interval_days: number;
   streak: number;
   due_at: string;
+  game_id: number | null;
+  ply: number | null;
+  move_number: number | null;
+  prev_fen: string | null;
+  opponent_last_move_uci: string | null;
+  win_pct_loss: number | null;
+  refutation_san: string | null;
+  line_moves_uci: string[] | null;
+  line_moves_san: string[] | null;
+}
+
+export interface DailySessionResponse {
+  daily_goal: number;
+  active_due_count: number;
+  backlog_new_count: number;
+  items: ReviewDrillItem[];
+}
+
+export interface FocusDrillRequest {
+  game_id?: number;
+  ply?: number;
+  repertoire_line_id?: number;
 }
 
 export interface ReviewGenerateResponse {

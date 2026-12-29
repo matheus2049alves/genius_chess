@@ -2,24 +2,43 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type {
   OpeningRecommendationsReport,
+  Period,
   RepertoireLine,
+  SideFilter,
   WeaknessReport,
 } from "../api/types";
+import type { GlobalTimeClass } from "../App";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import {
   formatEvalPawns,
   formatPct,
+  formatPctDecimal,
   replayUciMoves,
   splitUci,
+  uciLineToSanFormatted,
 } from "../utils/chessHelpers";
 
 interface OpeningsScreenProps {
+  timeClasses: GlobalTimeClass;
+  refreshTick: number;
   onGoToDrills: (kind?: "opening_line") => void;
+  onFocusGameMove: (gameId: number, ply: number) => void;
+  onFocusRepertoireLine: (lineId: number) => void;
+  onOpenGame: (gameId: number, ply?: number) => void;
 }
 
 type LevelKey = "1" | "2" | "3";
 
-export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
+export function OpeningsScreen({
+  timeClasses,
+  refreshTick,
+  onGoToDrills,
+  onFocusGameMove,
+  onFocusRepertoireLine,
+  onOpenGame,
+}: OpeningsScreenProps) {
+  const [side, setSide] = useState<SideFilter>("both");
+  const [period, setPeriod] = useState<Period>("all");
   const [recs, setRecs] = useState<OpeningRecommendationsReport | null>(null);
   const [weaknesses, setWeaknesses] = useState<WeaknessReport | null>(null);
   const [repertoire, setRepertoire] = useState<RepertoireLine[]>([]);
@@ -27,6 +46,8 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
   const [itemIdx, setItemIdx] = useState(0);
   const [stepCount, setStepCount] = useState(0);
   const [repTab, setRepTab] = useState<"played" | "saved">("played");
+  const [previewLine, setPreviewLine] = useState<RepertoireLine | null>(null);
+  const [previewStep, setPreviewStep] = useState(0);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKeys, setSavedKeys] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(true);
@@ -34,10 +55,11 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
   const loadAll = async () => {
     setError(null);
+    setLoading(true);
     try {
       const [recData, wData, repData] = await Promise.all([
-        api.getRecommendations({ period: "all", side: "both", timeClasses: "rapid,blitz" }),
-        api.getWeaknesses({ period: "all", side: "both", timeClasses: "rapid,blitz" }),
+        api.getRecommendations({ period, side, timeClasses }),
+        api.getWeaknesses({ period, side, timeClasses }),
         api.getRepertoire(),
       ]);
       setRecs(recData);
@@ -52,7 +74,8 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
   useEffect(() => {
     void loadAll();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeClasses, side, period, refreshTick]);
 
   const currentList = useMemo(() => {
     if (!recs) return [];
@@ -65,6 +88,7 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
   useEffect(() => {
     setItemIdx(0);
+    setPreviewLine(null);
   }, [level]);
 
   useEffect(() => {
@@ -116,19 +140,11 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
     }
   };
 
-  const handleTurnIntoDrill = async () => {
-    try {
-      await api.generateReviews(200);
-    } catch {
-      // prossegue para tela de treino mesmo se já gerado
-    }
-    onGoToDrills("opening_line");
-  };
-
   const handleDeleteRepertoire = async (lineId: number) => {
     try {
       await api.deleteRepertoireLine(lineId);
       setRepertoire((prev) => prev.filter((item) => item.id !== lineId));
+      if (previewLine?.id === lineId) setPreviewLine(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao remover linha.");
     }
@@ -139,11 +155,6 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
   const savedWhite = repertoire.filter((x) => x.side === "white");
   const savedBlack = repertoire.filter((x) => x.side === "black");
 
-  const maxSample = Math.max(
-    ...(weaknesses?.opening.by_eco ?? []).map((x) => x.games_count),
-    0,
-  );
-
   const l1Item = level === "1" ? recs?.level1_move_adjustments[safeIdx] ?? null : null;
   const l2Item = level === "2" ? recs?.level2_sibling_variants[safeIdx] ?? null : null;
   const l3Item = level === "3" ? recs?.level3_new_openings[safeIdx] ?? null : null;
@@ -152,6 +163,14 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
   const replay = useMemo(
     () => replayUciMoves(catalogMoves, stepCount),
     [catalogMoves, stepCount],
+  );
+
+  const previewReplay = useMemo(
+    () =>
+      previewLine
+        ? replayUciMoves(previewLine.moves_uci, previewStep, previewLine.root_fen)
+        : null,
+    [previewLine, previewStep],
   );
 
   const l1Arrows: BoardArrow[] = [];
@@ -164,16 +183,51 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
   return (
     <section aria-label="Recomendador de aberturas e repertório">
-      <p className="eyebrow">Recomendador · 3 níveis de atrito</p>
-      <h2 className="title">
-        Mudar pouco,
-        <br />
-        ganhar muito
-      </h2>
-      <p className="lede">
-        As sugestões respeitam o que você já joga. Primeiro um lance trocado, depois uma variante
-        vizinha, e só no fim uma abertura nova — se os números pedirem.
-      </p>
+      <div className="dash-head">
+        <div>
+          <p className="eyebrow">
+            Aberturas · {timeClasses === "rapid" ? "Rapid" : timeClasses === "blitz" ? "Blitz" : "Rapid + Blitz"}
+          </p>
+          <h2 className="title">
+            Mudar pouco,
+            <br />
+            ganhar muito
+          </h2>
+          <p className="lede">
+            Primeiro ajustes pontuais de lance, depois variantes irmãs e só por último uma abertura
+            nova — se os números realmente pedirem.
+          </p>
+        </div>
+
+        <div className="filters inline-top">
+          <div className="filter-group">
+            <span>Cor</span>
+            <div className="seg" role="group" aria-label="Cor">
+              <button type="button" aria-pressed={side === "both"} onClick={() => setSide("both")}>
+                Ambas
+              </button>
+              <button type="button" aria-pressed={side === "white"} onClick={() => setSide("white")}>
+                Brancas
+              </button>
+              <button type="button" aria-pressed={side === "black"} onClick={() => setSide("black")}>
+                Pretas
+              </button>
+            </div>
+          </div>
+          <div className="filter-group">
+            <span>Período</span>
+            <select
+              aria-label="Período"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value as Period)}
+            >
+              <option value="all">Tudo</option>
+              <option value="90d">90 dias</option>
+              <option value="30d">30 dias</option>
+            </select>
+          </div>
+        </div>
+      </div>
 
       {error && <div className="alert-inline">{error}</div>}
 
@@ -209,33 +263,117 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
       {loading ? (
         <div className="notice-inline">Carregando recomendações…</div>
+      ) : previewLine && previewReplay ? (
+        <div className="rec-grid">
+          <div>
+            <ChessBoard
+              fen={previewReplay.fen}
+              orientation={previewLine.side}
+              lastMove={previewReplay.lastMove}
+            />
+            <div className="stepper">
+              <button type="button" disabled={previewStep <= 0} onClick={() => setPreviewStep(0)}>
+                «
+              </button>
+              <button
+                type="button"
+                disabled={previewStep <= 0}
+                onClick={() => setPreviewStep((s) => Math.max(0, s - 1))}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                disabled={previewStep >= previewLine.moves_uci.length}
+                onClick={() =>
+                  setPreviewStep((s) => Math.min(previewLine.moves_uci.length, s + 1))
+                }
+              >
+                ›
+              </button>
+              <button
+                type="button"
+                disabled={previewStep >= previewLine.moves_uci.length}
+                onClick={() => setPreviewStep(previewLine.moves_uci.length)}
+              >
+                »
+              </button>
+              <span className="step-info">
+                lance {previewStep}/{previewLine.moves_uci.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="rec-copy">
+            <p className="eyebrow">Repertório salvo</p>
+            <h3>{previewLine.name}</h3>
+            <p className="eco-line">
+              de {previewLine.side === "white" ? "brancas" : "pretas"} ·{" "}
+              {uciLineToSanFormatted(previewLine.moves_uci, previewLine.root_fen)}
+            </p>
+            {previewLine.notes && <p>{previewLine.notes}</p>}
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onFocusRepertoireLine(previewLine.id)}
+              >
+                Treinar linha completa
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setPreviewLine(null)}>
+                ← Voltar às sugestões
+              </button>
+            </div>
+          </div>
+        </div>
       ) : (
         <>
-          {currentList.length > 1 && (
-            <div className="pager">
-              <span>
-                Sugestão {safeIdx + 1} de {currentList.length}
-              </span>
-              <div>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  style={{ minHeight: 30, padding: "2px 12px", marginRight: 8 }}
-                  disabled={safeIdx === 0}
-                  onClick={() => setItemIdx((i) => Math.max(0, i - 1))}
-                >
-                  ← Anterior
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  style={{ minHeight: 30, padding: "2px 12px" }}
-                  disabled={safeIdx >= currentList.length - 1}
-                  onClick={() => setItemIdx((i) => Math.min(currentList.length - 1, i + 1))}
-                >
-                  Próxima →
-                </button>
-              </div>
+          {currentList.length > 0 && (
+            <div className="rec-selector" role="listbox" aria-label="Sugestões disponíveis">
+              {level === "1" &&
+                recs?.level1_move_adjustments.map((it, idx) => (
+                  <button
+                    key={`${it.fen_key}-${it.played_uci}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === safeIdx}
+                    className={`rec-chip${idx === safeIdx ? " active" : ""}`}
+                    onClick={() => setItemIdx(idx)}
+                  >
+                    <strong>
+                      {it.eco || "N/A"} · {it.played_san} → {it.best_san}
+                    </strong>
+                    <span>−{formatPctDecimal(it.avg_win_pct_loss)} Win · {it.occurrences}×</span>
+                  </button>
+                ))}
+              {level === "2" &&
+                recs?.level2_sibling_variants.map((it, idx) => (
+                  <button
+                    key={`${it.current_eco}-${it.suggested.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === safeIdx}
+                    className={`rec-chip${idx === safeIdx ? " active" : ""}`}
+                    onClick={() => setItemIdx(idx)}
+                  >
+                    <strong>{it.suggested.name}</strong>
+                    <span>de {it.current_eco} · {it.suggested.eco}</span>
+                  </button>
+                ))}
+              {level === "3" &&
+                recs?.level3_new_openings.map((it, idx) => (
+                  <button
+                    key={`${it.replaced_eco}-${it.suggested.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === safeIdx}
+                    className={`rec-chip${idx === safeIdx ? " active" : ""}`}
+                    onClick={() => setItemIdx(idx)}
+                  >
+                    <strong>{it.suggested.name}</strong>
+                    <span>substitui {it.replaced_eco}</span>
+                  </button>
+                ))}
             </div>
           )}
 
@@ -250,35 +388,51 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                   />
                   <p className="board-cap">
                     <span>
-                      <i className="sw err" />o que você joga ({l1Item.played_san})
+                      <i className="sw err" />
+                      seu lance ({l1Item.played_san})
                     </span>
                     <span>
-                      <i className="sw best" />o que o Stockfish prefere ({l1Item.best_san})
+                      <i className="sw best" />
+                      melhor ({l1Item.best_san})
                     </span>
                   </p>
+                  {l1Item.line_prefix_san && (
+                    <p className="line-prefix">{l1Item.line_prefix_san}</p>
+                  )}
                 </div>
 
                 <div className="rec-copy">
+                  {l1Item.is_tactical_punishment && (
+                    <span className="pill-badge warn">Oportunidade tática perdida</span>
+                  )}
                   <h3>
                     {l1Item.eco ? `Em ${l1Item.eco}, ` : ""}troque {l1Item.played_san} por{" "}
                     {l1Item.best_san}
                   </h3>
                   <p className="eco-line">
-                    {l1Item.eco || "N/A"} · {l1Item.opening_name || "Abertura"} · de{" "}
-                    {l1Item.user_color === "white" ? "brancas" : "pretas"}
+                    {l1Item.eco || "N/A"} · {l1Item.opening_name || "Abertura"} · lance{" "}
+                    {l1Item.move_number} · de {l1Item.user_color === "white" ? "brancas" : "pretas"}
                   </p>
                   <p>{l1Item.rationale}</p>
+                  {l1Item.refutation_san && (
+                    <p className="refutation-note">
+                      Após <strong>{l1Item.played_san}</strong>, o adversário pune com{" "}
+                      <strong>{l1Item.refutation_san}</strong>.
+                    </p>
+                  )}
 
                   <div className="move-compare">
                     <div>
                       <span className="tag err">Seu lance habitual</span>
                       <div className="mv">{l1Item.played_san}</div>
-                      <div className="ev">perda média: −{Math.round(l1Item.avg_cp_loss)} cp</div>
+                      <div className="ev">
+                        −{formatPctDecimal(l1Item.avg_win_pct_loss)} de chance de vitória
+                      </div>
                     </div>
                     <div>
                       <span className="tag best">Recomendado</span>
                       <div className="mv">{l1Item.best_san}</div>
-                      <div className="ev">melhor opção Stockfish</div>
+                      <div className="ev">melhor lance na posição</div>
                     </div>
                   </div>
 
@@ -309,20 +463,35 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                       ? "Salvo no repertório"
                       : "Salvar no repertório"}
                   </button>
+                  {l1Item.primary_game_id && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      style={{ marginLeft: 14 }}
+                      onClick={() => onOpenGame(l1Item.primary_game_id!, l1Item.primary_ply ?? undefined)}
+                    >
+                      Ver partida
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="link-btn"
                     style={{ marginLeft: 14 }}
-                    onClick={() => void handleTurnIntoDrill()}
+                    onClick={() => {
+                      if (l1Item.primary_game_id && l1Item.primary_ply) {
+                        onFocusGameMove(l1Item.primary_game_id, l1Item.primary_ply);
+                      } else {
+                        onGoToDrills("opening_line");
+                      }
+                    }}
                   >
-                    Virar exercício de treino
+                    Treinar posição
                   </button>
                 </div>
               </div>
             ) : (
               <div className="notice-inline">
-                Nenhum ajuste de lance recorrente encontrado ainda. Analise mais partidas na tela
-                01 Fraquezas.
+                Nenhum ajuste de lance recorrente encontrado neste filtro.
               </div>
             ))}
 
@@ -375,7 +544,7 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                         </span>
                       </div>
                       <p className="board-cap">
-                        <span>{replay.sanList.join(" ") || "Posição inicial"}</span>
+                        <span>{uciLineToSanFormatted(catalogMoves.slice(0, stepCount)) || "Posição inicial"}</span>
                       </p>
                     </div>
 
@@ -391,9 +560,7 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
 
                       <div className="rec-stats">
                         <div>
-                          <span>
-                            {level === "2" ? "Abertura atual" : "Substituiria"}
-                          </span>
+                          <span>{level === "2" ? "Abertura atual" : "Substituiria"}</span>
                           <strong>
                             {l2Item ? l2Item.current_eco : l3Item?.replaced_eco} (
                             {formatPct(active.current_score_pct)})
@@ -417,31 +584,29 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                       >
                         {savedKeys[key] ? "Salvo no repertório" : "Salvar no repertório"}
                       </button>
-                      <button
-                        type="button"
-                        className="link-btn"
-                        style={{ marginLeft: 14 }}
-                        onClick={() => void handleTurnIntoDrill()}
-                      >
-                        Gerar drills do repertório
-                      </button>
                     </div>
                   </div>
                 );
               })()
             ) : (
-              <div className="notice-inline">
+              <div
+                className={`notice-inline${
+                  level === "3" && recs?.level3_sample_ready ? " healthy" : ""
+                }`}
+              >
                 <p style={{ margin: 0 }}>
                   {level === "3"
                     ? recs?.level3_gate_notice
-                    : "Nenhuma abertura atingiu ainda o limiar para sugerir variante irmã (mínimo de 2 jogos com desempenho abaixo da média). Continue analisando partidas."}
+                    : "Nenhuma abertura atingiu ainda o limiar para sugerir variante irmã neste filtro."}
                 </p>
-                {level === "3" && (
+                {level === "3" && recs && !recs.level3_sample_ready && (
                   <div style={{ marginTop: 14 }}>
                     <div className="queue-track">
                       <div
                         className="queue-fill"
-                        style={{ width: `${Math.min(100, (maxSample / 10) * 100)}%` }}
+                        style={{
+                          width: `${Math.min(100, (recs.level3_max_sample / 10) * 100)}%`,
+                        }}
                       />
                     </div>
                     <p
@@ -452,7 +617,7 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                         color: "var(--muted)",
                       }}
                     >
-                      maior amostra atual: {maxSample} / 10 jogos exigidos para troca completa
+                      maior amostra atual: {recs.level3_max_sample} / 10 jogos exigidos
                     </p>
                   </div>
                 )}
@@ -466,7 +631,7 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
         <div>
           <h3 className="section">Seu repertório atual</h3>
           <p className="section-note">
-            Compare o que você joga de fato com as linhas salvas para estudar.
+            Clique em uma linha salva para inspecionar no tabuleiro acima.
           </p>
         </div>
         <div className="seg" role="group" aria-label="Visão do repertório">
@@ -501,14 +666,16 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                 </li>
               ) : (
                 playedWhite.slice(0, 6).map((row) => (
-                  <li key={`w-${row.eco}`}>
+                  <li key={`w-${row.eco}-${row.opening_name}`}>
                     <span className="nm">
                       {row.opening_name || row.eco}
                       <small>{row.sample_moves_san || row.eco}</small>
                     </span>
                     <span className="sc">
                       {formatPct(row.score_pct)}
-                      <small>{row.games_count} jogos</small>
+                      <small>
+                        {row.wins}V · {row.draws}E · {row.losses}D
+                      </small>
                     </span>
                   </li>
                 ))
@@ -528,14 +695,16 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
                 </li>
               ) : (
                 playedBlack.slice(0, 6).map((row) => (
-                  <li key={`b-${row.eco}`}>
+                  <li key={`b-${row.eco}-${row.opening_name}`}>
                     <span className="nm">
                       {row.opening_name || row.eco}
                       <small>{row.sample_moves_san || row.eco}</small>
                     </span>
                     <span className="sc">
                       {formatPct(row.score_pct)}
-                      <small>{row.games_count} jogos</small>
+                      <small>
+                        {row.wins}V · {row.draws}E · {row.losses}D
+                      </small>
                     </span>
                   </li>
                 ))
@@ -558,10 +727,20 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
               ) : (
                 savedWhite.map((line) => (
                   <li key={line.id}>
-                    <span className="nm">
-                      {line.name}
-                      <small>{line.moves_uci.join(" ")}</small>
-                    </span>
+                    <button
+                      type="button"
+                      className="rep-item-btn"
+                      onClick={() => {
+                        setPreviewLine(line);
+                        setPreviewStep(line.moves_uci.length);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      <span className="nm">
+                        {line.name}
+                        <small>{uciLineToSanFormatted(line.moves_uci, line.root_fen)}</small>
+                      </span>
+                    </button>
                     <button
                       type="button"
                       className="link-btn danger"
@@ -588,10 +767,20 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
               ) : (
                 savedBlack.map((line) => (
                   <li key={line.id}>
-                    <span className="nm">
-                      {line.name}
-                      <small>{line.moves_uci.join(" ")}</small>
-                    </span>
+                    <button
+                      type="button"
+                      className="rep-item-btn"
+                      onClick={() => {
+                        setPreviewLine(line);
+                        setPreviewStep(line.moves_uci.length);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      <span className="nm">
+                        {line.name}
+                        <small>{uciLineToSanFormatted(line.moves_uci, line.root_fen)}</small>
+                      </span>
+                    </button>
                     <button
                       type="button"
                       className="link-btn danger"
@@ -606,11 +795,6 @@ export function OpeningsScreen({ onGoToDrills }: OpeningsScreenProps) {
           </div>
         </div>
       )}
-
-      <div className="footnote">
-        <span>Genius Chess · estudo local</span>
-        <span>Recomendações geradas das suas partidas e do catálogo ECO validado</span>
-      </div>
     </section>
   );
 }

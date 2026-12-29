@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,12 +22,13 @@ from app.services.phase_classifier import classify_game_phases
 from app.services.srs_service import generate_review_items_for_game
 
 _UPSERT_POSITION_SQL = """
-INSERT INTO positions (fen_key, eco, move_san, eval_cp, mate_in, best_move_uci, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+INSERT INTO positions (fen_key, eco, move_san, eval_cp, mate_in, best_move_uci, pv_uci, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 ON CONFLICT(fen_key) DO UPDATE SET
     eval_cp = excluded.eval_cp,
     mate_in = excluded.mate_in,
     best_move_uci = excluded.best_move_uci,
+    pv_uci = COALESCE(excluded.pv_uci, positions.pv_uci),
     move_san = COALESCE(excluded.move_san, positions.move_san),
     eco = COALESCE(positions.eco, excluded.eco),
     updated_at = excluded.updated_at
@@ -52,10 +54,43 @@ class GameAnalysisResult:
     elapsed_sec: float
 
 
+def _add_line_intermediate_fens(
+    target: set[str],
+    moves_uci: list[str],
+    root_fen: str = chess.STARTING_FEN,
+) -> None:
+    try:
+        board = chess.Board(root_fen)
+    except ValueError:
+        return
+    for uci in moves_uci:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if move not in board.legal_moves:
+            break
+        board.push(move)
+        target.add(normalize_fen_key(board))
+
+
 async def _load_known_opening_fens(db: aiosqlite.Connection) -> set[str]:
-    cursor = await db.execute("SELECT fen_key FROM opening_catalog")
-    rows = await cursor.fetchall()
-    return {str(row["fen_key"]) for row in rows}
+    known: set[str] = set()
+    cursor = await db.execute("SELECT fen_key, root_moves_uci FROM opening_catalog")
+    for row in await cursor.fetchall():
+        known.add(str(row["fen_key"]))
+        root_moves = str(row["root_moves_uci"] or "").split()
+        if root_moves:
+            _add_line_intermediate_fens(known, root_moves)
+
+    rep_cursor = await db.execute("SELECT root_fen, moves_uci_json FROM repertoire_lines")
+    for row in await rep_cursor.fetchall():
+        try:
+            moves = [str(m) for m in json.loads(str(row["moves_uci_json"]))]
+        except (ValueError, TypeError):
+            continue
+        _add_line_intermediate_fens(known, moves, root_fen=str(row["root_fen"]))
+    return known
 
 
 def _safe_move_san(board: chess.Board, move_uci: str | None) -> str | None:
@@ -75,7 +110,9 @@ async def _evaluate_board_cached(
     engine: ChessEngine,
     board: chess.Board,
     memo_cache: dict[str, PositionEval],
-    pending_positions: dict[str, tuple[str | None, str | None, int, int | None, str | None]],
+    pending_positions: dict[
+        str, tuple[str | None, str | None, int, int | None, str | None, str | None]
+    ],
     eco: str | None,
 ) -> tuple[PositionEval, bool]:
     fen_key = normalize_fen_key(board)
@@ -83,7 +120,7 @@ async def _evaluate_board_cached(
         return memo_cache[fen_key], True
 
     cursor = await db.execute(
-        "SELECT eval_cp, mate_in, best_move_uci FROM positions WHERE fen_key = ?",
+        "SELECT eval_cp, mate_in, best_move_uci, pv_uci FROM positions WHERE fen_key = ?",
         (fen_key,),
     )
     row = await cursor.fetchone()
@@ -92,6 +129,7 @@ async def _evaluate_board_cached(
             eval_cp=int(row["eval_cp"]),
             mate_in=int(row["mate_in"]) if row["mate_in"] is not None else None,
             best_move_uci=str(row["best_move_uci"]) if row["best_move_uci"] else None,
+            pv_uci=str(row["pv_uci"]) if row["pv_uci"] else None,
         )
         memo_cache[fen_key] = ev
         return ev, True
@@ -99,7 +137,14 @@ async def _evaluate_board_cached(
     ev = await engine.analyze(board)
     memo_cache[fen_key] = ev
     move_san = _safe_move_san(board, ev.best_move_uci)
-    pending_positions[fen_key] = (eco, move_san, ev.eval_cp, ev.mate_in, ev.best_move_uci)
+    pending_positions[fen_key] = (
+        eco,
+        move_san,
+        ev.eval_cp,
+        ev.mate_in,
+        ev.best_move_uci,
+        ev.pv_uci,
+    )
     return ev, False
 
 
@@ -157,7 +202,7 @@ async def analyze_single_game(
 
         memo_cache: dict[str, PositionEval] = {}
         pending_positions: dict[
-            str, tuple[str | None, str | None, int, int | None, str | None]
+            str, tuple[str | None, str | None, int, int | None, str | None, str | None]
         ] = {}
         move_rows: list[tuple[Any, ...]] = []
         phase_counts = {"opening": 0, "middlegame": 0, "endgame": 0}
@@ -224,13 +269,14 @@ async def analyze_single_game(
                 await db.executemany(
                     _UPSERT_POSITION_SQL,
                     [
-                        (fen_key, pos_eco, move_san, eval_cp, mate_in, best_uci)
+                        (fen_key, pos_eco, move_san, eval_cp, mate_in, best_uci, pv_uci)
                         for fen_key, (
                             pos_eco,
                             move_san,
                             eval_cp,
                             mate_in,
                             best_uci,
+                            pv_uci,
                         ) in pending_positions.items()
                     ],
                 )

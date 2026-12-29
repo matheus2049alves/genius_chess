@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -29,6 +30,7 @@ class PositionEval:
     eval_cp: int
     mate_in: int | None
     best_move_uci: str | None
+    pv_uci: str | None = None
 
 
 class ChessEngine(Protocol):
@@ -76,6 +78,26 @@ def compute_cp_loss(
     after = max(-clamp, min(clamp, eval_after_white_cp))
     raw_loss = (before - after) if mover_color == chess.WHITE else (after - before)
     return max(0, raw_loss)
+
+
+def cp_to_win_pct(user_cp: float) -> float:
+    """Converte centipawns (ótica do jogador) em probabilidade de vitória [0, 100] (Lichess)."""
+    clamped = max(-float(CP_LOSS_CLAMP), min(float(CP_LOSS_CLAMP), float(user_cp)))
+    return 50.0 + 50.0 * (2.0 / (1.0 + math.exp(-0.00368208 * clamped)) - 1.0)
+
+
+def compute_win_pct_loss(before_user_cp: int | None, after_user_cp: int | None) -> float:
+    """Calcula queda na probabilidade de vitória (pontos percentuais >= 0)."""
+    if before_user_cp is None or after_user_cp is None:
+        return 0.0
+    loss = cp_to_win_pct(before_user_cp) - cp_to_win_pct(after_user_cp)
+    return round(max(0.0, loss), 2)
+
+
+def move_accuracy_pct(win_pct_loss: float) -> float:
+    """Precisão estimada [0, 100] de um lance a partir da perda de Win% (Lichess)."""
+    raw = 103.1668 * math.exp(-0.04354 * max(0.0, win_pct_loss)) - 3.1669
+    return round(max(0.0, min(100.0, raw)), 1)
 
 
 class StockfishEngine:
@@ -137,7 +159,13 @@ class StockfishEngine:
         eval_cp, mate_in = score_to_white_eval(score)
         pv = info.get("pv") or []
         best_move_uci = pv[0].uci() if pv else None
-        return PositionEval(eval_cp=eval_cp, mate_in=mate_in, best_move_uci=best_move_uci)
+        pv_uci = " ".join(m.uci() for m in pv[:5]) if pv else None
+        return PositionEval(
+            eval_cp=eval_cp,
+            mate_in=mate_in,
+            best_move_uci=best_move_uci,
+            pv_uci=pv_uci,
+        )
 
 
 class FakeEngine:

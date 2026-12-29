@@ -39,6 +39,14 @@ class MoveAdjustmentResponse(BaseModel):
     max_cp_loss: int
     sample_game_ids: list[int]
     rationale: str
+    move_number: int = 1
+    line_prefix_san: str | None = None
+    refutation_uci: str | None = None
+    refutation_san: str | None = None
+    avg_win_pct_loss: float = 0.0
+    primary_game_id: int | None = None
+    primary_ply: int | None = None
+    is_tactical_punishment: bool = False
 
 
 class SiblingVariantResponse(BaseModel):
@@ -78,6 +86,8 @@ class OpeningRecommendationsResponse(BaseModel):
     level3_new_openings: list[NewOpeningResponse]
     level3_eligible_openings: int
     level3_gate_notice: str
+    level3_max_sample: int = 0
+    level3_sample_ready: bool = False
 
 
 class RepertoireCreateRequest(BaseModel):

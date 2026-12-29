@@ -1,24 +1,54 @@
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
-import type { AnalysisStatusResponse, HealthResponse, ReviewKind } from "./api/types";
+import type {
+  AnalysisStatusResponse,
+  FocusDrillRequest,
+  HealthResponse,
+  ReviewDrillItem,
+  ReviewKind,
+} from "./api/types";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DrillsScreen } from "./screens/DrillsScreen";
+import { GamesScreen } from "./screens/GamesScreen";
 import { OpeningsScreen } from "./screens/OpeningsScreen";
 
-type ScreenName = "dashboard" | "openings" | "drills";
+type ScreenName = "dashboard" | "games" | "openings" | "drills";
+export type GlobalTimeClass = "rapid" | "blitz" | "rapid,blitz";
 
-const FRAME_NAMES: Record<ScreenName, string> = {
-  dashboard: "01 · Dashboard de fraquezas",
-  openings: "02 · Recomendador de aberturas",
-  drills: "03 · Sessão de treino (SRS)",
+const TIME_CLASS_KEY = "genius_chess_time_class";
+const USERNAME = "Drunk_Magnus77";
+const DAILY_GOAL = 15;
+
+const SCREEN_LABELS: Record<ScreenName, string> = {
+  dashboard: "Diagnóstico",
+  games: "Partidas",
+  openings: "Aberturas",
+  drills: "Treino",
 };
 
 export function App() {
   const [screen, setScreen] = useState<ScreenName>("dashboard");
   const [drillKindJump, setDrillKindJump] = useState<ReviewKind | "all">("all");
+  const [focusedDrill, setFocusedDrill] = useState<ReviewDrillItem | null>(null);
+  const [timeClasses, setTimeClasses] = useState<GlobalTimeClass>(() => {
+    const saved = localStorage.getItem(TIME_CLASS_KEY);
+    if (saved === "rapid" || saved === "blitz" || saved === "rapid,blitz") return saved;
+    return "rapid";
+  });
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatusResponse | null>(null);
   const [apiError, setApiError] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [analyzeBusy, setAnalyzeBusy] = useState(false);
+  const [sideMsg, setSideMsg] = useState<string | null>(null);
+  const [dataRefreshTick, setDataRefreshTick] = useState(0);
+  const [gamesNavTick, setGamesNavTick] = useState(0);
+  const [gamesContext, setGamesContext] = useState<{
+    gameId: number | null;
+    ply: number | null;
+    eco: string | null;
+    returnTo: ScreenName | null;
+  }>({ gameId: null, ply: null, eco: null, returnTo: null });
 
   const refreshGlobal = async () => {
     try {
@@ -35,14 +65,115 @@ export function App() {
     void refreshGlobal();
   }, []);
 
+  const counts = analysisStatus?.counts;
+  const totalImported = counts
+    ? counts.pending + counts.running + counts.done + counts.error
+    : 0;
+  const analyzedCount = counts?.done ?? 0;
+  const pendingCount = (counts?.pending ?? 0) + (counts?.error ?? 0) + (counts?.running ?? 0);
+  const isPaused = analysisStatus?.paused ?? false;
+  const hasQueuedWork =
+    (analysisStatus?.queue_size ?? 0) > 0 ||
+    (analysisStatus?.active_game_ids?.length ?? 0) > 0 ||
+    (counts?.running ?? 0) > 0;
+  const isAnalyzingNow = hasQueuedWork && !isPaused;
+  const queuePct = totalImported > 0 ? Math.round((analyzedCount / totalImported) * 100) : 0;
+
+  const rapidStats = analysisStatus?.by_time_class?.rapid;
+  const blitzStats = analysisStatus?.by_time_class?.blitz;
+
+  useEffect(() => {
+    if (!isAnalyzingNow) return undefined;
+    const timer = window.setInterval(() => {
+      void refreshGlobal();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [isAnalyzingNow]);
+
+  const handleSetTimeClass = (next: GlobalTimeClass) => {
+    setTimeClasses(next);
+    localStorage.setItem(TIME_CLASS_KEY, next);
+  };
+
+  const handleSync = async () => {
+    setSyncBusy(true);
+    setSideMsg(null);
+    try {
+      const res = await api.syncGames({ username: USERNAME, months_limit: 12 });
+      setSideMsg(
+        res.inserted > 0 ? `${res.inserted} nova(s) sincronizada(s).` : "Tudo atualizado.",
+      );
+      await refreshGlobal();
+      setDataRefreshTick((t) => t + 1);
+    } catch (err) {
+      setSideMsg(err instanceof Error ? err.message : "Erro ao sincronizar.");
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleAnalysisToggle = async () => {
+    setAnalyzeBusy(true);
+    setSideMsg(null);
+    try {
+      if (isAnalyzingNow) {
+        await api.pauseAnalysis();
+        setSideMsg("Análise pausada.");
+      } else if (isPaused && pendingCount > 0) {
+        await api.resumeAnalysis();
+        setSideMsg("Análise retomada.");
+      } else if (pendingCount > 0) {
+        await api.enqueueAnalysis({ limit: null });
+        setSideMsg("Análise iniciada.");
+      }
+      await refreshGlobal();
+    } catch (err) {
+      setSideMsg(err instanceof Error ? err.message : "Erro na fila.");
+    } finally {
+      setAnalyzeBusy(false);
+    }
+  };
+
   const navigate = (target: ScreenName) => {
     setScreen(target);
     window.scrollTo({ top: 0 });
   };
 
+  const openGamesTabDirect = () => {
+    setGamesContext({ gameId: null, ply: null, eco: null, returnTo: null });
+    setGamesNavTick((t) => t + 1);
+    navigate("games");
+  };
+
+  const openGameFromScreen = (gameId: number, ply?: number) => {
+    const origin = screen !== "games" ? screen : gamesContext.returnTo;
+    setGamesContext({ gameId, ply: ply ?? null, eco: null, returnTo: origin });
+    setGamesNavTick((t) => t + 1);
+    navigate("games");
+  };
+
+  const openEcoFromScreen = (eco: string) => {
+    const origin = screen !== "games" ? screen : gamesContext.returnTo;
+    setGamesContext({ gameId: null, ply: null, eco, returnTo: origin });
+    setGamesNavTick((t) => t + 1);
+    navigate("games");
+  };
+
   const handleGoToDrills = (kind?: ReviewKind) => {
+    setFocusedDrill(null);
     setDrillKindJump(kind ?? "all");
     navigate("drills");
+  };
+
+  const handleFocusDrill = async (payload: FocusDrillRequest) => {
+    try {
+      const item = await api.focusDrill(payload);
+      setFocusedDrill(item);
+      setDrillKindJump("all");
+      navigate("drills");
+    } catch {
+      handleGoToDrills();
+    }
   };
 
   return (
@@ -54,73 +185,181 @@ export function App() {
           </div>
           <div>
             <h1>Genius Chess</h1>
-            <p>Estudo local</p>
+            <p>{USERNAME}</p>
           </div>
         </div>
 
-        <p className="pages-label">Telas</p>
-        <nav aria-label="Telas">
+        <div className="side-rhythm" role="group" aria-label="Ritmo de estudo">
+          <span className="pages-label" style={{ marginTop: 18 }}>
+            Ritmo de estudo
+          </span>
+          <div className="side-seg">
+            <button
+              type="button"
+              aria-pressed={timeClasses === "rapid"}
+              onClick={() => handleSetTimeClass("rapid")}
+            >
+              Rapid
+            </button>
+            <button
+              type="button"
+              aria-pressed={timeClasses === "blitz"}
+              onClick={() => handleSetTimeClass("blitz")}
+            >
+              Blitz
+            </button>
+            <button
+              type="button"
+              aria-pressed={timeClasses === "rapid,blitz"}
+              onClick={() => handleSetTimeClass("rapid,blitz")}
+            >
+              Ambos
+            </button>
+          </div>
+        </div>
+
+        <p className="pages-label">Estudo</p>
+        <nav aria-label="Navegação principal">
           <button
             type="button"
             aria-current={screen === "dashboard" ? "page" : undefined}
             onClick={() => navigate("dashboard")}
           >
-            <span className="n">01</span>Fraquezas
+            <span className="n">01</span>Diagnóstico
+          </button>
+          <button
+            type="button"
+            aria-current={screen === "games" ? "page" : undefined}
+            onClick={openGamesTabDirect}
+          >
+            <span className="n">02</span>Partidas
           </button>
           <button
             type="button"
             aria-current={screen === "openings" ? "page" : undefined}
             onClick={() => navigate("openings")}
           >
-            <span className="n">02</span>Aberturas
+            <span className="n">03</span>Aberturas
           </button>
           <button
             type="button"
             aria-current={screen === "drills" ? "page" : undefined}
             onClick={() => navigate("drills")}
           >
-            <span className="n">03</span>Treino
+            <span className="n">04</span>Treino
+            <span className="side-badge">{DAILY_GOAL}</span>
           </button>
         </nav>
 
         <div className="side-foot">
-          <span className="who">Drunk_Magnus77</span>
-          <p>App local de estudo. Chess.com + Stockfish rodando na sua máquina, nada sai daqui.</p>
+          <div className="side-sync">
+            <div className="side-sync-row">
+              <span>Partidas</span>
+              <strong>
+                {analyzedCount}/{totalImported}
+              </strong>
+            </div>
+            {(rapidStats || blitzStats) && (
+              <div className="side-sync-meta">
+                {rapidStats ? `Rapid ${rapidStats.done}/${rapidStats.total}` : ""}
+                {rapidStats && blitzStats ? " · " : ""}
+                {blitzStats ? `Blitz ${blitzStats.done}/${blitzStats.total}` : ""}
+              </div>
+            )}
+            <div className="side-track">
+              <div className="side-fill" style={{ width: `${queuePct}%` }} />
+            </div>
+            <div className="side-sync-actions">
+              <button
+                type="button"
+                className="side-btn"
+                disabled={syncBusy || apiError}
+                onClick={() => void handleSync()}
+              >
+                {syncBusy ? "…" : "Sincronizar"}
+              </button>
+              {pendingCount > 0 && (
+                <button
+                  type="button"
+                  className="side-btn ghost"
+                  disabled={analyzeBusy || apiError}
+                  onClick={() => void handleAnalysisToggle()}
+                >
+                  {isAnalyzingNow ? "Pausar" : "Analisar"}
+                </button>
+              )}
+            </div>
+            {sideMsg && <p className="side-msg">{sideMsg}</p>}
+          </div>
+
           <div className="status-line">
             <span className={`status-dot${apiError ? " err" : health ? " ok" : ""}`} />
             <span>
               {apiError
-                ? "API offline (:8000)"
-                : health
-                  ? health.stockfish_available
-                    ? "API + Stockfish ativos"
-                    : "API ativa · sem Stockfish"
-                  : "Conectando…"}
+                ? "Servidor offline"
+                : isAnalyzingNow
+                  ? "Analisando partidas…"
+                  : health?.stockfish_available
+                    ? "Pronto"
+                    : "Engine indisponível"}
             </span>
           </div>
         </div>
       </aside>
 
       <main>
-        <p className="frame-label">
-          <span>{FRAME_NAMES[screen]}</span>
-          <span>localhost:8080</span>
-        </p>
-
         <div className="sheet">
           {screen === "dashboard" && (
             <DashboardScreen
-              username="Drunk_Magnus77"
-              analysisStatus={analysisStatus}
-              onRefreshGlobal={refreshGlobal}
+              username={USERNAME}
+              timeClasses={timeClasses}
+              refreshTick={dataRefreshTick}
               onGoToDrills={handleGoToDrills}
+              onFocusGameMove={(gameId, ply) => void handleFocusDrill({ game_id: gameId, ply })}
+              onOpenGame={openGameFromScreen}
+              onOpenEcoGames={openEcoFromScreen}
             />
           )}
-          {screen === "openings" && <OpeningsScreen onGoToDrills={handleGoToDrills} />}
+          {screen === "games" && (
+            <GamesScreen
+              timeClasses={timeClasses}
+              refreshTick={dataRefreshTick}
+              navTick={gamesNavTick}
+              initialGameId={gamesContext.gameId}
+              initialPly={gamesContext.ply}
+              initialEco={gamesContext.eco}
+              returnToLabel={gamesContext.returnTo ? SCREEN_LABELS[gamesContext.returnTo] : null}
+              onReturnToOrigin={() => {
+                if (gamesContext.returnTo) navigate(gamesContext.returnTo);
+                else openGamesTabDirect();
+              }}
+              onClearSelection={() =>
+                setGamesContext({ gameId: null, ply: null, eco: null, returnTo: null })
+              }
+              onTrainPosition={(gameId, ply) => void handleFocusDrill({ game_id: gameId, ply })}
+            />
+          )}
+          {screen === "openings" && (
+            <OpeningsScreen
+              timeClasses={timeClasses}
+              refreshTick={dataRefreshTick}
+              onGoToDrills={handleGoToDrills}
+              onFocusGameMove={(gameId, ply) => void handleFocusDrill({ game_id: gameId, ply })}
+              onFocusRepertoireLine={(lineId) =>
+                void handleFocusDrill({ repertoire_line_id: lineId })
+              }
+              onOpenGame={openGameFromScreen}
+            />
+          )}
           {screen === "drills" && (
             <DrillsScreen
               initialKind={drillKindJump}
+              timeClasses={timeClasses}
+              focusedDrill={focusedDrill}
+              dailyGoal={DAILY_GOAL}
               onKindConsumed={() => setDrillKindJump("all")}
+              onFocusConsumed={() => setFocusedDrill(null)}
+              onOpenGame={openGameFromScreen}
             />
           )}
         </div>

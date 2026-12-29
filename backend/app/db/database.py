@@ -17,6 +17,10 @@ async def init_db(db_path: Path) -> None:
         await db.execute("PRAGMA journal_mode=WAL;")
         await db.execute("PRAGMA foreign_keys=ON;")
         await db.executescript(schema_sql)
+        cursor = await db.execute("PRAGMA table_info(positions);")
+        pos_cols = {str(row[1]) for row in await cursor.fetchall()}
+        if "pv_uci" not in pos_cols:
+            await db.execute("ALTER TABLE positions ADD COLUMN pv_uci TEXT;")
         await db.commit()
 
 

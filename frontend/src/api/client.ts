@@ -1,5 +1,9 @@
 import type {
   AnalysisStatusResponse,
+  DailySessionResponse,
+  FocusDrillRequest,
+  GameDetail,
+  GamesListResponse,
   HealthResponse,
   OpeningRecommendationsReport,
   Period,
@@ -70,6 +74,26 @@ export const api = {
 
   getAnalysisStatus: () => requestJson<AnalysisStatusResponse>("/api/analysis/status"),
 
+  listGames: (params: {
+    time_class?: string;
+    eco?: string;
+    analysis_status?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.time_class && params.time_class !== "rapid,blitz") {
+      qs.set("time_class", params.time_class);
+    }
+    if (params.eco) qs.set("eco", params.eco);
+    if (params.analysis_status) qs.set("analysis_status", params.analysis_status);
+    qs.set("limit", String(params.limit ?? 30));
+    qs.set("offset", String(params.offset ?? 0));
+    return requestJson<GamesListResponse>(`/api/games?${qs.toString()}`);
+  },
+
+  getGameDetail: (gameId: number) => requestJson<GameDetail>(`/api/games/${gameId}`),
+
   getWeaknesses: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
     const qs = new URLSearchParams({
       period: params.period,
@@ -128,6 +152,21 @@ export const api = {
   },
 
   getReviewStats: () => requestJson<ReviewStats>("/api/reviews/stats"),
+
+  getDailySession: (params: { daily_goal?: number; kind?: ReviewKind | "all"; time_class?: string }) => {
+    const qs = new URLSearchParams({ daily_goal: String(params.daily_goal ?? 15) });
+    if (params.kind && params.kind !== "all") qs.set("kind", params.kind);
+    if (params.time_class && params.time_class !== "rapid,blitz") {
+      qs.set("time_class", params.time_class);
+    }
+    return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`);
+  },
+
+  focusDrill: (payload: FocusDrillRequest) =>
+    requestJson<ReviewDrillItem>("/api/reviews/focus", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   answerReview: (
     itemId: number,

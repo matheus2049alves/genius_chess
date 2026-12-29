@@ -6,6 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.schemas.reviews import (
+    DailySessionResponse,
+    FocusDrillRequest,
     ReviewAnswerRequest,
     ReviewAnswerResponse,
     ReviewDrillItemResponse,
@@ -16,7 +18,9 @@ from app.schemas.reviews import (
 )
 from app.services.srs_service import (
     answer_review_item,
+    focus_or_create_drill,
     generate_review_items,
+    get_daily_workout_session,
     get_due_reviews,
     get_review_stats,
 )
@@ -59,6 +63,48 @@ async def review_stats(request: Request) -> ReviewStatsResponse:
     settings = request.app.state.settings
     stats = await get_review_stats(settings.database_path)
     return ReviewStatsResponse(**asdict(stats))
+
+
+@router.get("/daily-session", response_model=DailySessionResponse)
+async def daily_session(
+    request: Request,
+    daily_goal: int = Query(default=15, ge=1, le=50),
+    kind: Literal["opening_line", "tactic", "game_blunder", "endgame"] | None = Query(default=None),
+    time_class: str | None = Query(default=None),
+) -> DailySessionResponse:
+    settings = request.app.state.settings
+    session = await get_daily_workout_session(
+        db_path=settings.database_path,
+        daily_goal=daily_goal,
+        kind=kind,
+        time_class=time_class,
+    )
+    return DailySessionResponse(
+        daily_goal=session.daily_goal,
+        active_due_count=session.active_due_count,
+        backlog_new_count=session.backlog_new_count,
+        items=[ReviewDrillItemResponse(**asdict(i)) for i in session.items],
+    )
+
+
+@router.post("/focus", response_model=ReviewDrillItemResponse)
+async def focus_drill(
+    payload: FocusDrillRequest,
+    request: Request,
+) -> ReviewDrillItemResponse:
+    settings = request.app.state.settings
+    try:
+        item = await focus_or_create_drill(
+            db_path=settings.database_path,
+            game_id=payload.game_id,
+            ply=payload.ply,
+            repertoire_line_id=payload.repertoire_line_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ReviewDrillItemResponse(**asdict(item))
 
 
 @router.post("/{item_id}/answer", response_model=ReviewAnswerResponse)

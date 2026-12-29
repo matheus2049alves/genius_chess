@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import io
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,7 +13,12 @@ import chess
 import chess.pgn
 
 from app.db.database import get_db
-from app.services.pgn_parser import extract_user_outcome
+from app.services.engine import compute_win_pct_loss, move_accuracy_pct
+from app.services.pgn_parser import (
+    extract_pgn_clocks_and_meta,
+    extract_user_outcome,
+    normalize_fen_key,
+)
 
 OPENING_EARLY_MISTAKE_CP = 120
 TACTICAL_BLUNDER_CP = 200
@@ -23,6 +28,10 @@ ENDGAME_ADVANTAGE_CP = 150
 ENDGAME_DISADVANTAGE_CP = -150
 EXIT_EVAL_CLAMP = 1000
 DEFAULT_TIME_CLASSES: tuple[str, ...] = ("rapid", "blitz")
+UMBRELLA_ECOS: frozenset[str] = frozenset({"A00", "B00", "B20", "C00", "C20", "D00"})
+_FAMILY_STOP_WORDS: frozenset[str] = frozenset(
+    {"variation", "attack", "defense", "defence", "accepted", "declined", "modern", "main"}
+)
 
 Period = Literal["30d", "90d", "all"]
 SideFilter = Literal["white", "black", "both"]
@@ -74,6 +83,36 @@ class PlayerRatings:
 
 
 @dataclass
+class MoveRangeBucket:
+    label: str
+    user_moves: int
+    blunders: int
+    blunder_rate_pct: float
+    avg_win_pct_loss: float
+    accuracy_pct: float | None = None
+
+
+@dataclass
+class TrendComparison:
+    recent_games: int
+    recent_accuracy_pct: float | None
+    accuracy_delta: float | None
+    recent_blunders_per_game: float | None
+    blunders_delta: float | None
+
+
+@dataclass
+class TimeManagementSummary:
+    games_with_clocks: int
+    lost_on_time: int
+    time_trouble_moves: int
+    time_trouble_blunders: int
+    time_trouble_blunder_rate_pct: float
+    impulsive_blunders: int
+    avg_blunder_time_sec: float | None
+
+
+@dataclass
 class OpeningPhaseSummary:
     games_count: int
     user_moves: int
@@ -83,6 +122,7 @@ class OpeningPhaseSummary:
     early_mistake_rate_pct: float
     avg_exit_eval_cp: float | None
     by_eco: list[OpeningEcoStat]
+    accuracy_pct: float | None = None
 
 
 @dataclass
@@ -97,6 +137,7 @@ class MiddlegamePhaseSummary:
     missed_chances_per_game: float
     queen_middlegame_acpl: float | None
     queen_middlegame_moves: int
+    accuracy_pct: float | None = None
 
 
 @dataclass
@@ -112,6 +153,7 @@ class EndgamePhaseSummary:
     inferior_endgames: int
     saved_endgames: int
     defense_rate: float | None
+    accuracy_pct: float | None = None
 
 
 @dataclass
@@ -130,6 +172,12 @@ class CriticalBlunder:
     eval_before_user_cp: int | None
     eval_after_user_cp: int | None
     cp_loss: int
+    move_number: int = 1
+    played_san: str | None = None
+    best_san: str | None = None
+    refutation_uci: str | None = None
+    refutation_san: str | None = None
+    win_pct_loss: float = 0.0
 
 
 @dataclass
@@ -157,6 +205,10 @@ class WeaknessReport:
     eval_curve: list[EvalCurvePoint]
     steepest_drop_window: SteepestDropWindow | None
     ratings: PlayerRatings
+    overall_accuracy_pct: float | None = None
+    move_buckets: list[MoveRangeBucket] | None = None
+    trend_30d: TrendComparison | None = None
+    time_management: TimeManagementSummary | None = None
 
 
 @dataclass
@@ -192,6 +244,136 @@ def _avg(values: Sequence[int | float]) -> float | None:
     if not values:
         return None
     return round(sum(values) / len(values), 2)
+
+
+def uci_to_san(fen: str, move_uci: str | None) -> str | None:
+    if not move_uci:
+        return None
+    try:
+        board = chess.Board(fen)
+        move = chess.Move.from_uci(move_uci)
+        if move in board.legal_moves:
+            return board.san(move)
+    except ValueError:
+        pass
+    return move_uci
+
+
+def normalize_opening_family(opening_name: str | None, eco: str) -> str:
+    """Normaliza nome da família para separar aberturas distintas em ECOs guarda-chuva."""
+    if not opening_name:
+        return eco
+    cleaned = re.sub(r"\s+\d+\..*$", "", opening_name).strip()
+    if not cleaned:
+        return eco
+    tokens = cleaned.split()
+    picked: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if len(picked) >= 2 and low in _FAMILY_STOP_WORDS:
+            break
+        picked.append(tok)
+        if len(picked) >= 2 and low in {"opening", "game", "defense", "defence", "attack", "gambit"}:
+            break
+        if len(picked) >= 3:
+            break
+    return " ".join(picked) if picked else cleaned
+
+
+def _format_refutation_san(
+    board_after: chess.Board,
+    best_move_uci: str | None,
+    pv_uci: str | None,
+    max_plies: int = 3,
+) -> tuple[str | None, str | None]:
+    uci_seq: list[str] = []
+    if pv_uci:
+        uci_seq = [tok for tok in pv_uci.split() if tok][:max_plies]
+    elif best_move_uci:
+        uci_seq = [best_move_uci]
+    if not uci_seq:
+        return None, None
+
+    first_uci = uci_seq[0]
+    sim = board_after.copy(stack=False)
+    sans: list[str] = []
+    for uci in uci_seq:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if move not in sim.legal_moves:
+            break
+        sans.append(sim.san(move))
+        sim.push(move)
+    if not sans:
+        return first_uci, None
+    return first_uci, " ".join(sans)
+
+
+async def lookup_refutations_batch(
+    db: Any,
+    pairs: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[str | None, str | None]]:
+    """Resolve refutação do adversário via cache `positions` em lote (sem N+1)."""
+    if not pairs:
+        return {}
+    after_map: dict[tuple[str, str], tuple[str, chess.Board]] = {}
+    unique_keys: set[str] = set()
+    for fen_before, played_uci in set(pairs):
+        if not fen_before or not played_uci:
+            continue
+        try:
+            board = chess.Board(fen_before)
+            move = chess.Move.from_uci(played_uci)
+            if move not in board.legal_moves:
+                continue
+            board.push(move)
+        except ValueError:
+            continue
+        fen_key = normalize_fen_key(board)
+        after_map[(fen_before, played_uci)] = (fen_key, board)
+        unique_keys.add(fen_key)
+
+    if not unique_keys:
+        return {}
+
+    pos_cache: dict[str, tuple[str | None, str | None]] = {}
+    keys_list = list(unique_keys)
+    chunk_size = 450
+    for idx in range(0, len(keys_list), chunk_size):
+        chunk = keys_list[idx : idx + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = await (
+            await db.execute(
+                f"SELECT fen_key, best_move_uci, pv_uci FROM positions WHERE fen_key IN ({placeholders})",
+                chunk,
+            )
+        ).fetchall()
+        for row in rows:
+            best_u = str(row["best_move_uci"]) if row["best_move_uci"] else None
+            pv_u = str(row["pv_uci"]) if row["pv_uci"] else None
+            pos_cache[str(row["fen_key"])] = (best_u, pv_u)
+
+    result: dict[tuple[str, str], tuple[str | None, str | None]] = {}
+    for pair, (fen_key, board_after) in after_map.items():
+        cached = pos_cache.get(fen_key)
+        if cached is None:
+            continue
+        result[pair] = _format_refutation_san(board_after, cached[0], cached[1])
+    return result
+
+
+def _move_bucket_label(move_number: int) -> str:
+    if move_number <= 10:
+        return "1–10"
+    if move_number <= 20:
+        return "11–20"
+    if move_number <= 30:
+        return "21–30"
+    if move_number <= 40:
+        return "31–40"
+    return "41+"
 
 
 def _extract_elo_from_pgn(pgn_raw: str | None, user_color: str) -> int | None:
@@ -338,15 +520,14 @@ def infer_player_profile(
     ):
         if middlegame.blunders_per_game >= 1.5:
             reasons.append(
-                f"Taxa alta de blunders táticos no meio-jogo "
-                f"({middlegame.blunders_per_game:.2f} por partida, limiar >= 1.5)."
+                f"Você comete em média {middlegame.blunders_per_game:.1f} erros graves no meio-jogo por partida."
             )
         if middlegame.acpl is not None and middlegame.acpl >= 75.0:
             reasons.append(
-                f"ACPL elevado no meio-jogo ({middlegame.acpl:.1f} cp, limiar >= 75.0)."
+                "A precisão cai bastante quando as posições ficam taticamente complexas."
             )
         reasons.append(
-            "Linhas de sistema e menor complexidade tática tendem a reduzir erros imediatos."
+            "Estruturas de sistema e menor caos tático ajudam a reduzir erros imediatos e subir o rating mais rápido."
         )
         return PlayerProfile(
             style="system",
@@ -494,6 +675,7 @@ async def build_weakness_report(
                 early_mistake_rate_pct=0.0,
                 avg_exit_eval_cp=None,
                 by_eco=[],
+                accuracy_pct=None,
             )
             empty_middlegame = MiddlegamePhaseSummary(
                 games_count=0,
@@ -506,6 +688,7 @@ async def build_weakness_report(
                 missed_chances_per_game=0.0,
                 queen_middlegame_acpl=None,
                 queen_middlegame_moves=0,
+                accuracy_pct=None,
             )
             empty_endgame = EndgamePhaseSummary(
                 games_count=0,
@@ -519,6 +702,7 @@ async def build_weakness_report(
                 inferior_endgames=0,
                 saved_endgames=0,
                 defense_rate=None,
+                accuracy_pct=None,
             )
             return WeaknessReport(
                 period=period,
@@ -535,6 +719,10 @@ async def build_weakness_report(
                 eval_curve=[],
                 steepest_drop_window=None,
                 ratings=ratings,
+                overall_accuracy_pct=None,
+                move_buckets=[],
+                trend_30d=None,
+                time_management=None,
             )
 
         games_by_id = {int(row["id"]): dict(row) for row in game_rows}
@@ -559,18 +747,22 @@ async def build_weakness_report(
         moves_by_game[int(row["game_id"])].append(dict(row))
 
     all_user_losses: list[int] = []
+    all_user_accs: list[float] = []
     opening_losses: list[int] = []
+    opening_accs: list[float] = []
     opening_early_mistakes = 0
     opening_exit_evals: list[int] = []
     opening_games_count = 0
 
     middlegame_losses: list[int] = []
+    middlegame_accs: list[float] = []
     middlegame_blunders = 0
     middlegame_missed_chances = 0
     middlegame_games_count = 0
     queen_mg_losses: list[int] = []
 
     endgame_losses: list[int] = []
+    endgame_accs: list[float] = []
     endgame_blunders = 0
     endgame_games_count = 0
     winning_endgames = 0
@@ -579,9 +771,25 @@ async def build_weakness_report(
     inferior_endgames = 0
     saved_endgames = 0
 
-    eco_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    eco_buckets: dict[tuple[str, str, str], dict[str, Any]] = {}
     blunder_candidates: list[CriticalBlunder] = []
     curve_buckets: dict[int, list[int]] = defaultdict(list)
+    range_labels = ("1–10", "11–20", "21–30", "31–40", "41+")
+    move_range_data: dict[str, dict[str, Any]] = {
+        lbl: {"moves": 0, "blunders": 0, "win_losses": [], "accs": []}
+        for lbl in range_labels
+    }
+    cutoff_30d = _period_cutoff_iso("30d") if period == "all" else None
+    recent_30d_games = 0
+    recent_30d_accs: list[float] = []
+    recent_30d_blunders = 0
+
+    games_with_clocks = 0
+    lost_on_time = 0
+    time_trouble_moves = 0
+    time_trouble_blunders = 0
+    impulsive_blunders = 0
+    blunder_times: list[float] = []
 
     for game_id, game in games_by_id.items():
         user_color = str(game["user_color"])
@@ -589,13 +797,25 @@ async def build_weakness_report(
         eco = str(game["eco"]) if game["eco"] else "N/A"
         opening_name = str(game["opening_name"]) if game["opening_name"] else None
         opponent = str(game["black"]) if user_color == "white" else str(game["white"])
+        played_at_str = str(game["played_at"])
+        time_class_game = str(game["time_class"]).lower()
+        pgn_meta = extract_pgn_clocks_and_meta(str(game.get("pgn_raw") or ""))
+        if pgn_meta.clocks_by_ply:
+            games_with_clocks += 1
+        if outcome == "loss" and pgn_meta.termination == "time":
+            lost_on_time += 1
+        is_recent_30d = cutoff_30d is not None and played_at_str >= cutoff_30d
+        if is_recent_30d:
+            recent_30d_games += 1
 
-        bucket_key = (eco, user_color)
+        family = normalize_opening_family(opening_name, eco) if eco in UMBRELLA_ECOS else eco
+        bucket_key = (eco, family, user_color)
         bucket = eco_buckets.setdefault(
             bucket_key,
             {
                 "eco": eco,
-                "opening_name": opening_name,
+                "name_counter": Counter(),
+                "sample_counter": Counter(),
                 "user_color": user_color,
                 "games_count": 0,
                 "wins": 0,
@@ -604,16 +824,14 @@ async def build_weakness_report(
                 "cp_losses": [],
                 "early_mistakes": 0,
                 "exit_evals": [],
-                "sample_moves_san": None,
             },
         )
         bucket["games_count"] += 1
-        if bucket["opening_name"] is None and opening_name is not None:
-            bucket["opening_name"] = opening_name
-        if bucket["sample_moves_san"] is None:
-            bucket["sample_moves_san"] = _extract_sample_moves_san(
-                str(game.get("pgn_raw") or "")
-            )
+        if opening_name is not None:
+            bucket["name_counter"][opening_name] += 1
+        sample_san = _extract_sample_moves_san(str(game.get("pgn_raw") or ""))
+        if sample_san:
+            bucket["sample_counter"][sample_san] += 1
         if outcome == "win":
             bucket["wins"] += 1
         elif outcome == "draw":
@@ -676,18 +894,51 @@ async def build_weakness_report(
 
             cp_loss = int(m["cp_loss"])
             phase = str(m["phase"])
+            ply = int(m["ply"])
+            move_num = (ply + 1) // 2
             eval_before_user = to_user_pov(m["eval_before_cp"], user_color)
             eval_after_user = to_user_pov(m["eval_after_cp"], user_color)
+            wp_loss = compute_win_pct_loss(eval_before_user, eval_after_user)
+            acc = move_accuracy_pct(wp_loss)
             all_user_losses.append(cp_loss)
+            all_user_accs.append(acc)
+
+            lbl = _move_bucket_label(move_num)
+            mrd = move_range_data[lbl]
+            mrd["moves"] += 1
+            mrd["win_losses"].append(wp_loss)
+            mrd["accs"].append(acc)
+            if wp_loss >= 15.0:
+                mrd["blunders"] += 1
+
+            clk_left = pgn_meta.clocks_by_ply.get(ply)
+            spent = pgn_meta.time_spent_by_ply.get(ply)
+            trouble_sec = 30.0 if time_class_game == "rapid" else 15.0
+            plenty_sec = 120.0 if time_class_game == "rapid" else 45.0
+            if clk_left is not None and clk_left < trouble_sec:
+                time_trouble_moves += 1
+                if wp_loss >= 15.0:
+                    time_trouble_blunders += 1
+            if wp_loss >= 15.0 and spent is not None:
+                blunder_times.append(spent)
+                if spent <= 3.0 and clk_left is not None and clk_left >= plenty_sec:
+                    impulsive_blunders += 1
+
+            if is_recent_30d:
+                recent_30d_accs.append(acc)
+                if phase == "middlegame" and cp_loss >= TACTICAL_BLUNDER_CP:
+                    recent_30d_blunders += 1
 
             if phase == "opening":
                 opening_losses.append(cp_loss)
+                opening_accs.append(acc)
                 bucket["cp_losses"].append(cp_loss)
                 if cp_loss >= OPENING_EARLY_MISTAKE_CP:
                     opening_early_mistakes += 1
                     bucket["early_mistakes"] += 1
             elif phase == "middlegame":
                 middlegame_losses.append(cp_loss)
+                middlegame_accs.append(acc)
                 if cp_loss >= TACTICAL_BLUNDER_CP:
                     middlegame_blunders += 1
                 if (
@@ -700,25 +951,31 @@ async def build_weakness_report(
                     queen_mg_losses.append(cp_loss)
             elif phase == "endgame":
                 endgame_losses.append(cp_loss)
+                endgame_accs.append(acc)
                 if cp_loss >= TACTICAL_BLUNDER_CP:
                     endgame_blunders += 1
 
+            fen_before = str(m["fen_before"])
+            played_uci = str(m["played_uci"])
+            best_uci = str(m["best_uci"]) if m["best_uci"] else None
             blunder_candidates.append(
                 CriticalBlunder(
                     game_id=game_id,
-                    played_at=str(game["played_at"]),
+                    played_at=played_at_str,
                     opponent=opponent,
                     user_color=user_color,
                     eco=None if eco == "N/A" else eco,
                     opening_name=opening_name,
                     phase=phase,
-                    ply=int(m["ply"]),
-                    fen_before=str(m["fen_before"]),
-                    played_uci=str(m["played_uci"]),
-                    best_uci=str(m["best_uci"]) if m["best_uci"] else None,
+                    ply=ply,
+                    fen_before=fen_before,
+                    played_uci=played_uci,
+                    best_uci=best_uci,
                     eval_before_user_cp=eval_before_user,
                     eval_after_user_cp=eval_after_user,
                     cp_loss=cp_loss,
+                    move_number=move_num,
+                    win_pct_loss=wp_loss,
                 )
             )
 
@@ -727,10 +984,18 @@ async def build_weakness_report(
     for bucket in eco_buckets.values():
         gc = bucket["games_count"]
         score_pct = round(((bucket["wins"] + 0.5 * bucket["draws"]) / gc) * 100.0, 1)
+        most_common_name = (
+            str(bucket["name_counter"].most_common(1)[0][0]) if bucket["name_counter"] else None
+        )
+        most_common_sample = (
+            str(bucket["sample_counter"].most_common(1)[0][0])
+            if bucket["sample_counter"]
+            else None
+        )
         by_eco.append(
             OpeningEcoStat(
                 eco=bucket["eco"],
-                opening_name=bucket["opening_name"],
+                opening_name=most_common_name,
                 user_color=bucket["user_color"],
                 games_count=gc,
                 wins=bucket["wins"],
@@ -741,7 +1006,7 @@ async def build_weakness_report(
                 early_mistakes=bucket["early_mistakes"],
                 early_mistakes_per_game=round(bucket["early_mistakes"] / gc, 2),
                 avg_exit_eval_cp=_avg(bucket["exit_evals"]),
-                sample_moves_san=bucket["sample_moves_san"],
+                sample_moves_san=most_common_sample,
             )
         )
     by_eco.sort(key=lambda item: (-item.games_count, item.score_pct, item.eco, item.user_color))
@@ -762,6 +1027,7 @@ async def build_weakness_report(
         ),
         avg_exit_eval_cp=_avg(opening_exit_evals),
         by_eco=by_eco,
+        accuracy_pct=_avg(opening_accs),
     )
 
     mg_user_moves = len(middlegame_losses)
@@ -786,6 +1052,7 @@ async def build_weakness_report(
         ),
         queen_middlegame_acpl=_avg(queen_mg_losses),
         queen_middlegame_moves=len(queen_mg_losses),
+        accuracy_pct=_avg(middlegame_accs),
     )
 
     conversion_rate = (
@@ -804,10 +1071,79 @@ async def build_weakness_report(
         inferior_endgames=inferior_endgames,
         saved_endgames=saved_endgames,
         defense_rate=defense_rate,
+        accuracy_pct=_avg(endgame_accs),
     )
 
     blunder_candidates.sort(key=lambda b: (-b.cp_loss, b.ply, b.game_id))
-    top_blunders = blunder_candidates[: max(0, top_blunders_limit)]
+    top_blunders_raw = blunder_candidates[: max(0, top_blunders_limit)]
+
+    top_blunders: list[CriticalBlunder] = []
+    if top_blunders_raw:
+        async with get_db(db_path) as db:
+            ref_map = await lookup_refutations_batch(
+                db, [(b.fen_before, b.played_uci) for b in top_blunders_raw]
+            )
+        for b in top_blunders_raw:
+            ref_uci, ref_san = ref_map.get((b.fen_before, b.played_uci), (None, None))
+            top_blunders.append(
+                CriticalBlunder(
+                    game_id=b.game_id,
+                    played_at=b.played_at,
+                    opponent=b.opponent,
+                    user_color=b.user_color,
+                    eco=b.eco,
+                    opening_name=b.opening_name,
+                    phase=b.phase,
+                    ply=b.ply,
+                    fen_before=b.fen_before,
+                    played_uci=b.played_uci,
+                    best_uci=b.best_uci,
+                    eval_before_user_cp=b.eval_before_user_cp,
+                    eval_after_user_cp=b.eval_after_user_cp,
+                    cp_loss=b.cp_loss,
+                    move_number=b.move_number,
+                    played_san=uci_to_san(b.fen_before, b.played_uci),
+                    best_san=uci_to_san(b.fen_before, b.best_uci),
+                    refutation_uci=ref_uci,
+                    refutation_san=ref_san,
+                    win_pct_loss=b.win_pct_loss,
+                )
+            )
+
+    move_buckets: list[MoveRangeBucket] = []
+    for lbl in range_labels:
+        data = move_range_data[lbl]
+        mc = int(data["moves"])
+        bl = int(data["blunders"])
+        move_buckets.append(
+            MoveRangeBucket(
+                label=lbl,
+                user_moves=mc,
+                blunders=bl,
+                blunder_rate_pct=round((bl / mc) * 100.0, 1) if mc > 0 else 0.0,
+                avg_win_pct_loss=round(sum(data["win_losses"]) / mc, 1) if mc > 0 else 0.0,
+                accuracy_pct=_avg(data["accs"]),
+            )
+        )
+
+    overall_accuracy_pct = _avg(all_user_accs)
+    trend_30d: TrendComparison | None = None
+    if period == "all" and recent_30d_games >= 5:
+        rec_acc = _avg(recent_30d_accs)
+        rec_bpg = round(recent_30d_blunders / recent_30d_games, 2)
+        acc_delta = (
+            round(rec_acc - overall_accuracy_pct, 1)
+            if rec_acc is not None and overall_accuracy_pct is not None
+            else None
+        )
+        bpg_delta = round(rec_bpg - middlegame_summary.blunders_per_game, 2)
+        trend_30d = TrendComparison(
+            recent_games=recent_30d_games,
+            recent_accuracy_pct=rec_acc,
+            accuracy_delta=acc_delta,
+            recent_blunders_per_game=rec_bpg,
+            blunders_delta=bpg_delta,
+        )
 
     eval_curve = [
         EvalCurvePoint(
@@ -819,6 +1155,20 @@ async def build_weakness_report(
         if vals
     ]
     steepest_drop = _compute_steepest_drop_window(eval_curve)
+
+    time_management = TimeManagementSummary(
+        games_with_clocks=games_with_clocks,
+        lost_on_time=lost_on_time,
+        time_trouble_moves=time_trouble_moves,
+        time_trouble_blunders=time_trouble_blunders,
+        time_trouble_blunder_rate_pct=(
+            round((time_trouble_blunders / time_trouble_moves) * 100.0, 1)
+            if time_trouble_moves > 0
+            else 0.0
+        ),
+        impulsive_blunders=impulsive_blunders,
+        avg_blunder_time_sec=_avg(blunder_times),
+    )
 
     profile = infer_player_profile(games_analyzed, middlegame_summary, endgame_summary)
 
@@ -837,6 +1187,10 @@ async def build_weakness_report(
         eval_curve=eval_curve,
         steepest_drop_window=steepest_drop,
         ratings=ratings,
+        overall_accuracy_pct=overall_accuracy_pct,
+        move_buckets=move_buckets,
+        trend_30d=trend_30d,
+        time_management=time_management,
     )
 
 

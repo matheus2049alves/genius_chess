@@ -134,6 +134,59 @@ export function uciToSanSafe(fen: string, uci: string | null | undefined): strin
 export const KIND_LABELS: Record<string, string> = {
   opening_line: "Linha de abertura",
   tactic: "Tática",
-  game_blunder: "Capivarada de partida",
+  game_blunder: "Erro grave",
   endgame: "Final",
 };
+
+export const PHASE_LABELS_PT: Record<string, string> = {
+  opening: "Abertura",
+  middlegame: "Meio-jogo",
+  endgame: "Final",
+};
+
+export function formatPhasePt(phase: string | null | undefined): string {
+  if (!phase) return "";
+  return PHASE_LABELS_PT[phase] ?? phase;
+}
+
+export function formatPctDecimal(val: number | null | undefined, digits = 1): string {
+  if (val === null || val === undefined) return "n/d";
+  return `${val.toFixed(digits).replace(".", ",")}%`;
+}
+
+export function uciLineToSanFormatted(movesUci: string[], rootFen?: string): string {
+  if (!movesUci.length) return "";
+  const chess = rootFen ? new Chess(rootFen) : new Chess();
+  const parts: string[] = [];
+  for (const uci of movesUci) {
+    if (!uci || uci.length < 4) break;
+    const isWhite = chess.turn() === "w";
+    const moveNo = chess.moveNumber();
+    try {
+      const moved = chess.move({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        promotion: uci.length >= 5 ? uci[4] : undefined,
+      });
+      if (!moved) break;
+      if (isWhite) {
+        parts.push(`${moveNo}.${moved.san}`);
+      } else if (parts.length === 0) {
+        parts.push(`${moveNo}...${moved.san}`);
+      } else {
+        parts.push(moved.san);
+      }
+    } catch {
+      break;
+    }
+  }
+  return parts.join(" ");
+}
+
+export function formatClockSec(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec)) return "—";
+  const clamped = Math.max(0, Math.round(sec));
+  const mins = Math.floor(clamped / 60);
+  const rem = clamped % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}

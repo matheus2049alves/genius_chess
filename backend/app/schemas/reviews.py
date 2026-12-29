@@ -37,6 +37,28 @@ class ReviewDrillItemResponse(BaseModel):
     interval_days: int
     streak: int
     due_at: str
+    game_id: int | None = None
+    ply: int | None = None
+    move_number: int | None = None
+    prev_fen: str | None = None
+    opponent_last_move_uci: str | None = None
+    win_pct_loss: float | None = None
+    refutation_san: str | None = None
+    line_moves_uci: list[str] | None = None
+    line_moves_san: list[str] | None = None
+
+
+class DailySessionResponse(BaseModel):
+    daily_goal: int
+    active_due_count: int
+    backlog_new_count: int
+    items: list[ReviewDrillItemResponse]
+
+
+class FocusDrillRequest(BaseModel):
+    game_id: int | None = None
+    ply: int | None = None
+    repertoire_line_id: int | None = None
 
 
 class ReviewDueListResponse(BaseModel):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -7,8 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import chess
+import chess.pgn
 
 from app.db.database import get_db
+from app.services.engine import compute_win_pct_loss
 from app.services.opening_catalog import (
     OpeningCatalogItem,
     list_opening_catalog,
@@ -21,6 +24,8 @@ from app.services.weakness_report import (
     PlayerProfile,
     SideFilter,
     build_weakness_report,
+    lookup_refutations_batch,
+    to_user_pov,
 )
 
 MIN_GAMES_LEVEL3 = 10
@@ -45,6 +50,14 @@ class MoveAdjustmentRecommendation:
     max_cp_loss: int
     sample_game_ids: list[int]
     rationale: str
+    move_number: int = 1
+    line_prefix_san: str | None = None
+    refutation_uci: str | None = None
+    refutation_san: str | None = None
+    avg_win_pct_loss: float = 0.0
+    primary_game_id: int | None = None
+    primary_ply: int | None = None
+    is_tactical_punishment: bool = False
 
 
 @dataclass(frozen=True)
@@ -87,6 +100,8 @@ class OpeningRecommendationsReport:
     level3_new_openings: list[NewOpeningRecommendation]
     level3_eligible_openings: int
     level3_gate_notice: str
+    level3_max_sample: int = 0
+    level3_sample_ready: bool = False
 
 
 def _uci_to_san(fen: str, move_uci: str) -> str:
@@ -128,6 +143,29 @@ def _shared_prefix_len(a: Sequence[str], b: Sequence[str]) -> int:
             break
         count += 1
     return count
+
+
+def _extract_prefix_san_from_pgn(pgn_raw: str | None, before_ply: int) -> str | None:
+    if not pgn_raw or before_ply <= 1:
+        return None
+    try:
+        game = chess.pgn.read_game(io.StringIO(pgn_raw))
+    except (ValueError, KeyError, IndexError):
+        return None
+    if game is None:
+        return None
+    board = game.board()
+    parts: list[str] = []
+    for idx, move in enumerate(game.mainline_moves()):
+        if idx >= before_ply - 1:
+            break
+        san = board.san(move)
+        board.push(move)
+        if idx % 2 == 0:
+            parts.append(f"{idx // 2 + 1}.{san}")
+        else:
+            parts.append(san)
+    return " ".join(parts) if parts else None
 
 
 def _score_catalog_fit(item: OpeningCatalogItem, profile: PlayerProfile) -> int:
@@ -190,9 +228,12 @@ async def build_opening_recommendations(
                     g.eco,
                     g.opening_name,
                     g.user_color,
+                    m.ply,
                     m.fen_before,
                     m.played_uci,
                     m.best_uci,
+                    m.eval_before_cp,
+                    m.eval_after_cp,
                     m.cp_loss
                 FROM game_moves m
                 JOIN games g ON g.id = m.game_id
@@ -233,6 +274,11 @@ async def build_opening_recommendations(
         played_uci = str(row["played_uci"])
         best_uci = str(row["best_uci"])
         cp_loss = int(row["cp_loss"])
+        ply = int(row["ply"])
+        gid = int(row["game_id"])
+        eb_user = to_user_pov(row["eval_before_cp"], user_color)
+        ea_user = to_user_pov(row["eval_after_cp"], user_color)
+        wp_loss = compute_win_pct_loss(eb_user, ea_user)
         key = (user_color, fen_key, played_uci)
         bucket = grouped_l1.setdefault(
             key,
@@ -245,24 +291,35 @@ async def build_opening_recommendations(
                 "played_uci": played_uci,
                 "best_counter": Counter(),
                 "losses": [],
+                "wp_losses": [],
                 "game_ids": set(),
+                "primary_game_id": gid,
+                "primary_ply": ply,
             },
         )
         bucket["best_counter"][best_uci] += 1
         bucket["losses"].append(cp_loss)
-        bucket["game_ids"].add(int(row["game_id"]))
+        bucket["wp_losses"].append(wp_loss)
+        bucket["game_ids"].add(gid)
 
     l1_candidates: list[tuple[tuple[int, float], MoveAdjustmentRecommendation]] = []
     for bucket in grouped_l1.values():
         losses: list[int] = bucket["losses"]
+        wp_losses: list[float] = bucket["wp_losses"]
         occurrences = len(losses)
         avg_loss = round(sum(losses) / occurrences, 1)
+        avg_wp_loss = round(sum(wp_losses) / occurrences, 1)
         max_loss = max(losses)
         if not ((occurrences >= 2 and avg_loss >= 60.0) or (occurrences == 1 and avg_loss >= 120.0)):
             continue
         best_uci = str(bucket["best_counter"].most_common(1)[0][0])
         played_san = _uci_to_san(bucket["fen_before"], bucket["played_uci"])
         best_san = _uci_to_san(bucket["fen_before"], best_uci)
+        primary_ply = int(bucket["primary_ply"])
+        move_number = (primary_ply + 1) // 2
+        is_tactical = (
+            ("x" in best_san or "+" in best_san or "#" in best_san) and avg_loss >= 140.0
+        )
         freq_txt = (
             f"recorrente em {occurrences} partidas"
             if occurrences >= 2
@@ -271,7 +328,7 @@ async def build_opening_recommendations(
         eco_txt = bucket["eco"] or "N/A"
         rationale = (
             f"Mantenha a abertura ({eco_txt}) e troque {played_san} por {best_san}: "
-            f"{freq_txt}, perda média de {avg_loss:.1f} cp."
+            f"{freq_txt}, perda média de {avg_wp_loss:.1f}% de chance de vitória ({avg_loss:.0f} cp)."
         )
         rec = MoveAdjustmentRecommendation(
             eco=bucket["eco"],
@@ -288,12 +345,66 @@ async def build_opening_recommendations(
             max_cp_loss=max_loss,
             sample_game_ids=sorted(bucket["game_ids"])[:5],
             rationale=rationale,
+            move_number=move_number,
+            avg_win_pct_loss=avg_wp_loss,
+            primary_game_id=int(bucket["primary_game_id"]),
+            primary_ply=primary_ply,
+            is_tactical_punishment=is_tactical,
         )
-        priority = (1 if occurrences >= 2 else 0, avg_loss * occurrences)
+        priority = (1 if occurrences >= 2 else 0, avg_wp_loss * occurrences)
         l1_candidates.append((priority, rec))
 
     l1_candidates.sort(key=lambda item: (-item[0][0], -item[0][1], item[1].played_uci))
-    level1 = [rec for _, rec in l1_candidates[:limit_per_level]]
+    level1_raw = [rec for _, rec in l1_candidates[:limit_per_level]]
+
+    level1: list[MoveAdjustmentRecommendation] = []
+    if level1_raw:
+        primary_gids = list({r.primary_game_id for r in level1_raw if r.primary_game_id is not None})
+        pgn_map: dict[int, str] = {}
+        async with get_db(db_path) as db:
+            ref_map = await lookup_refutations_batch(
+                db, [(r.fen_before, r.played_uci) for r in level1_raw]
+            )
+            if primary_gids:
+                ph = ",".join("?" for _ in primary_gids)
+                pgn_rows = await (
+                    await db.execute(f"SELECT id, pgn_raw FROM games WHERE id IN ({ph})", primary_gids)
+                ).fetchall()
+                pgn_map = {int(row["id"]): str(row["pgn_raw"]) for row in pgn_rows}
+
+        for r in level1_raw:
+            ref_uci, ref_san = ref_map.get((r.fen_before, r.played_uci), (None, None))
+            prefix_san = (
+                _extract_prefix_san_from_pgn(pgn_map.get(r.primary_game_id), r.primary_ply)
+                if r.primary_game_id is not None and r.primary_ply is not None
+                else None
+            )
+            level1.append(
+                MoveAdjustmentRecommendation(
+                    eco=r.eco,
+                    opening_name=r.opening_name,
+                    user_color=r.user_color,
+                    fen_before=r.fen_before,
+                    fen_key=r.fen_key,
+                    played_uci=r.played_uci,
+                    played_san=r.played_san,
+                    best_uci=r.best_uci,
+                    best_san=r.best_san,
+                    occurrences=r.occurrences,
+                    avg_cp_loss=r.avg_cp_loss,
+                    max_cp_loss=r.max_cp_loss,
+                    sample_game_ids=r.sample_game_ids,
+                    rationale=r.rationale,
+                    move_number=r.move_number,
+                    line_prefix_san=prefix_san,
+                    refutation_uci=ref_uci,
+                    refutation_san=ref_san,
+                    avg_win_pct_loss=r.avg_win_pct_loss,
+                    primary_game_id=r.primary_game_id,
+                    primary_ply=r.primary_ply,
+                    is_tactical_punishment=r.is_tactical_punishment,
+                )
+            )
 
     # ── Prefixos mais jogados por (eco, user_color) ──
     game_prefixes: dict[int, tuple[str, str, list[str]]] = {}
@@ -385,6 +496,8 @@ async def build_opening_recommendations(
         )
     ]
 
+    max_sample = max((s.games_count for s in report.opening.by_eco), default=0)
+    sample_ready = max_sample >= min_games_level3
     level3: list[NewOpeningRecommendation] = []
     if eligible_for_l3:
         used_catalog_ids: set[int] = set()
@@ -431,8 +544,12 @@ async def build_opening_recommendations(
             f"{len(eligible_for_l3)} abertura(s) atingiram amostra >= {min_games_level3} jogos "
             "com desempenho consistentemente baixo; trocas estruturais sugeridas abaixo."
         )
+    elif sample_ready:
+        gate_notice = (
+            f"Suas aberturas com {min_games_level3}+ jogos têm desempenho saudável — "
+            "nenhuma troca completa é necessária agora. Foque nos ajustes pontuais do Nível 1 e 2."
+        )
     else:
-        max_sample = max((s.games_count for s in report.opening.by_eco), default=0)
         gate_notice = (
             f"Nenhuma abertura atingiu os critérios para troca completa "
             f"(mínimo de {min_games_level3} jogos e desempenho consistentemente ruim; "
@@ -451,4 +568,6 @@ async def build_opening_recommendations(
         level3_new_openings=level3,
         level3_eligible_openings=len(eligible_for_l3),
         level3_gate_notice=gate_notice,
+        level3_max_sample=max_sample,
+        level3_sample_ready=sample_ready,
     )

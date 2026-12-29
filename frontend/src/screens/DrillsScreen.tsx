@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Chess } from "chess.js";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { ReviewDrillItem, ReviewKind, ReviewStats } from "../api/types";
+import type { ReviewDrillItem, ReviewKind } from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import {
   KIND_LABELS,
   formatIntervalPt,
+  formatPctDecimal,
   getLegalDests,
   getTurnColor,
   isPromotionMove,
@@ -15,37 +17,70 @@ import {
 
 interface DrillsScreenProps {
   initialKind?: ReviewKind | "all";
+  timeClasses: string;
+  focusedDrill?: ReviewDrillItem | null;
+  dailyGoal?: number;
   onKindConsumed?: () => void;
+  onFocusConsumed?: () => void;
+  onOpenGame: (gameId: number, ply?: number) => void;
 }
 
 const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
   { value: "all", label: "Todos" },
   { value: "opening_line", label: "Abertura" },
   { value: "tactic", label: "Tática" },
-  { value: "game_blunder", label: "Capivarada" },
+  { value: "game_blunder", label: "Erro grave" },
   { value: "endgame", label: "Final" },
 ];
 
-export function DrillsScreen({ initialKind = "all", onKindConsumed }: DrillsScreenProps) {
+export function DrillsScreen({
+  initialKind = "all",
+  timeClasses,
+  focusedDrill = null,
+  dailyGoal = 15,
+  onKindConsumed,
+  onFocusConsumed,
+  onOpenGame,
+}: DrillsScreenProps) {
   const [kindFilter, setKindFilter] = useState<ReviewKind | "all">(initialKind);
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
-  const [stats, setStats] = useState<ReviewStats | null>(null);
+  const [activeDueCount, setActiveDueCount] = useState(0);
+  const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [doneIds, setDoneIds] = useState<Record<number, boolean>>({});
   const [answered, setAnswered] = useState(false);
   const [revealed, setRevealed] = useState(false);
+  const [hadErrorOrReveal, setHadErrorOrReveal] = useState(false);
   const [hintShown, setHintShown] = useState(false);
   const [lastAttemptUci, setLastAttemptUci] = useState<string | null>(null);
+  const [boardFen, setBoardFen] = useState<string | null>(null);
+  const [boardLastMove, setBoardLastMove] = useState<[Key, Key] | null>(null);
+  const [lineStep, setLineStep] = useState(0);
   const [feedback, setFeedback] = useState<{ title: string; tone: "" | "ok" | "no"; body: string }>({
     title: "Sua vez.",
     tone: "",
-    body: "Sem pressa de relógio aqui — o ponto é reconhecer a posição quando ela voltar numa partida de verdade.",
+    body: "Encontre o melhor lance — arraste a peça ou clique na origem e no destino.",
   });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const animTimerRef = useRef<number | null>(null);
+  const lineTimerRef = useRef<number | null>(null);
+
+  const clearTimers = () => {
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+    if (lineTimerRef.current !== null) {
+      window.clearTimeout(lineTimerRef.current);
+      lineTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearTimers(), []);
 
   useEffect(() => {
     if (initialKind) {
@@ -55,51 +90,128 @@ export function DrillsScreen({ initialKind = "all", onKindConsumed }: DrillsScre
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialKind]);
 
-  const loadQueue = async (targetKind: ReviewKind | "all") => {
-    setError(null);
-    setLoading(true);
-    try {
-      const [dueData, statsData] = await Promise.all([
-        api.getDueReviews({ kind: targetKind, limit: 25 }),
-        api.getReviewStats(),
-      ]);
-      setDrills(dueData.items);
-      setStats(statsData);
-      setCurrentIdx(0);
-      setDoneIds({});
-      resetDrillState();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar fila de treino.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resetDrillState = () => {
+  const resetDrillState = useCallback(() => {
+    clearTimers();
     setAnswered(false);
     setRevealed(false);
+    setHadErrorOrReveal(false);
     setHintShown(false);
     setLastAttemptUci(null);
     setPendingPromo(null);
+    setLineStep(0);
     setFeedback({
       title: "Sua vez.",
       tone: "",
-      body: "Sem pressa de relógio aqui — o ponto é reconhecer a posição quando ela voltar numa partida de verdade.",
+      body: "Encontre o melhor lance — arraste a peça ou clique na origem e no destino.",
     });
-  };
+  }, []);
+
+  const loadSession = useCallback(
+    async (targetKind: ReviewKind | "all", prependItem?: ReviewDrillItem | null) => {
+      setError(null);
+      setLoading(true);
+      try {
+        const session = await api.getDailySession({
+          daily_goal: dailyGoal,
+          kind: targetKind,
+          time_class: timeClasses,
+        });
+        let items = session.items;
+        if (prependItem) {
+          items = [prependItem, ...items.filter((it) => it.id !== prependItem.id)];
+        }
+        setDrills(items);
+        setActiveDueCount(session.active_due_count);
+        setBacklogNewCount(session.backlog_new_count);
+        setCurrentIdx(0);
+        setDoneIds({});
+        resetDrillState();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Erro ao carregar treino do dia.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [dailyGoal, timeClasses, resetDrillState],
+  );
 
   useEffect(() => {
-    void loadQueue(kindFilter);
+    if (focusedDrill) {
+      void loadSession("all", focusedDrill);
+      onFocusConsumed?.();
+    } else {
+      void loadSession(kindFilter);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kindFilter]);
+  }, [kindFilter, timeClasses, focusedDrill?.id]);
 
   const currentDrill = drills[currentIdx] ?? null;
   const completedCount = Object.keys(doneIds).length;
   const sessionFinished = drills.length > 0 && completedCount >= drills.length;
+  const isFullLine = Boolean(currentDrill?.line_moves_uci && currentDrill.line_moves_uci.length > 0);
+
+  // Setup board position + opponent last-move animation (or full-line auto-play)
+  useEffect(() => {
+    clearTimers();
+    if (!currentDrill) {
+      setBoardFen(null);
+      setBoardLastMove(null);
+      return;
+    }
+
+    if (isFullLine && currentDrill.line_moves_uci) {
+      const moves = currentDrill.line_moves_uci;
+      const chess = new Chess(currentDrill.fen_before);
+      let lastMv: [Key, Key] | null = null;
+      for (let i = 0; i < lineStep; i++) {
+        const u = moves[i];
+        try {
+          chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+          lastMv = [u.slice(0, 2) as Key, u.slice(2, 4) as Key];
+        } catch {
+          break;
+        }
+      }
+      setBoardFen(chess.fen());
+      setBoardLastMove(lastMv);
+
+      const turn = chess.turn() === "w" ? "white" : "black";
+      if (!answered && lineStep < moves.length && turn !== currentDrill.user_color) {
+        lineTimerRef.current = window.setTimeout(() => {
+          setLineStep((s) => s + 1);
+        }, 300);
+      }
+      return;
+    }
+
+    if (currentDrill.prev_fen && currentDrill.opponent_last_move_uci && !answered) {
+      setBoardFen(currentDrill.prev_fen);
+      setBoardLastMove(null);
+      animTimerRef.current = window.setTimeout(() => {
+        setBoardFen(currentDrill.fen_before);
+        setBoardLastMove(splitUci(currentDrill.opponent_last_move_uci));
+      }, 240);
+    } else {
+      setBoardFen(currentDrill.fen_before);
+      setBoardLastMove(splitUci(currentDrill.opponent_last_move_uci));
+    }
+  }, [currentDrill, isFullLine, lineStep, answered]);
+
+  const activeFen = boardFen ?? currentDrill?.fen_before ?? "";
+  const activeTargetUci = useMemo(() => {
+    if (!currentDrill) return "";
+    if (isFullLine && currentDrill.line_moves_uci) {
+      return currentDrill.line_moves_uci[lineStep] ?? currentDrill.best_uci;
+    }
+    return currentDrill.best_uci;
+  }, [currentDrill, isFullLine, lineStep]);
 
   const legalDests = useMemo(
-    () => (currentDrill && !answered && !sessionFinished ? getLegalDests(currentDrill.fen_before) : new Map<Key, Key[]>()),
-    [currentDrill, answered, sessionFinished],
+    () =>
+      currentDrill && activeFen && !answered && !sessionFinished
+        ? getLegalDests(activeFen)
+        : new Map<Key, Key[]>(),
+    [currentDrill, activeFen, answered, sessionFinished],
   );
 
   const evaluatePlayedUci = (uci: string) => {
@@ -107,146 +219,182 @@ export function DrillsScreen({ initialKind = "all", onKindConsumed }: DrillsScre
     setLastAttemptUci(uci);
     setPendingPromo(null);
 
-    if (uci.toLowerCase() === currentDrill.best_uci.toLowerCase()) {
+    if (uci.toLowerCase() === activeTargetUci.toLowerCase()) {
+      if (isFullLine && currentDrill.line_moves_uci) {
+        const nextStep = lineStep + 1;
+        if (nextStep < currentDrill.line_moves_uci.length) {
+          setLineStep(nextStep);
+          setFeedback({
+            title: "Certo! Continue a linha.",
+            tone: "ok",
+            body: `Progresso: lance ${nextStep} de ${currentDrill.line_moves_uci.length}.`,
+          });
+          return;
+        }
+        setLineStep(nextStep);
+        setAnswered(true);
+        setRevealed(true);
+        setFeedback({
+          title: "Linha completa!",
+          tone: "ok",
+          body: hadErrorOrReveal
+            ? "Você concluiu a variante com ajuste. Ela volta amanhã para fixar."
+            : "Excelente execução de todo o repertório.",
+        });
+        return;
+      }
+
       setAnswered(true);
       setRevealed(true);
+      const refTxt = currentDrill.refutation_san
+        ? ` Na partida, ${currentDrill.played_san} permitia ${currentDrill.refutation_san}.`
+        : "";
       setFeedback({
         title: `Isso. ${currentDrill.best_san}.`,
         tone: "ok",
-        body: currentDrill.cp_loss
-          ? `Evita uma perda de ${currentDrill.cp_loss} cp em relação ao que foi jogado. Avalie como foi abaixo para agendar a revisão.`
-          : "Lance exato do repertório. Avalie como foi abaixo para agendar a revisão.",
+        body: currentDrill.win_pct_loss
+          ? `Evita perda de ${formatPctDecimal(currentDrill.win_pct_loss)} de chance de vitória.${refTxt}`
+          : `Lance exato.${refTxt}`,
       });
     } else {
+      setHadErrorOrReveal(true);
       setFeedback({
         title: "Não é esse.",
         tone: "no",
-        body: "Tente novamente — ou peça uma dica para destacar a peça que se move.",
+        body: "Tente novamente — ou peça uma dica para destacar a peça.",
       });
     }
   };
 
   const handleBoardMove = (orig: Key, dest: Key) => {
     if (!currentDrill || answered || sessionFinished) return;
-    if (isPromotionMove(currentDrill.fen_before, orig, dest)) {
+    if (isPromotionMove(activeFen, orig, dest)) {
       setPendingPromo({ orig, dest });
       return;
     }
     evaluatePlayedUci(`${orig}${dest}`);
   };
 
-  const handleReveal = () => {
+  const handleReveal = useCallback(() => {
     if (!currentDrill || answered || sessionFinished) return;
     setAnswered(true);
     setRevealed(true);
+    setHadErrorOrReveal(true);
     setLastAttemptUci(currentDrill.played_uci || "a1a1");
+    const refTxt = currentDrill.refutation_san
+      ? ` Sua jogada (${currentDrill.played_san}) permitia ${currentDrill.refutation_san}.`
+      : "";
     setFeedback({
       title: `A resposta é ${currentDrill.best_san}.`,
       tone: "",
-      body: currentDrill.cp_loss
-        ? `A jogada da partida (${currentDrill.played_san}) perdeu ${currentDrill.cp_loss} cp. Marque “Errei” para ela voltar amanhã.`
-        : "Marque “Errei” abaixo para esta posição voltar amanhã.",
+      body: `Esta posição volta amanhã automaticamente.${refTxt}`,
     });
-  };
+  }, [currentDrill, answered, sessionFinished]);
 
-  const handleHint = () => {
+  const handleHint = useCallback(() => {
     if (!currentDrill || answered || sessionFinished) return;
     setHintShown(true);
     setFeedback({
       title: "Dica:",
       tone: "",
-      body: `A peça destacada em dourado é a que inicia o melhor lance (${currentDrill.best_uci.slice(0, 2)}).`,
+      body: `Mova a peça destacada em dourado (${activeTargetUci.slice(0, 2)}).`,
     });
-  };
+  }, [currentDrill, answered, sessionFinished, activeTargetUci]);
 
-  const handleGrade = async (quality: number) => {
-    if (!currentDrill || !answered || submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      const submittedMove =
-        lastAttemptUci ?? (quality >= 3 ? currentDrill.best_uci : currentDrill.played_uci || "a1a1");
-      await api.answerReview(currentDrill.id, {
-        played_uci: submittedMove,
-        used_hint: hintShown,
-        quality_override: quality,
-      });
-      const updatedDone = { ...doneIds, [currentDrill.id]: true };
-      setDoneIds(updatedDone);
-      const updatedStats = await api.getReviewStats();
-      setStats(updatedStats);
-
-      const nextPendingIdx = drills.findIndex((item, idx) => idx > currentIdx && !updatedDone[item.id]);
-      const fallbackIdx = drills.findIndex((item) => !updatedDone[item.id]);
-      const targetIdx = nextPendingIdx !== -1 ? nextPendingIdx : fallbackIdx;
-
-      if (targetIdx !== -1) {
-        setCurrentIdx(targetIdx);
-        resetDrillState();
-      } else {
-        setFeedback({
-          title: "Fila zerada por hoje.",
-          tone: "ok",
-          body: "As posições voltam conforme sua avaliação SM-2.",
+  const handleGrade = useCallback(
+    async (quality: number) => {
+      if (!currentDrill || !answered || submitting) return;
+      setSubmitting(true);
+      setError(null);
+      try {
+        const submittedMove =
+          quality >= 3 ? currentDrill.best_uci : lastAttemptUci || currentDrill.played_uci || "a1a1";
+        await api.answerReview(currentDrill.id, {
+          played_uci: submittedMove,
+          used_hint: hintShown,
+          quality_override: quality,
         });
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao registrar revisão.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+        const updatedDone = { ...doneIds, [currentDrill.id]: true };
+        setDoneIds(updatedDone);
 
-  const handleGenerate = async () => {
-    setGenerating(true);
-    setError(null);
-    try {
-      await api.generateReviews(200);
-      await loadQueue(kindFilter);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao gerar novos drills.");
-    } finally {
-      setGenerating(false);
-    }
-  };
+        const nextPendingIdx = drills.findIndex(
+          (item, idx) => idx > currentIdx && !updatedDone[item.id],
+        );
+        const fallbackIdx = drills.findIndex((item) => !updatedDone[item.id]);
+        const targetIdx = nextPendingIdx !== -1 ? nextPendingIdx : fallbackIdx;
+
+        if (targetIdx !== -1) {
+          setCurrentIdx(targetIdx);
+          resetDrillState();
+        } else {
+          setFeedback({
+            title: "Meta de hoje concluída.",
+            tone: "ok",
+            body: "Excelente sessão! Amanhã preparamos o próximo pacote curado.",
+          });
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Erro ao registrar revisão.");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [currentDrill, answered, submitting, lastAttemptUci, hintShown, doneIds, drills, currentIdx, resetDrillState],
+  );
+
+  // Atalhos de teclado
+  useEffect(() => {
+    if (!currentDrill || sessionFinished) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (!answered) {
+        if (e.key.toLowerCase() === "d" || e.key.toLowerCase() === "h") {
+          handleHint();
+        }
+      } else if (!submitting) {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          void handleGrade(hadErrorOrReveal ? 1 : 4);
+        } else if (!hadErrorOrReveal) {
+          if (e.key === "1") void handleGrade(3);
+          if (e.key === "2") void handleGrade(4);
+          if (e.key === "3") void handleGrade(5);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [currentDrill, sessionFinished, answered, submitting, hadErrorOrReveal, handleHint, handleGrade]);
 
   const arrows: BoardArrow[] = [];
-  if (currentDrill && revealed) {
-    const best = splitUci(currentDrill.best_uci);
+  if (currentDrill && revealed && activeTargetUci) {
+    const best = splitUci(activeTargetUci);
     if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
   }
   const hintSquare =
-    currentDrill && hintShown && !answered ? (currentDrill.best_uci.slice(0, 2) as Key) : null;
+    currentDrill && hintShown && !answered && activeTargetUci
+      ? (activeTargetUci.slice(0, 2) as Key)
+      : null;
 
-  const progressPct =
-    drills.length > 0 ? Math.round((completedCount / drills.length) * 100) : 0;
+  const progressPct = drills.length > 0 ? Math.round((completedCount / drills.length) * 100) : 0;
 
   return (
-    <section aria-label="Sessão de treino com repetição espaçada">
-      <div className="drill-head">
+    <section aria-label="Treino diário">
+      <div className="drill-compact-head">
         <div>
-          <p className="eyebrow">Revisões de hoje · repetição espaçada</p>
-          <h2 className="title">Treino do dia</h2>
-          <p className="lede">
-            Posições tiradas das suas partidas — onde você errou, não de um banco genérico. Arraste
-            a peça ou clique na origem e no destino.
-          </p>
+          <h2>Treino do dia</h2>
+          <span className="session-meta" style={{ textAlign: "left" }}>
+            <strong>
+              {drills.length === 0
+                ? "0"
+                : `${Math.min(completedCount + 1, drills.length)} de ${drills.length}`}
+            </strong>{" "}
+            · {activeDueCount} revisão(ões) ativa(s) · {backlogNewCount} inéditos no banco
+          </span>
         </div>
-        <div className="session-meta">
-          <strong>
-            {drills.length === 0 ? "0" : `${Math.min(completedCount + 1, drills.length)} de ${drills.length}`}
-          </strong>
-          <br />
-          {stats ? `${stats.due_now} vencem hoje · ${stats.total_items} no total` : "carregando fila"}
-        </div>
-      </div>
 
-      <div className="session-track">
-        <div className="session-fill" style={{ width: `${progressPct}%` }} />
-      </div>
-
-      <div className="drill-toolbar">
-        <div className="seg" role="group" aria-label="Filtrar tipo de drill">
+        <div className="seg" role="group" aria-label="Filtrar categoria">
           {FILTERS.map((f) => (
             <button
               key={f.value}
@@ -258,175 +406,195 @@ export function DrillsScreen({ initialKind = "all", onKindConsumed }: DrillsScre
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={generating}
-          onClick={() => void handleGenerate()}
-        >
-          {generating ? "Gerando…" : "Gerar novos drills"}
-        </button>
+      </div>
+
+      <div className="session-track" style={{ marginTop: 12 }}>
+        <div className="session-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
       {error && <div className="alert-inline">{error}</div>}
 
       {loading ? (
-        <div className="notice-inline">Carregando sessão de treino…</div>
+        <div className="notice-inline">Preparando sessão do dia…</div>
       ) : !currentDrill ? (
-        <div className="notice-inline">
-          Nenhum drill pendente neste filtro. Clique em <strong>Gerar novos drills</strong> ou
-          troque a categoria acima.
+        <div className="notice-inline healthy">
+          Nenhum exercício pendente neste filtro. Troque a categoria ou o ritmo na barra lateral.
         </div>
       ) : (
-        <>
-          <div className="drill-grid">
-            <div>
-              <ChessBoard
-                fen={currentDrill.fen_before}
-                orientation={currentDrill.user_color}
-                interactive={!answered && !sessionFinished}
-                turnColor={getTurnColor(currentDrill.fen_before)}
-                dests={legalDests}
-                arrows={arrows}
-                hintSquare={hintSquare}
+        <div className="drill-compact-grid">
+          <div>
+            <ChessBoard
+              fen={activeFen}
+              orientation={currentDrill.user_color}
+              interactive={!answered && !sessionFinished && !(isFullLine && getTurnColor(activeFen) !== currentDrill.user_color)}
+              turnColor={getTurnColor(activeFen)}
+              dests={legalDests}
+              arrows={arrows}
+              hintSquare={hintSquare}
+              lastMove={boardLastMove}
               onMove={handleBoardMove}
-              />
-              {pendingPromo && (
-                <div className="promo-bar">
-                  <span>Promover para:</span>
-                  {(["q", "r", "b", "n"] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      className="btn ghost"
-                      style={{ minHeight: 30, padding: "2px 10px" }}
-                      onClick={() => evaluatePlayedUci(`${pendingPromo.orig}${pendingPromo.dest}${p}`)}
-                    >
-                      {p.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <p className="board-cap">
-                <span>
-                  {currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}
-                </span>
-                <span>
-                  {currentDrill.opponent
-                    ? `vs ${currentDrill.opponent}`
-                    : currentDrill.opening_name || "Repertório"}
-                </span>
+            />
+            {pendingPromo && (
+              <div className="promo-bar">
+                <span>Promover para:</span>
+                {(["q", "r", "b", "n"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    className="btn ghost"
+                    style={{ minHeight: 30, padding: "2px 10px" }}
+                    onClick={() => evaluatePlayedUci(`${pendingPromo.orig}${pendingPromo.dest}${p}`)}
+                  >
+                    {p.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="board-cap">
+              <span>{currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}</span>
+              <span>
+                {currentDrill.opponent
+                  ? `vs ${currentDrill.opponent}`
+                  : currentDrill.opening_name || "Repertório"}
+              </span>
+            </p>
+          </div>
+
+          <div>
+            <p className="drill-kind">
+              {KIND_LABELS[currentDrill.kind] || currentDrill.kind}
+              {isFullLine && currentDrill.line_moves_uci
+                ? ` · lance ${Math.min(lineStep + 1, currentDrill.line_moves_uci.length)}/${currentDrill.line_moves_uci.length}`
+                : ""}
+            </p>
+            <h3 className="drill-prompt">
+              {sessionFinished
+                ? "Sessão concluída!"
+                : isFullLine
+                  ? "Execute a linha salva"
+                  : "Encontre o melhor lance"}
+            </h3>
+            <p className="drill-context">{currentDrill.context_text}</p>
+
+            <div className="feedback" aria-live="polite">
+              <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
+                {feedback.title}
               </p>
+              <p>{feedback.body}</p>
             </div>
 
-            <div>
-              <p className="drill-kind">
-                {KIND_LABELS[currentDrill.kind] || currentDrill.kind} · {currentIdx + 1} de{" "}
-                {drills.length}
-              </p>
-              <h3 className="drill-prompt">
-                {sessionFinished ? "Sessão concluída" : "Encontre o melhor lance"}
-              </h3>
-              <p className="drill-context">{currentDrill.context_text}</p>
-
-              <div className="feedback" aria-live="polite">
-                <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                  {feedback.title}
-                </p>
-                <p>{feedback.body}</p>
+            {!answered && !sessionFinished && (
+              <div className="drill-actions">
+                <button type="button" className="btn ghost" onClick={handleHint}>
+                  Dica (D)
+                </button>
+                <button type="button" className="btn ghost" onClick={handleReveal}>
+                  Mostrar resposta
+                </button>
+                {currentDrill.game_id && (
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)}
+                  >
+                    Ver partida
+                  </button>
+                )}
               </div>
+            )}
 
+            {answered && !sessionFinished && (
+              <div className="sm2" style={{ marginTop: 12 }}>
+                {hadErrorOrReveal ? (
+                  <div className="drill-actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={submitting}
+                      onClick={() => void handleGrade(1)}
+                    >
+                      Continuar (volta amanhã) →
+                    </button>
+                    {currentDrill.game_id && (
+                      <button
+                        type="button"
+                        className="btn ghost"
+                        onClick={() =>
+                          onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)
+                        }
+                      >
+                        Ver na partida
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <p>Acertou de primeira · escolha o próximo intervalo</p>
+                    <div className="drill-actions" style={{ marginBottom: 10 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={submitting}
+                        onClick={() => void handleGrade(4)}
+                      >
+                        Continuar · Bom [Espaço]
+                      </button>
+                      {currentDrill.game_id && (
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() =>
+                            onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)
+                          }
+                        >
+                          Ver na partida
+                        </button>
+                      )}
+                    </div>
+                    <div className="sm2-row" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+                      {[
+                        { label: "1 · Difícil", q: 3 },
+                        { label: "2 · Bom", q: 4 },
+                        { label: "3 · Fácil", q: 5 },
+                      ].map((opt) => {
+                        const days = predictSm2IntervalDays(
+                          currentDrill.ease,
+                          currentDrill.interval_days,
+                          currentDrill.streak,
+                          opt.q,
+                        );
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleGrade(opt.q)}
+                          >
+                            {opt.label}
+                            <small>{formatIntervalPt(days)}</small>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {sessionFinished && (
               <div className="drill-actions">
                 <button
                   type="button"
-                  className="btn ghost"
-                  disabled={answered || sessionFinished}
-                  onClick={handleHint}
+                  className="btn"
+                  onClick={() => void loadSession(kindFilter)}
                 >
-                  Uma dica
-                </button>
-                <button
-                  type="button"
-                  className="btn ghost"
-                  disabled={answered || sessionFinished}
-                  onClick={handleReveal}
-                >
-                  Mostrar resposta
+                  Fazer mais {dailyGoal} exercícios
                 </button>
               </div>
-
-              <div className="sm2">
-                <p>Como foi? Isso define quando a posição volta</p>
-                <div className="sm2-row">
-                  {[
-                    { label: "Errei", q: 1 },
-                    { label: "Difícil", q: 3 },
-                    { label: "Bom", q: 4 },
-                    { label: "Fácil", q: 5 },
-                  ].map((opt) => {
-                    const days = predictSm2IntervalDays(
-                      currentDrill.ease,
-                      currentDrill.interval_days,
-                      currentDrill.streak,
-                      opt.q,
-                    );
-                    return (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        disabled={!answered || submitting || sessionFinished}
-                        onClick={() => void handleGrade(opt.q)}
-                      >
-                        {opt.label}
-                        <small>{formatIntervalPt(days)}</small>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
+            )}
           </div>
-
-          <hr className="rule" />
-          <h3 className="section">Fila de hoje</h3>
-          <p className="section-note">
-            Clique em qualquer item para pular diretamente para a posição.
-          </p>
-          <ul className="queue-list">
-            {drills.map((item, idx) => {
-              const isDone = !!doneIds[item.id];
-              const isCurrent = idx === currentIdx && !sessionFinished;
-              const statusText = isDone ? "feito" : isCurrent ? "agora" : "na fila";
-              return (
-                <li
-                  key={item.id}
-                  className={isDone ? "done" : isCurrent ? "current" : ""}
-                >
-                  <span className="st">{statusText}</span>
-                  <button
-                    type="button"
-                    className="queue-item-btn"
-                    onClick={() => {
-                      setCurrentIdx(idx);
-                      resetDrillState();
-                    }}
-                  >
-                    {KIND_LABELS[item.kind] || item.kind}
-                    {item.opponent ? ` · vs ${item.opponent}` : ""}
-                    {item.cp_loss ? ` (−${item.cp_loss} cp)` : ""}
-                  </button>
-                  <span className="kind">{item.kind}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        </div>
       )}
-
-      <div className="footnote">
-        <span>Genius Chess · estudo local</span>
-        <span>Algoritmo SM-2 simplificado · fila local</span>
-      </div>
     </section>
   );
 }

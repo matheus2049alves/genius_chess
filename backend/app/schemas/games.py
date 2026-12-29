@@ -46,6 +46,13 @@ class GameSummary(BaseModel):
     played_at: str
     analysis_status: Literal["pending", "running", "done", "error"]
     analyzed_at: str | None = None
+    user_outcome: str | None = None
+    opponent: str | None = None
+    user_elo: int | None = None
+    opponent_elo: int | None = None
+    accuracy_pct: float | None = None
+    blunders_count: int = 0
+    termination: str | None = None
 
 
 class GameMoveItem(BaseModel):
@@ -59,11 +66,21 @@ class GameMoveItem(BaseModel):
     eval_after_cp: int | None = None
     cp_loss: int | None = None
     is_user_move: bool
+    move_number: int = 1
+    san: str | None = None
+    best_san: str | None = None
+    refutation_san: str | None = None
+    win_pct_user: float | None = None
+    win_pct_loss: float | None = None
+    judgment: str | None = None
+    clock_left_sec: float | None = None
+    time_spent_sec: float | None = None
 
 
 class GameDetail(GameSummary):
     pgn_raw: str
     moves: list[GameMoveItem] = Field(default_factory=list)
+    key_moments: list[int] = Field(default_factory=list)
 
 
 class GamesListResponse(BaseModel):

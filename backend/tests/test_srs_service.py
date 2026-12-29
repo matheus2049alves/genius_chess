@@ -86,15 +86,15 @@ async def test_srs_generation_idempotency_and_answer_flow(tmp_path: Path) -> Non
     )
 
     gen1 = await generate_review_items(db_path)
-    assert gen1.inserted == 6  # 4 lances da partida + 2 lances das Brancas no repertório
-    assert gen1.by_kind["opening_line"] == 3
+    assert gen1.inserted == 5  # 4 lances da partida + 1 linha completa do repertório
+    assert gen1.by_kind["opening_line"] == 2
     assert gen1.by_kind["tactic"] == 1
     assert gen1.by_kind["game_blunder"] == 1
     assert gen1.by_kind["endgame"] == 1
 
     gen2 = await generate_review_items(db_path)
     assert gen2.inserted == 0
-    assert gen2.skipped_existing == 6
+    assert gen2.skipped_existing == 5
 
     due = await get_due_reviews(db_path, kind="endgame")
     assert len(due) == 1

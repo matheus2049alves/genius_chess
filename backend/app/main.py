@@ -21,6 +21,7 @@ from app.schemas.games import HealthResponse
 from app.services.analysis_worker import AnalysisQueueWorker
 from app.services.engine import ChessEngine, StockfishEngine
 from app.services.opening_catalog import seed_opening_catalog
+from app.services.srs_service import prune_noisy_untouched_reviews
 
 
 def _is_stockfish_available(stockfish_path: str) -> bool:
@@ -40,6 +41,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_db(resolved_settings.database_path)
         await seed_opening_catalog(resolved_settings.database_path)
+        await prune_noisy_untouched_reviews(resolved_settings.database_path)
         owns_client = http_client is None
         client = http_client or httpx.AsyncClient(
             headers={"User-Agent": resolved_settings.chesscom_user_agent},

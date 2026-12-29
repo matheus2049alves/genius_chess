@@ -11,6 +11,121 @@ import chess
 import chess.pgn
 
 _TRAILING_MOVES_RE = re.compile(r"-\d+\..*$")
+_CLK_RE = re.compile(r"\[%clk\s+(\d+):(\d+)(?::(\d+(?:\.\d+)?))?\]")
+_ELO_TAG_RE = {
+    "white": re.compile(r'\[WhiteElo\s+"(\d+)"\]'),
+    "black": re.compile(r'\[BlackElo\s+"(\d+)"\]'),
+}
+
+
+@dataclass(frozen=True)
+class PgnClockMeta:
+    clocks_by_ply: dict[int, float]
+    time_spent_by_ply: dict[int, float]
+    termination: str
+    white_elo: int | None
+    black_elo: int | None
+    base_time_sec: int | None
+    increment_sec: int
+
+
+def parse_clock_seconds(comment: str | None) -> float | None:
+    if not comment:
+        return None
+    match = _CLK_RE.search(comment)
+    if not match:
+        return None
+    g1, g2, g3 = match.groups()
+    try:
+        if g3 is not None:
+            return round(int(g1) * 3600 + int(g2) * 60 + float(g3), 1)
+        return round(int(g1) * 60 + float(g2), 1)
+    except ValueError:
+        return None
+
+
+def _classify_termination(raw_term: str | None) -> str:
+    if not raw_term:
+        return "other"
+    low = raw_term.lower()
+    if "on time" in low:
+        return "time"
+    if "checkmate" in low:
+        return "checkmate"
+    if "resign" in low:
+        return "resignation"
+    if "abandon" in low:
+        return "abandoned"
+    if "drawn" in low or "repetition" in low or "stalemate" in low or "insufficient" in low or "agreed" in low:
+        return "draw"
+    return "other"
+
+
+def _parse_time_control(raw_tc: str | None) -> tuple[int | None, int]:
+    if not raw_tc:
+        return None, 0
+    raw_tc = raw_tc.strip()
+    if "/" in raw_tc or raw_tc in {"-", "?"}:
+        return None, 0
+    if "+" in raw_tc:
+        parts = raw_tc.split("+", 1)
+        try:
+            return int(parts[0]), int(parts[1])
+        except ValueError:
+            return None, 0
+    try:
+        return int(raw_tc), 0
+    except ValueError:
+        return None, 0
+
+
+def extract_pgn_clocks_and_meta(pgn_raw: str | None) -> PgnClockMeta:
+    if not pgn_raw:
+        return PgnClockMeta({}, {}, "other", None, None, None, 0)
+    try:
+        game = chess.pgn.read_game(io.StringIO(pgn_raw))
+    except (ValueError, KeyError, IndexError):
+        return PgnClockMeta({}, {}, "other", None, None, None, 0)
+    if game is None:
+        return PgnClockMeta({}, {}, "other", None, None, None, 0)
+
+    headers = game.headers
+    base_sec, inc_sec = _parse_time_control(headers.get("TimeControl"))
+    termination = _classify_termination(headers.get("Termination"))
+    w_match = _ELO_TAG_RE["white"].search(pgn_raw)
+    b_match = _ELO_TAG_RE["black"].search(pgn_raw)
+    white_elo = int(w_match.group(1)) if w_match else None
+    black_elo = int(b_match.group(1)) if b_match else None
+
+    clocks_by_ply: dict[int, float] = {}
+    time_spent_by_ply: dict[int, float] = {}
+    prev_clock: dict[int, float | None] = {0: float(base_sec) if base_sec is not None else None, 1: float(base_sec) if base_sec is not None else None}
+
+    node = game
+    ply = 0
+    while node.variations:
+        next_node = node.variations[0]
+        ply += 1
+        clk = parse_clock_seconds(next_node.comment)
+        side_key = ply % 2  # 1 = white, 0 = black
+        if clk is not None:
+            clocks_by_ply[ply] = clk
+            prev = prev_clock.get(side_key)
+            if prev is not None:
+                spent = prev - clk + (inc_sec if ply > 2 else 0)
+                time_spent_by_ply[ply] = round(max(0.0, spent), 1)
+            prev_clock[side_key] = clk
+        node = next_node
+
+    return PgnClockMeta(
+        clocks_by_ply=clocks_by_ply,
+        time_spent_by_ply=time_spent_by_ply,
+        termination=termination,
+        white_elo=white_elo,
+        black_elo=black_elo,
+        base_time_sec=base_sec,
+        increment_sec=inc_sec,
+    )
 
 
 @dataclass(frozen=True)

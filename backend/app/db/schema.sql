@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS positions (
     eval_cp       INTEGER,
     mate_in       INTEGER,
     best_move_uci TEXT,
+    pv_uci        TEXT,
     updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 

@@ -33,6 +33,7 @@ from app.services.weakness_report import (
     SideFilter,
     build_weakness_report,
     lookup_refutations_batch,
+    resolve_elo_for_time_classes,
     to_user_pov,
 )
 
@@ -228,7 +229,9 @@ async def build_opening_recommendations(
         side=side,
         time_classes=time_classes,
     )
-    rating_band = rating_band_for_elo(report.ratings.rapid or report.ratings.latest_rating)
+    rating_band = rating_band_for_elo(
+        resolve_elo_for_time_classes(report.ratings, report.time_classes)
+    )
     speeds = speeds_for_time_class(report.time_classes[0] if report.time_classes else "rapid")
 
     catalog = await list_opening_catalog(db_path)

@@ -12,9 +12,14 @@ from app.schemas.openings import (
     CrushingGenerateResponse,
     CrushingLineResponse,
     CrushingListResponse,
+    ExpandBranchRequest,
+    ExpandBranchResponse,
     ExploreOpeningsResponse,
+    MarkStudiedResponse,
+    MixedBranchTestResponse,
     OpeningCatalogItemResponse,
     OpeningCatalogListResponse,
+    OpeningCoverageReportResponse,
     OpeningDetailResponse,
     OpeningRecommendationsResponse,
     OpeningsHubResponse,
@@ -22,8 +27,14 @@ from app.schemas.openings import (
     RepertoireLineResponse,
     RepertoireListResponse,
     SectionLearnResponse,
+    SectionMoveCheckRequest,
+    SectionMoveCheckResponse,
     SectionTestSubmitRequest,
     SectionTestSubmitResponse,
+    SparringEvaluateRequest,
+    SparringOpponentMoveRequest,
+    SparringOpponentMoveResponse,
+    SparringSummaryResponse,
 )
 from app.services.crushing_lines import (
     delete_crushing_line,
@@ -40,13 +51,22 @@ from app.services.opening_catalog import (
 from app.services.opening_courses import (
     add_opening_to_repertoire,
     archive_repertoire_opening,
+    build_mixed_branch_test,
     build_openings_hub,
+    check_section_move,
     get_opening_detail,
     get_section_learn_data,
     list_explore_openings,
+    mark_section_studied,
     submit_section_test_result,
 )
+from app.services.opening_sparring import (
+    evaluate_sparring_session,
+    pick_sparring_opponent_move,
+)
 from app.services.recommender import MIN_GAMES_LEVEL3, build_opening_recommendations
+from app.services.repertoire_coverage import compute_opening_coverage
+from app.services.repertoire_tree_builder import expand_opening_branch
 
 openings_router = APIRouter(prefix="/api/openings", tags=["openings"])
 repertoire_router = APIRouter(prefix="/api/repertoire", tags=["repertoire"])
@@ -242,6 +262,29 @@ async def get_single_opening(
 
 
 @openings_router.get(
+    "/{opening_id:int}/coverage",
+    response_model=OpeningCoverageReportResponse,
+)
+async def get_opening_coverage(
+    opening_id: int,
+    request: Request,
+    period: Literal["30d", "90d", "all"] = Query(default="all"),
+    time_classes: str = Query(default="rapid,blitz"),
+) -> OpeningCoverageReportResponse:
+    settings = request.app.state.settings
+    try:
+        report = await compute_opening_coverage(
+            db_path=settings.database_path,
+            opening_id=opening_id,
+            period=period,
+            time_classes=_parse_time_classes(time_classes),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return OpeningCoverageReportResponse(**asdict(report))
+
+
+@openings_router.get(
     "/{opening_id:int}/sections/{section_id:int}",
     response_model=SectionLearnResponse,
 )
@@ -293,6 +336,182 @@ async def post_section_test_result(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return SectionTestSubmitResponse(**asdict(res))
+
+
+@openings_router.post(
+    "/{opening_id:int}/sections/{section_id:int}/studied",
+    response_model=MarkStudiedResponse,
+)
+async def post_section_studied(
+    opening_id: int,
+    section_id: int,
+    request: Request,
+) -> MarkStudiedResponse:
+    settings = request.app.state.settings
+    try:
+        mastery_state = await mark_section_studied(settings.database_path, opening_id, section_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return MarkStudiedResponse(section_id=section_id, mastery_state=mastery_state)
+
+
+@openings_router.post(
+    "/{opening_id:int}/branches/expand",
+    response_model=ExpandBranchResponse,
+)
+async def post_expand_opening_branch(
+    opening_id: int,
+    payload: ExpandBranchRequest,
+    request: Request,
+) -> ExpandBranchResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        section_id, title, created = await expand_opening_branch(
+            settings.database_path,
+            opening_id=opening_id,
+            start_fen=payload.start_fen,
+            opp_move_uci=payload.opp_move_uci,
+            explorer_client=explorer_client,
+            engine=engine,
+            allow_remote_explorer=payload.use_explorer,
+            time_classes=payload.time_classes,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ExpandBranchResponse(
+        opening_id=opening_id,
+        section_id=section_id,
+        title=title,
+        created=created,
+    )
+
+
+@openings_router.post(
+    "/{opening_id:int}/sections/{section_id:int}/check-move",
+    response_model=SectionMoveCheckResponse,
+)
+async def post_check_section_move(
+    opening_id: int,
+    section_id: int,
+    payload: SectionMoveCheckRequest,
+    request: Request,
+) -> SectionMoveCheckResponse:
+    settings = request.app.state.settings
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        res = await check_section_move(
+            settings.database_path,
+            opening_id=opening_id,
+            section_id=section_id,
+            step_index=payload.step_index,
+            played_uci=payload.played_uci,
+            engine=engine,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SectionMoveCheckResponse(**asdict(res))
+
+
+@openings_router.get(
+    "/{opening_id:int}/mixed-test",
+    response_model=MixedBranchTestResponse,
+)
+async def get_opening_mixed_test(
+    opening_id: int,
+    request: Request,
+    limit: int = Query(default=6, ge=1, le=12),
+    seed: int | None = Query(default=None),
+) -> MixedBranchTestResponse:
+    settings = request.app.state.settings
+    try:
+        data = await build_mixed_branch_test(
+            settings.database_path,
+            opening_id=opening_id,
+            limit=limit,
+            seed=seed,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return MixedBranchTestResponse(**asdict(data))
+
+
+@openings_router.post(
+    "/{opening_id:int}/sparring/opponent-move",
+    response_model=SparringOpponentMoveResponse,
+)
+async def post_sparring_opponent_move(
+    opening_id: int,
+    payload: SparringOpponentMoveRequest,
+    request: Request,
+) -> SparringOpponentMoveResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        res = await pick_sparring_opponent_move(
+            settings.database_path,
+            opening_id=opening_id,
+            fen=payload.fen,
+            ply=payload.ply,
+            explorer_client=explorer_client,
+            engine=engine,
+            allow_remote_explorer=payload.use_explorer,
+            time_classes=payload.time_classes,
+            seed=payload.seed,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SparringOpponentMoveResponse(**asdict(res))
+
+
+@openings_router.post(
+    "/{opening_id:int}/sparring/evaluate",
+    response_model=SparringSummaryResponse,
+)
+async def post_sparring_evaluate(
+    opening_id: int,
+    payload: SparringEvaluateRequest,
+    request: Request,
+) -> SparringSummaryResponse:
+    settings = request.app.state.settings
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        res = await evaluate_sparring_session(
+            settings.database_path,
+            opening_id=opening_id,
+            moves_uci=payload.moves_uci,
+            start_fen=payload.start_fen,
+            engine=engine,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SparringSummaryResponse(**asdict(res))
 
 
 @repertoire_router.get("", response_model=RepertoireListResponse)

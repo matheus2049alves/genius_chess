@@ -229,6 +229,8 @@ class RepertoireOpeningCardResponse(BaseModel):
     progress_label: str
     is_focus: bool
     source: str
+    coverage_pct: float | None = None
+    covered_games: int = 0
 
 
 class OpeningsHubResponse(BaseModel):
@@ -254,6 +256,11 @@ class TrailSectionSummaryResponse(BaseModel):
     needs_relearn: bool = False
     repeated_missed_san: list[str] = []
     last_tested_at: str | None = None
+    layer: str = "trunk"
+    mastery_state: str = "unseen"
+    is_recommended_next: bool = False
+    critical_ply_offset: int = 0
+    chapter_source: str = "curated"
 
 
 class OpeningErrorItemResponse(BaseModel):
@@ -281,6 +288,109 @@ class OpeningErrorItemResponse(BaseModel):
     sample_game_ids: list[int] = []
 
 
+class SemanticArrowResponse(BaseModel):
+    orig: str
+    dest: str
+    kind: Literal["best", "plan", "opp", "err"]
+    label: str
+
+
+class KeySquareResponse(BaseModel):
+    square: str
+    kind: Literal["strong", "weak", "target"]
+    label: str
+
+
+class ModelGameStepResponse(BaseModel):
+    step_index: int
+    move_number: int
+    san: str
+    uci: str
+    from_sq: str
+    to_sq: str
+    fen_before: str
+    fen_after: str
+    checkpoint_note: str | None = None
+
+
+class MiniModelGameResponse(BaseModel):
+    title: str
+    start_fen: str
+    steps: list[ModelGameStepResponse]
+
+
+class OpeningStrategicDossierResponse(BaseModel):
+    structure_slug: str
+    structure_name: str
+    opening_focus_note: str
+    tabiya_fen: str
+    pawn_skeleton_summary: str
+    semantic_arrows: list[SemanticArrowResponse]
+    piece_arrows: list[SemanticArrowResponse]
+    key_squares: list[KeySquareResponse]
+    piece_placement_map: list[str]
+    good_trades: list[str]
+    bad_trades: list[str]
+    middlegame_plans: list[str]
+    endgame_outlook: str
+    typical_traps: list[str]
+    mini_model_game: MiniModelGameResponse
+
+
+class CoverageGapItemResponse(BaseModel):
+    fen_key: str
+    fen_before: str
+    ply: int
+    move_number: int
+    opp_move_uci: str
+    opp_move_san: str
+    line_prefix_san: str | None = None
+    games_count: int
+    user_score_pct: float
+    avg_eval_after_cp: float | None = None
+    impact_score: float
+    sample_game_ids: list[int] = []
+
+
+class CoverageLeakItemResponse(BaseModel):
+    fen_key: str
+    fen_before: str
+    ply: int
+    move_number: int
+    played_uci: str
+    played_san: str
+    expected_uci: str
+    expected_san: str
+    games_count: int
+    user_score_pct: float
+    avg_cp_loss: float
+    target_section_id: int | None = None
+    target_section_title: str | None = None
+    sample_game_ids: list[int] = []
+
+
+class StepPersonalStatsResponse(BaseModel):
+    games_seen: int
+    win_pct: float | None = None
+    top_played_uci: str | None = None
+    top_played_san: str | None = None
+    top_played_count: int = 0
+
+
+class OpeningCoverageReportResponse(BaseModel):
+    opening_id: int
+    slug: str
+    side: Literal["white", "black"]
+    period: str
+    time_classes: list[str]
+    total_games: int
+    covered_games: int
+    coverage_pct: float | None = None
+    max_audit_move: int = 8
+    top_opponent_gaps: list[CoverageGapItemResponse] = []
+    top_user_leaks: list[CoverageLeakItemResponse] = []
+
+
 class OpeningDetailResponse(BaseModel):
     id: int
     slug: str
@@ -302,6 +412,19 @@ class OpeningDetailResponse(BaseModel):
     trail: list[TrailSectionSummaryResponse]
     golpes: list[CrushingLineResponse]
     my_errors: list[OpeningErrorItemResponse]
+    rating_band: str | None = None
+    user_elo: int | None = None
+    strategic_dossier: OpeningStrategicDossierResponse | None = None
+    coverage: OpeningCoverageReportResponse | None = None
+
+
+class ContrastNoteResponse(BaseModel):
+    trigger_san: str
+    your_reply_san: str
+    your_reply_why: str
+    alternative_trigger_san: str
+    alternative_reply_san: str
+    alternative_why: str
 
 
 class LikelyReplyResponse(BaseModel):
@@ -311,6 +434,8 @@ class LikelyReplyResponse(BaseModel):
     total_games: int
     is_main_line: bool
     note: str
+    target_section_id: int | None = None
+    target_section_title: str | None = None
 
 
 class SectionStepResponse(BaseModel):
@@ -328,6 +453,8 @@ class SectionStepResponse(BaseModel):
     why: str
     likely_replies: list[LikelyReplyResponse]
     test_options_san: list[str]
+    personal_stats: StepPersonalStatsResponse | None = None
+    conceptual_hint: str = ""
 
 
 class SectionLearnResponse(BaseModel):
@@ -348,6 +475,9 @@ class SectionLearnResponse(BaseModel):
     next_section_id: int | None = None
     next_section_title: str | None = None
     rating_band: str | None = None
+    layer: str = "trunk"
+    mastery_state: str = "unseen"
+    contrast_note: ContrastNoteResponse | None = None
 
 
 class MissedMoveInput(BaseModel):
@@ -406,3 +536,110 @@ class ExploreOpeningsResponse(BaseModel):
 class AddRepertoireOpeningRequest(BaseModel):
     slug: str
     side: Literal["white", "black"]
+
+
+class MarkStudiedResponse(BaseModel):
+    section_id: int
+    mastery_state: str
+
+
+class ExpandBranchRequest(BaseModel):
+    start_fen: str
+    opp_move_uci: str
+    use_explorer: bool = False
+    time_classes: list[str] = ["rapid", "blitz"]
+
+
+class ExpandBranchResponse(BaseModel):
+    opening_id: int
+    section_id: int
+    title: str
+    created: bool
+
+
+class SectionMoveCheckRequest(BaseModel):
+    step_index: int
+    played_uci: str
+
+
+class SectionMoveCheckResponse(BaseModel):
+    exact_match: bool
+    accepted_as_alternative: bool
+    is_error: bool
+    played_uci: str
+    played_san: str
+    expected_uci: str
+    expected_san: str
+    cp_loss: int | None = None
+    win_pct_loss: float | None = None
+    feedback: str
+
+
+class MixedBranchPromptResponse(BaseModel):
+    section_id: int
+    section_title: str
+    layer: str
+    line_prefix_san: str | None = None
+    trigger_fen_before: str
+    trigger_move_uci: str | None = None
+    trigger_move_san: str | None = None
+    prompt_fen: str
+    expected_moves_uci: list[str]
+    expected_moves_san: list[str]
+    expected_whys: list[str]
+    conceptual_hint: str
+
+
+class MixedBranchTestResponse(BaseModel):
+    opening_id: int
+    opening_name: str
+    side: Literal["white", "black"]
+    total_prompts: int
+    prompts: list[MixedBranchPromptResponse]
+
+
+class SparringOpponentMoveRequest(BaseModel):
+    fen: str
+    ply: int = 0
+    use_explorer: bool = True
+    time_classes: list[str] = ["rapid", "blitz"]
+    seed: int | None = None
+
+
+class SparringOpponentMoveResponse(BaseModel):
+    move_uci: str | None = None
+    move_san: str | None = None
+    from_sq: str | None = None
+    to_sq: str | None = None
+    fen_after: str
+    source: Literal["lichess_human", "engine_practical", "fallback", "game_over"]
+    freq_pct: float | None = None
+    rating_band: str | None = None
+    in_repertoire: bool
+    note: str
+
+
+class SparringEvaluateRequest(BaseModel):
+    moves_uci: list[str]
+    start_fen: str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+
+
+class SparringSummaryResponse(BaseModel):
+    opening_id: int
+    opening_name: str
+    side: Literal["white", "black"]
+    total_plies: int
+    user_moves_played: int
+    last_in_repertoire_ply: int
+    first_deviation_by: Literal["none", "user", "opponent"]
+    first_deviation_move_number: int | None = None
+    first_deviation_fen_before: str | None = None
+    first_deviation_uci: str | None = None
+    first_deviation_san: str | None = None
+    expected_repertoire_san: str | None = None
+    can_expand_opponent_deviation: bool
+    final_eval_user_cp: int | None = None
+    final_win_pct: float | None = None
+    verdict_tone: Literal["ok", "mid", "warn"]
+    verdict_title: str
+    verdict_body: str

@@ -12,7 +12,8 @@ docs/
 │   ├── 01-sprint-05-frontend-plan.md          # Replanejamento da Sprint 5 (Genius Chess UI)
 │   ├── 02-evolution-sprints-06-08-plan.md     # Plano de evolução (Sprints 6 a 8)
 │   ├── 03-evolution-sprints-09-11-plan.md     # Plano de evolução (Sprints 9 a 11)
-│   └── 04-evolution-sprints-12-15-openings-redesign.md  # Redesenho da aba 03 Aberturas (Sprints 12 a 15)
+│   ├── 04-evolution-sprints-12-15-openings-redesign.md  # Redesenho da aba 03 Aberturas (Sprints 12 a 15)
+│   └── 05-evolution-sprints-16-19-openings-mastery.md   # Domínio profundo de aberturas (Sprints 16 a 19)
 ├── adr/                                       # Architecture Decision Records
 │   ├── 0000-template.md                       # Template padrão para novos ADRs
 │   ├── 0001-local-stack-and-database-schema.md
@@ -29,7 +30,11 @@ docs/
 │   ├── 0012-practical-score-multipv-and-crushing-lines.md
 │   ├── 0013-contextual-explained-drills-alternatives-and-ingame-credit.md
 │   ├── 0014-opening-data-guards-player-systems-and-dedup.md
-│   └── 0015-opening-courses-trails-tests-and-srs-integration.md
+│   ├── 0015-opening-courses-trails-tests-and-srs-integration.md
+│   ├── 0016-pawn-structure-archetypes-and-dynamic-elo.md
+│   ├── 0017-hybrid-branching-repertoire-and-unlocked-mastery.md
+│   ├── 0018-repertoire-coverage-gap-audit.md
+│   └── 0019-active-recall-interleaved-branches-and-sparring.md
 └── sprints/                                   # Relatórios de entrega e evidências por sprint
     ├── sprint-00-01-report.md
     ├── sprint-02-report.md
@@ -45,7 +50,11 @@ docs/
     ├── sprint-12-report.md
     ├── sprint-13-report.md
     ├── sprint-14-report.md
-    └── sprint-15-report.md
+    ├── sprint-15-report.md
+    ├── sprint-16-report.md
+    ├── sprint-17-report.md
+    ├── sprint-18-report.md
+    └── sprint-19-report.md
 ```
 
 ## Fluxo de Engenharia

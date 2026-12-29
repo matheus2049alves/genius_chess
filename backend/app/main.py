@@ -22,6 +22,7 @@ from app.services.analysis_worker import AnalysisQueueWorker
 from app.services.engine import ChessEngine, StockfishEngine
 from app.services.lichess_explorer import LichessExplorerClient
 from app.services.opening_catalog import seed_opening_catalog
+from app.services.opening_courses import upgrade_all_repertoire_trails
 from app.services.srs_service import (
     deduplicate_untouched_opening_reviews,
     prune_noisy_untouched_reviews,
@@ -45,6 +46,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_db(resolved_settings.database_path)
         await seed_opening_catalog(resolved_settings.database_path)
+        await upgrade_all_repertoire_trails(resolved_settings.database_path)
         await prune_noisy_untouched_reviews(resolved_settings.database_path)
         await deduplicate_untouched_opening_reviews(resolved_settings.database_path)
         owns_client = http_client is None

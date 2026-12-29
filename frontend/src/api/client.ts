@@ -3,11 +3,14 @@ import type {
   CrushingGenerateResponse,
   CrushingLineItem,
   DailySessionResponse,
+  ExpandBranchResponse,
   ExploreOpeningsResponse,
   FocusDrillRequest,
   GameDetail,
   GamesListResponse,
   HealthResponse,
+  MixedBranchTestResponse,
+  OpeningCoverageReport,
   OpeningDetailResponse,
   OpeningRecommendationsReport,
   OpeningsHubResponse,
@@ -21,9 +24,12 @@ import type {
   ReviewMoveCheckResponse,
   ReviewStats,
   SectionLearnResponse,
+  SectionMoveCheckResponse,
   SectionTestSubmitRequest,
   SectionTestSubmitResponse,
   SideFilter,
+  SparringOpponentMoveResponse,
+  SparringSummaryResponse,
   SyncResponse,
   TheoryDeviation,
   WeaknessReport,
@@ -190,6 +196,19 @@ export const api = {
     return requestJson<OpeningDetailResponse>(`/api/openings/${openingId}?${qs.toString()}`);
   },
 
+  getOpeningCoverage: (
+    openingId: number,
+    params: { period: Period; timeClasses: string },
+  ) => {
+    const qs = new URLSearchParams({
+      period: params.period,
+      time_classes: params.timeClasses,
+    });
+    return requestJson<OpeningCoverageReport>(
+      `/api/openings/${openingId}/coverage?${qs.toString()}`,
+    );
+  },
+
   getOpeningSection: (
     openingId: number,
     sectionId: number,
@@ -216,6 +235,76 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+
+  markSectionStudied: (openingId: number, sectionId: number) =>
+    requestJson<{ section_id: number; mastery_state: string }>(
+      `/api/openings/${openingId}/sections/${sectionId}/studied`,
+      { method: "POST" },
+    ),
+
+  expandOpeningBranch: (
+    openingId: number,
+    payload: {
+      start_fen: string;
+      opp_move_uci: string;
+      use_explorer?: boolean;
+      time_classes?: string[];
+    },
+  ) =>
+    requestJson<ExpandBranchResponse>(`/api/openings/${openingId}/branches/expand`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  checkOpeningSectionMove: (
+    openingId: number,
+    sectionId: number,
+    payload: { step_index: number; played_uci: string },
+  ) =>
+    requestJson<SectionMoveCheckResponse>(
+      `/api/openings/${openingId}/sections/${sectionId}/check-move`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  getOpeningMixedTest: (openingId: number, params?: { limit?: number; seed?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.seed !== undefined) qs.set("seed", String(params.seed));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<MixedBranchTestResponse>(
+      `/api/openings/${openingId}/mixed-test${suffix}`,
+    );
+  },
+
+  sparringOpponentMove: (
+    openingId: number,
+    payload: {
+      fen: string;
+      ply: number;
+      use_explorer?: boolean;
+      time_classes?: string[];
+      seed?: number;
+    },
+  ) =>
+    requestJson<SparringOpponentMoveResponse>(
+      `/api/openings/${openingId}/sparring/opponent-move`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  evaluateSparring: (
+    openingId: number,
+    payload: { moves_uci: string[]; start_fen?: string },
+  ) =>
+    requestJson<SparringSummaryResponse>(`/api/openings/${openingId}/sparring/evaluate`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   exploreOpenings: (params: {
     q?: string;

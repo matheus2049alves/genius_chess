@@ -11,9 +11,13 @@ import type {
 import type { GlobalTimeClass } from "../App";
 import { ExploreOpeningsSection } from "../components/openings/ExploreOpeningsSection";
 import { FocusOpeningPanel } from "../components/openings/FocusOpeningPanel";
+import { OpeningCoverageBanner } from "../components/openings/OpeningCoverageBanner";
 import { OpeningErrorsPanel } from "../components/openings/OpeningErrorsPanel";
 import { OpeningGolpesPanel } from "../components/openings/OpeningGolpesPanel";
+import { OpeningIdeasPanel } from "../components/openings/OpeningIdeasPanel";
 import { OpeningLearnPanel } from "../components/openings/OpeningLearnPanel";
+import { OpeningMixedTestPanel } from "../components/openings/OpeningMixedTestPanel";
+import { OpeningSparringPanel } from "../components/openings/OpeningSparringPanel";
 import { OpeningTestPanel } from "../components/openings/OpeningTestPanel";
 import { OpeningTrailBar } from "../components/openings/OpeningTrailBar";
 import { RepertoireCardsGrid } from "../components/openings/RepertoireCardsGrid";
@@ -29,7 +33,7 @@ interface OpeningsScreenProps {
   onOpenGame: (gameId: number, ply?: number) => void;
 }
 
-type SubTabKey = "aprender" | "golpes" | "erros";
+type SubTabKey = "ideias" | "aprender" | "sparring" | "golpes" | "erros";
 
 const RHYTHM_LABELS: Record<GlobalTimeClass, string> = {
   rapid: "Rapid",
@@ -55,10 +59,12 @@ export function OpeningsScreen({
   const [learnSection, setLearnSection] = useState<SectionLearnResponse | null>(null);
   const [subtab, setSubtab] = useState<SubTabKey>("aprender");
   const [testMode, setTestMode] = useState(false);
+  const [mixedTestMode, setMixedTestMode] = useState(false);
   const [loadingHub, setLoadingHub] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadingSection, setLoadingSection] = useState(false);
   const [refreshingExplorer, setRefreshingExplorer] = useState(false);
+  const [expandingUci, setExpandingUci] = useState<string | null>(null);
   const [generatingGolpes, setGeneratingGolpes] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -105,15 +111,22 @@ export function OpeningsScreen({
   const openOpening = useCallback(
     async (openingId: number, preferredSectionId?: number | null) => {
       setSelectedOpeningId(openingId);
-      setSubtab("aprender");
+      setSubtab(preferredSectionId ? "aprender" : "ideias");
       setTestMode(false);
+      setMixedTestMode(false);
       setLoadingDetail(true);
       setError(null);
       try {
         const det = await api.getOpeningDetail(openingId, { period, timeClasses });
         setDetail(det);
+        if (!preferredSectionId && det.completed_sections > 0) {
+          setSubtab("aprender");
+        }
         const fallbackSec =
-          det.trail.find((s) => s.status === "unlocked") ?? det.trail[0] ?? null;
+          det.trail.find((s) => s.is_recommended_next) ??
+          det.trail.find((s) => s.status !== "completed") ??
+          det.trail[0] ??
+          null;
         const chosen =
           (preferredSectionId && det.trail.find((s) => s.id === preferredSectionId)) ||
           fallbackSec;
@@ -136,17 +149,28 @@ export function OpeningsScreen({
 
   const handleSelectSection = (sec: TrailSectionSummary) => {
     setSelectedSectionId(sec.id);
-    if (sec.status !== "locked" && detail) {
+    if (detail) {
       setTestMode(false);
+      setMixedTestMode(false);
       setSubtab("aprender");
       void loadSection(detail.id, sec.id, false);
     }
+  };
+
+  const handleSelectSectionById = (sectionId: number) => {
+    if (!detail) return;
+    setSelectedSectionId(sectionId);
+    setTestMode(false);
+    setMixedTestMode(false);
+    setSubtab("aprender");
+    void loadSection(detail.id, sectionId, false);
   };
 
   const handleLearnSection = (sec: TrailSectionSummary) => {
     if (!detail) return;
     setSelectedSectionId(sec.id);
     setTestMode(false);
+    setMixedTestMode(false);
     setSubtab("aprender");
     void loadSection(detail.id, sec.id, false);
   };
@@ -154,13 +178,53 @@ export function OpeningsScreen({
   const handleStartTest = async (sec?: TrailSectionSummary) => {
     if (!detail) return;
     const targetSec = sec ?? detail.trail.find((s) => s.id === selectedSectionId) ?? null;
-    if (!targetSec || targetSec.status === "locked") return;
+    if (!targetSec) return;
     setSelectedSectionId(targetSec.id);
+    setMixedTestMode(false);
     setSubtab("aprender");
     if (!learnSection || learnSection.section_id !== targetSec.id) {
       await loadSection(detail.id, targetSec.id, false);
     }
     setTestMode(true);
+  };
+
+  const handleMarkStudied = useCallback(
+    async (sectionId: number) => {
+      if (!detail) return;
+      try {
+        await api.markSectionStudied(detail.id, sectionId);
+        const updated = await api.getOpeningDetail(detail.id, { period, timeClasses });
+        setDetail(updated);
+      } catch {
+        // não interrompe navegação do estudo
+      }
+    },
+    [detail, period, timeClasses],
+  );
+
+  const handleExpandBranch = async (startFen: string, oppMoveUci: string) => {
+    if (!detail) return;
+    setExpandingUci(oppMoveUci);
+    setError(null);
+    try {
+      const tcs = timeClasses === "rapid,blitz" ? ["rapid", "blitz"] : [timeClasses];
+      const res = await api.expandOpeningBranch(detail.id, {
+        start_fen: startFen,
+        opp_move_uci: oppMoveUci,
+        use_explorer: true,
+        time_classes: tcs,
+      });
+      const updated = await api.getOpeningDetail(detail.id, { period, timeClasses });
+      setDetail(updated);
+      setSelectedSectionId(res.section_id);
+      setTestMode(false);
+      setSubtab("aprender");
+      await loadSection(detail.id, res.section_id, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao expandir variante.");
+    } finally {
+      setExpandingUci(null);
+    }
   };
 
   const handleTestSubmitted = async () => {
@@ -231,6 +295,9 @@ export function OpeningsScreen({
                 <p className="eyebrow">
                   {detail.side === "white" ? "De brancas" : "De pretas"}
                   {detail.eco ? ` · ${detail.eco}` : ""} · {detail.style}
+                  {detail.rating_band
+                    ? ` · Faixa Lichess ${detail.rating_band.replaceAll(",", "–")}`
+                    : ""}
                 </p>
                 <h2 className="title">{detail.name}</h2>
                 <p className="lede">{detail.short_description}</p>
@@ -263,26 +330,70 @@ export function OpeningsScreen({
               </div>
             </div>
 
+            {detail.coverage && (
+              <OpeningCoverageBanner
+                openingName={detail.name}
+                coverage={detail.coverage}
+                expandingUci={expandingUci}
+                onExpandGap={(fen, oppUci) => void handleExpandBranch(fen, oppUci)}
+                onSelectSectionId={handleSelectSectionById}
+              />
+            )}
+
             <OpeningTrailBar
               trail={detail.trail}
               selectedSectionId={selectedSectionId}
               onSelectSection={handleSelectSection}
               onLearnSection={handleLearnSection}
               onStartTest={(sec) => void handleStartTest(sec)}
+              onStartMixedTest={() => {
+                setTestMode(false);
+                setMixedTestMode(true);
+                setSubtab("aprender");
+              }}
               onGoToDrills={() => onGoToDrills("opening_line")}
             />
 
             <div className="sub-tabs" role="tablist" aria-label="Seções da abertura">
+              {detail.strategic_dossier && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={subtab === "ideias"}
+                  onClick={() => {
+                    setTestMode(false);
+                    setMixedTestMode(false);
+                    setSubtab("ideias");
+                  }}
+                >
+                  <span className="n">Anatomia &amp; planos</span>
+                  Ideias &amp; Estrutura
+                </button>
+              )}
               <button
                 type="button"
                 role="tab"
                 aria-selected={subtab === "aprender"}
                 onClick={() => {
+                  setMixedTestMode(false);
                   setSubtab("aprender");
                 }}
               >
-                <span className="n">Trilha</span>
+                <span className="n">Capítulos</span>
                 Aprender e testar
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subtab === "sparring"}
+                onClick={() => {
+                  setTestMode(false);
+                  setMixedTestMode(false);
+                  setSubtab("sparring");
+                }}
+              >
+                <span className="n">Simular 12 lances</span>
+                Sparring
               </button>
               <button
                 type="button"
@@ -290,6 +401,7 @@ export function OpeningsScreen({
                 aria-selected={subtab === "golpes"}
                 onClick={() => {
                   setTestMode(false);
+                  setMixedTestMode(false);
                   setSubtab("golpes");
                 }}
               >
@@ -302,6 +414,7 @@ export function OpeningsScreen({
                 aria-selected={subtab === "erros"}
                 onClick={() => {
                   setTestMode(false);
+                  setMixedTestMode(false);
                   setSubtab("erros");
                 }}
               >
@@ -310,8 +423,25 @@ export function OpeningsScreen({
               </button>
             </div>
 
+            {subtab === "ideias" && detail.strategic_dossier && (
+              <OpeningIdeasPanel
+                openingName={detail.name}
+                side={detail.side}
+                dossier={detail.strategic_dossier}
+                onGoToTrail={() => setSubtab("aprender")}
+              />
+            )}
+
             {subtab === "aprender" &&
-              (testMode && learnSection ? (
+              (mixedTestMode ? (
+                <OpeningMixedTestPanel
+                  openingId={detail.id}
+                  openingName={detail.name}
+                  side={detail.side}
+                  onClose={() => setMixedTestMode(false)}
+                  onSelectSectionId={handleSelectSectionById}
+                />
+              ) : testMode && learnSection ? (
                 <OpeningTestPanel
                   key={`test-${learnSection.section_id}`}
                   section={learnSection}
@@ -325,14 +455,29 @@ export function OpeningsScreen({
                   section={learnSection}
                   loading={loadingSection}
                   refreshingExplorer={refreshingExplorer}
+                  expandingUci={expandingUci}
                   onRefreshExplorer={() => {
                     if (detail && selectedSectionId !== null) {
                       void loadSection(detail.id, selectedSectionId, true);
                     }
                   }}
                   onStartTest={() => void handleStartTest()}
+                  onSelectSectionId={handleSelectSectionById}
+                  onExpandBranch={(fen, oppUci) => void handleExpandBranch(fen, oppUci)}
+                  onMarkStudied={(sid) => void handleMarkStudied(sid)}
                 />
               ))}
+
+            {subtab === "sparring" && (
+              <OpeningSparringPanel
+                openingId={detail.id}
+                openingName={detail.name}
+                side={detail.side}
+                timeClasses={timeClasses}
+                chapterStartFen={learnSection?.start_fen ?? null}
+                onExpandDeviation={(fen, oppUci) => void handleExpandBranch(fen, oppUci)}
+              />
+            )}
 
             {subtab === "golpes" && (
               <OpeningGolpesPanel
@@ -376,8 +521,8 @@ export function OpeningsScreen({
           </h2>
           <p className="lede">
             Nada de vinte sugestões ao mesmo tempo. O Genius escolhe onde você mais joga e mais
-            perde, transforma isso numa <strong>trilha</strong> de seções e só libera a próxima
-            variante quando você passar no teste da atual.
+            perde, organiza as variantes em <strong>capítulos livres</strong> e acompanha seu nível
+            de domínio em cada ramo.
           </p>
         </div>
 

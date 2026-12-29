@@ -18,11 +18,25 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 c7c5 g1f3 d7d6",
         "step_notes": {
-          "0": {"title": "1.e4 — o convite", "why": "As brancas ocupam o centro e abrem caminho para bispo e dama. Sua resposta não espelha o centro: é a Siciliana."},
-          "1": {"title": "1…c5 — brigar por d4 sem espelhar", "why": "Ataca d4 com um peão de ala. Se abrirem o centro, você troca um peão lateral por um central e fica com maioria no centro."},
-          "2": {"title": "2.Cf3 — ele prepara d4", "why": "O cavalo desenvolve e prepara a ruptura d4, o plano principal das brancas na Siciliana."},
-          "3": {"title": "2…d6 — segurar e5, abrir o bispo", "why": "Controla e5 e abre a diagonal do bispo de c8, mantendo flexibilidade para jogar …e5 ou …e6."}
-        }
+          "0": {
+            "title": "1.e4 — o convite",
+            "why": "As brancas ocupam o centro e abrem caminho para bispo e dama. Sua resposta não espelha o centro: é a Siciliana."
+          },
+          "1": {
+            "title": "1…c5 — brigar por d4 sem espelhar",
+            "why": "Ataca d4 com um peão de ala. Se abrirem o centro, você troca um peão lateral por um central e fica com maioria no centro."
+          },
+          "2": {
+            "title": "2.Cf3 — ele prepara d4",
+            "why": "O cavalo desenvolve e prepara a ruptura d4, o plano principal das brancas na Siciliana."
+          },
+          "3": {
+            "title": "2…d6 — segurar e5, abrir o bispo",
+            "why": "Controla e5 e abre a diagonal do bispo de c8, mantendo flexibilidade para jogar …e5 ou …e6."
+          }
+        },
+        "layer": "trunk",
+        "critical_ply_offset": 0
       },
       {
         "title": "Najdorf: a troca e o 5…a6",
@@ -31,12 +45,133 @@
         "start_fen": "rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3",
         "moves_uci": "d2d4 c5d4 f3d4 g8f6 b1c3 a7a6",
         "step_notes": {
-          "0": {"title": "3.d4 — o centro abre", "why": "As brancas oferecem a troca que você queria: peão de c5 contra peão central."},
-          "1": {"title": "3…cxd4 — a troca que você queria", "why": "Seu peão de ala leva um peão central junto. Sobram d6 e e7 contra apenas e4."},
-          "2": {"title": "4.Cxd4 — cavalo centralizado", "why": "Cavalo forte em d4, mas que pode virar alvo de …e5 quando você quiser ganhar espaço."},
-          "3": {"title": "4…Cf6 — atacar e4 desenvolvendo", "why": "Desenvolvimento com ameaça direta sobre e4, forçando as brancas a gastar tempo defendendo."},
-          "4": {"title": "5.Cc3 — e4 defendido", "why": "Posição clássica da Siciliana Aberta; agora vem a assinatura da Najdorf."},
-          "5": {"title": "5…a6 — a assinatura da Najdorf", "why": "Tira b5 de cavalo e bispo de uma vez e prepara o contra-ataque …b5 na ala da dama."}
+          "0": {
+            "title": "3.d4 — o centro abre",
+            "why": "As brancas oferecem a troca que você queria: peão de c5 contra peão central."
+          },
+          "1": {
+            "title": "3…cxd4 — a troca que você queria",
+            "why": "Seu peão de ala leva um peão central junto. Sobram d6 e e7 contra apenas e4."
+          },
+          "2": {
+            "title": "4.Cxd4 — cavalo centralizado",
+            "why": "Cavalo forte em d4, mas que pode virar alvo de …e5 quando você quiser ganhar espaço."
+          },
+          "3": {
+            "title": "4…Cf6 — atacar e4 desenvolvendo",
+            "why": "Desenvolvimento com ameaça direta sobre e4, forçando as brancas a gastar tempo defendendo."
+          },
+          "4": {
+            "title": "5.Cc3 — e4 defendido",
+            "why": "Posição clássica da Siciliana Aberta; agora vem a assinatura da Najdorf."
+          },
+          "5": {
+            "title": "5…a6 — a assinatura da Najdorf",
+            "why": "Tira b5 de cavalo e bispo de uma vez e prepara o contra-ataque …b5 na ala da dama."
+          }
+        },
+        "layer": "trunk",
+        "critical_ply_offset": 0
+      },
+      {
+        "title": "Contra Bowdler: 2.Bc4",
+        "short_title": "Bowdler 2.Bc4",
+        "objective": "A variante mais enfrentada no clube! 2…e6 fecha a diagonal do bispo e prepara …a6, …b5 e a ruptura central …d5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 f1c4 e7e6 b1c3 a7a6 g1f3 b7b5 c4b3 c8b7 d2d3 g8f6 e1g1 d7d5",
+        "layer": "anti_system",
+        "critical_ply_offset": 2,
+        "step_notes": {
+          "2": {
+            "title": "2.Bc4 — o Ataque Bowdler",
+            "why": "Tenta pressionar f7 cedo, mas deixa o bispo exposto a …e6 e futuros avanços …b5 e …d5."
+          },
+          "3": {
+            "title": "2…e6! — fecha a diagonal",
+            "why": "Anula completamente a mira em f7 e já prepara a ruptura central …d5 com tempo."
+          },
+          "5": {
+            "title": "3…a6 — preparando …b5",
+            "why": "Impede Nb5/Bb5 e anuncia ganho de espaço na ala da dama."
+          },
+          "7": {
+            "title": "4…b5 — ganha tempos no bispo",
+            "why": "Expulsa o bispo de c4 e abre espaço para …Bb7 pressionando e4."
+          },
+          "13": {
+            "title": "7…d5! — ruptura libertadora",
+            "why": "As pretas igualam e assumem iniciativa central com desenvolvimento completo."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "2.Bc4",
+          "your_reply_san": "2…e6!",
+          "your_reply_why": "Tranca a diagonal do bispo em c4 imediatamente e prepara …d5 ganhando tempos.",
+          "alternative_trigger_san": "2.Nf3",
+          "alternative_reply_san": "2…d6",
+          "alternative_why": "Contra 2.Nf3, …d6 mantém flexibilidade para entrar na Siciliana Aberta (Najdorf)."
+        }
+      },
+      {
+        "title": "Contra McDonnell / Grand Prix: 2.f4",
+        "short_title": "Grand Prix 2.f4",
+        "objective": "Em vez de se defender na ala do rei, 2…d5! quebra o centro imediatamente enquanto f4 enfraqueceu e1–h4.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 f2f4 d7d5 e4d5 g8f6 f1b5 c8d7 b5d7 d8d7 c2c4 e7e6",
+        "layer": "anti_system",
+        "critical_ply_offset": 2,
+        "step_notes": {
+          "2": {
+            "title": "2.f4 — ataque lateral prematuro",
+            "why": "Avançar o peão f cedo abre a diagonal do rei e atrasa o controle de d5."
+          },
+          "3": {
+            "title": "2…d5! — contra-ataque central",
+            "why": "Regra clássica: responda a ataque de flanco rompendo no centro."
+          },
+          "5": {
+            "title": "3…Nf6 — desenvolve atacando d5",
+            "why": "Não precisa correr com a dama: o cavalo recupera d5 mantendo iniciativa."
+          },
+          "11": {
+            "title": "6…e6! — abre linhas contra o rei",
+            "why": "Se as brancas tentarem segurar d5, …e6 explode o centro com ótima compensação."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "2.f4",
+          "your_reply_san": "2…d5!",
+          "your_reply_why": "Explora imediatamente o enfraquecimento central causado pelo peão em f4.",
+          "alternative_trigger_san": "2.Nc3",
+          "alternative_reply_san": "2…Nc6",
+          "alternative_why": "Contra a Fechada (2.Nc3), …Nc6 controla d4/e5 preparando o fianchetto …g6."
+        }
+      },
+      {
+        "title": "Contra Smith-Morra: 2.d4 cxd4 3.c3",
+        "short_title": "Smith-Morra 3.c3",
+        "objective": "Aceite o peão com precisão e monte um esquema sólido (…Nc6, …d6, …e6, …Nf6, …Be7) evitando táticas em f7.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 d2d4 c5d4 c2c3 d4c3 b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…dxc3 — aceita com disciplina",
+            "why": "A forma mais segura: pega o peão e imediatamente prepara uma muralha sólida."
+          },
+          "7": {
+            "title": "4…Nc6 — controle central",
+            "why": "Desenvolve e mantém opções de …e6 e …Nf6 antes de mover a dama."
+          },
+          "11": {
+            "title": "6…e6! — anula Bc4",
+            "why": "Corta a diagonal em f7, onde nascem 90% dos golpes do Smith-Morra."
+          },
+          "13": {
+            "title": "7…Nf6 — pronto para …Be7 e …O-O",
+            "why": "Com desenvolvimento calmo e o peão extra seguro, as pretas neutralizam o gambito."
+          }
         }
       },
       {
@@ -46,18 +181,64 @@
         "start_fen": "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6",
         "moves_uci": "c1e3 e7e5 d4b3 c8e6 f2f3 f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5",
         "step_notes": {
-          "0": {"title": "6.Be3 — English Attack", "why": "Plano claro das brancas: f3, Dd2, roque grande e avalanche g4–g5."},
-          "1": {"title": "6…e5 — espaço expulsando o cavalo", "why": "Expulsa o cavalo de d4 e ganha espaço. d5 fica sob vigilância, mas não ocupável de imediato."},
-          "2": {"title": "7.Cb3 — cavalo recua vigiando", "why": "De b3 ele vigia a5, c5 e d4, tentando travar seu futuro avanço na ala da dama."},
-          "3": {"title": "7…Be6 — desenvolver mirando c4", "why": "Sai antes da cadeia fechar e ajuda a controlar d5 à distância."},
-          "4": {"title": "8.f3 — a mola do g4", "why": "Segura e4 e prepara o empurrão g4–g5 contra seu rei."},
-          "5": {"title": "8…Be7 — preparar o roque", "why": "Desenvolve e prepara roque sem abrir o centro apressadamente com …d5."},
-          "6": {"title": "9.Dd2 — dama na bateria", "why": "Apoia o roque grande e prepara o ataque rápido na ala do rei."},
-          "7": {"title": "9…O-O — rei seguro", "why": "Rei fora do centro antes de iniciar a corrida de peões."},
-          "8": {"title": "10.O-O-O — roques opostos", "why": "Corrida declarada: tempo agora vale mais do que material."},
-          "9": {"title": "10…Cbd7 — última peça ativa", "why": "Completa o desenvolvimento mirando b6 e c5 para apoiar …b5."},
-          "10": {"title": "11.g4 — onda na ala do rei", "why": "Ameaçam g5; a resposta não é defender passivamente, mas contra-atacar."},
-          "11": {"title": "11…b5 — contra-ataque!", "why": "Ameaça …b4 expulsando o cavalo de c3 e abre linhas contra o rei branco."}
+          "0": {
+            "title": "6.Be3 — English Attack",
+            "why": "Plano claro das brancas: f3, Dd2, roque grande e avalanche g4–g5."
+          },
+          "1": {
+            "title": "6…e5 — espaço expulsando o cavalo",
+            "why": "Expulsa o cavalo de d4 e ganha espaço. d5 fica sob vigilância, mas não ocupável de imediato."
+          },
+          "2": {
+            "title": "7.Cb3 — cavalo recua vigiando",
+            "why": "De b3 ele vigia a5, c5 e d4, tentando travar seu futuro avanço na ala da dama."
+          },
+          "3": {
+            "title": "7…Be6 — desenvolver mirando c4",
+            "why": "Sai antes da cadeia fechar e ajuda a controlar d5 à distância."
+          },
+          "4": {
+            "title": "8.f3 — a mola do g4",
+            "why": "Segura e4 e prepara o empurrão g4–g5 contra seu rei."
+          },
+          "5": {
+            "title": "8…Be7 — preparar o roque",
+            "why": "Desenvolve e prepara roque sem abrir o centro apressadamente com …d5."
+          },
+          "6": {
+            "title": "9.Dd2 — dama na bateria",
+            "why": "Apoia o roque grande e prepara o ataque rápido na ala do rei."
+          },
+          "7": {
+            "title": "9…O-O — rei seguro",
+            "why": "Rei fora do centro antes de iniciar a corrida de peões."
+          },
+          "8": {
+            "title": "10.O-O-O — roques opostos",
+            "why": "Corrida declarada: tempo agora vale mais do que material."
+          },
+          "9": {
+            "title": "10…Cbd7 — última peça ativa",
+            "why": "Completa o desenvolvimento mirando b6 e c5 para apoiar …b5."
+          },
+          "10": {
+            "title": "11.g4 — onda na ala do rei",
+            "why": "Ameaçam g5; a resposta não é defender passivamente, mas contra-atacar."
+          },
+          "11": {
+            "title": "11…b5 — contra-ataque!",
+            "why": "Ameaça …b4 expulsando o cavalo de c3 e abre linhas contra o rei branco."
+          }
+        },
+        "layer": "main_variant",
+        "critical_ply_offset": 1,
+        "contrast_note": {
+          "trigger_san": "6.Be3",
+          "your_reply_san": "6…e5!",
+          "your_reply_why": "Expulsa o cavalo de d4 e ganha espaço central porque não há bispo mirando f7.",
+          "alternative_trigger_san": "6.Bc4",
+          "alternative_reply_san": "6…e6!",
+          "alternative_why": "Contra o Sozin (6.Bc4), ...e5 entregaria d5 e f7; feche a diagonal com ...e6."
         }
       },
       {
@@ -67,12 +248,29 @@
         "start_fen": "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6",
         "moves_uci": "c1g5 e7e6 f2f4 f8e7 d1f3 d8c7 e1c1 b8d7",
         "step_notes": {
-          "0": {"title": "6.Bg5 — pressão em f6", "why": "Crava o cavalo e prepara a ruptura f4–f5."},
-          "1": {"title": "6…e6 — fechar a diagonal", "why": "Segura d5 e abre o bispo de f8 com solidez."},
-          "3": {"title": "7…Be7 — desenvolver e rocar", "why": "Desfaz a cravada antes de qualquer ruptura central."},
-          "5": {"title": "8…Dc7 — dama na coluna c", "why": "Apoia …b5 e pressiona onde o rei branco pretende rocar."},
-          "7": {"title": "9…Cbd7 — completar desenvolvimento", "why": "Última peça leve no jogo, pronta para apoiar o contra-ataque."}
-        }
+          "0": {
+            "title": "6.Bg5 — pressão em f6",
+            "why": "Crava o cavalo e prepara a ruptura f4–f5."
+          },
+          "1": {
+            "title": "6…e6 — fechar a diagonal",
+            "why": "Segura d5 e abre o bispo de f8 com solidez."
+          },
+          "3": {
+            "title": "7…Be7 — desenvolver e rocar",
+            "why": "Desfaz a cravada antes de qualquer ruptura central."
+          },
+          "5": {
+            "title": "8…Dc7 — dama na coluna c",
+            "why": "Apoia …b5 e pressiona onde o rei branco pretende rocar."
+          },
+          "7": {
+            "title": "9…Cbd7 — completar desenvolvimento",
+            "why": "Última peça leve no jogo, pronta para apoiar o contra-ataque."
+          }
+        },
+        "layer": "main_variant",
+        "critical_ply_offset": 1
       },
       {
         "title": "Sozin: 6.Bc4",
@@ -81,9 +279,28 @@
         "start_fen": "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6",
         "moves_uci": "f1c4 e7e6 c4b3 b7b5 e1g1 f8e7 d1f3 d8c7",
         "step_notes": {
-          "0": {"title": "6.Bc4 — mira em f7", "why": "O Sozin pressiona o ponto mais sensível ao redor do seu rei."},
-          "1": {"title": "6…e6 — fecha a diagonal", "why": "Ao contrário do English Attack, aqui …e6 é a resposta exata para bloquear o bispo e guardar d5."},
-          "3": {"title": "7…b5 — espaço na ala da dama", "why": "Ganha espaço e prepara …Bb7 ou …b4 contra c3."}
+          "0": {
+            "title": "6.Bc4 — mira em f7",
+            "why": "O Sozin pressiona o ponto mais sensível ao redor do seu rei."
+          },
+          "1": {
+            "title": "6…e6 — fecha a diagonal",
+            "why": "Ao contrário do English Attack, aqui …e6 é a resposta exata para bloquear o bispo e guardar d5."
+          },
+          "3": {
+            "title": "7…b5 — espaço na ala da dama",
+            "why": "Ganha espaço e prepara …Bb7 ou …b4 contra c3."
+          }
+        },
+        "layer": "main_variant",
+        "critical_ply_offset": 1,
+        "contrast_note": {
+          "trigger_san": "6.Bc4",
+          "your_reply_san": "6…e6!",
+          "your_reply_why": "Fecha a diagonal contra f7 e controla d5 com solidez antes de jogar ...b5.",
+          "alternative_trigger_san": "6.Be3",
+          "alternative_reply_san": "6…e5!",
+          "alternative_why": "Contra o English Attack (6.Be3), ...e5 é mais ativo porque o bispo está em e3, não em c4."
         }
       },
       {
@@ -93,10 +310,21 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 c7c5 b1c3 b8c6 g2g3 g7g6 f1g2 f8g7 d2d3 d7d6",
         "step_notes": {
-          "3": {"title": "2…Cc6 — controle central", "why": "Desenvolve vigiando d4 e e5 sem comprometer os peões."},
-          "5": {"title": "3…g6 — fianchetto", "why": "Prepara o bispo em g7 para disputar a grande diagonal."},
-          "9": {"title": "5…d6 — plano flexível", "why": "Abre o bispo de c8 e prepara …e6, …Cge7 e contra-jogo na ala da dama."}
-        }
+          "3": {
+            "title": "2…Cc6 — controle central",
+            "why": "Desenvolve vigiando d4 e e5 sem comprometer os peões."
+          },
+          "5": {
+            "title": "3…g6 — fianchetto",
+            "why": "Prepara o bispo em g7 para disputar a grande diagonal."
+          },
+          "9": {
+            "title": "5…d6 — plano flexível",
+            "why": "Abre o bispo de c8 e prepara …e6, …Cge7 e contra-jogo na ala da dama."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 2
       },
       {
         "title": "Alapin: 2.c3",
@@ -105,10 +333,21 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4 g1f3 b8c6 c3d4 d7d6",
         "step_notes": {
-          "3": {"title": "2…Cf6 — ataque imediato a e4", "why": "Obriga as brancas a avançar e5 antes de completar o centro."},
-          "5": {"title": "3…Cd5 — cavalo no posto", "why": "Aproveita a casa d5 enfraquecida por e4–e5."},
-          "11": {"title": "6…d6 — pressionar e5", "why": "Ataca a ponta avançada da estrutura branca."}
-        }
+          "3": {
+            "title": "2…Cf6 — ataque imediato a e4",
+            "why": "Obriga as brancas a avançar e5 antes de completar o centro."
+          },
+          "5": {
+            "title": "3…Cd5 — cavalo no posto",
+            "why": "Aproveita a casa d5 enfraquecida por e4–e5."
+          },
+          "11": {
+            "title": "6…d6 — pressionar e5",
+            "why": "Ataca a ponta avançada da estrutura branca."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 2
       },
       {
         "title": "Moscou: 3.Bb5+",
@@ -117,12 +356,24 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 c7c5 g1f3 d7d6 f1b5 c8d7 b5d7 d8d7 c2c4 g8f6 b1c3 g7g6",
         "step_notes": {
-          "5": {"title": "3…Bd7 — bloquear oferecendo troca", "why": "Troca o bispo que menos precisa contra o aperto posicional."},
-          "7": {"title": "4…Dxd7 — dama ativa", "why": "Mantém o cavalo de b8 livre para c6 e não enfraquece os peões."},
-          "11": {"title": "6…g6 — pressão contra o Maroczy", "why": "Prepara Bg7 vigiando a grande diagonal e a casa d4."}
-        }
+          "5": {
+            "title": "3…Bd7 — bloquear oferecendo troca",
+            "why": "Troca o bispo que menos precisa contra o aperto posicional."
+          },
+          "7": {
+            "title": "4…Dxd7 — dama ativa",
+            "why": "Mantém o cavalo de b8 livre para c6 e não enfraquece os peões."
+          },
+          "11": {
+            "title": "6…g6 — pressão contra o Maroczy",
+            "why": "Prepara Bg7 vigiando a grande diagonal e a casa d4."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 4
       }
-    ]
+    ],
+    "structure_slug": "sicilian_open_d6_e5"
   },
   {
     "slug": "italiana",
@@ -143,10 +394,21 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5",
         "step_notes": {
-          "0": {"title": "1.e4 — centro e desenvolvimento", "why": "Abre caminho para bispo e dama e define a base do repertório de brancas."},
-          "2": {"title": "2.Cf3 — desenvolver atacando", "why": "Coloca o cavalo na melhor casa pressionando e5."},
-          "4": {"title": "3.Bc4 — bispo mira f7", "why": "Assinatura da Italiana: pressão constante no ponto defendido apenas pelo rei."}
-        }
+          "0": {
+            "title": "1.e4 — centro e desenvolvimento",
+            "why": "Abre caminho para bispo e dama e define a base do repertório de brancas."
+          },
+          "2": {
+            "title": "2.Cf3 — desenvolver atacando",
+            "why": "Coloca o cavalo na melhor casa pressionando e5."
+          },
+          "4": {
+            "title": "3.Bc4 — bispo mira f7",
+            "why": "Assinatura da Italiana: pressão constante no ponto defendido apenas pelo rei."
+          }
+        },
+        "layer": "trunk",
+        "critical_ply_offset": 0
       },
       {
         "title": "4.c3 antes de 5.d3",
@@ -155,9 +417,17 @@
         "start_fen": "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 4",
         "moves_uci": "c2c3 g8f6 d2d3 a7a6",
         "step_notes": {
-          "0": {"title": "4.c3 — preparar d4", "why": "Mais ativo do que 4.d3 direto: mantém viva a ruptura d4 e dá casa de fuga ao bispo."},
-          "2": {"title": "5.d3 — o Pianissimo", "why": "Com c3 já feito, d3 vira escolha sólida de manobra, não passividade."}
-        }
+          "0": {
+            "title": "4.c3 — preparar d4",
+            "why": "Mais ativo do que 4.d3 direto: mantém viva a ruptura d4 e dá casa de fuga ao bispo."
+          },
+          "2": {
+            "title": "5.d3 — o Pianissimo",
+            "why": "Com c3 já feito, d3 vira escolha sólida de manobra, não passividade."
+          }
+        },
+        "layer": "trunk",
+        "critical_ply_offset": 0
       },
       {
         "title": "Bispos recuados, rei seguro",
@@ -166,9 +436,17 @@
         "start_fen": "r1bqk2r/1ppp1ppp/p1n2n2/2b1p3/2B1P3/2PP1N2/PP3PPP/RNBQK2R w KQkq - 0 6",
         "moves_uci": "c4b3 c5a7 e1g1 d7d6",
         "step_notes": {
-          "0": {"title": "6.Bb3 — fora de tempos", "why": "Evita ser atacado por …d5 ou …Ca5 mantendo a mira em f7."},
-          "2": {"title": "7.O-O — rei seguro", "why": "Coloca o rei em segurança e conecta a torre à futura abertura central."}
-        }
+          "0": {
+            "title": "6.Bb3 — fora de tempos",
+            "why": "Evita ser atacado por …d5 ou …Ca5 mantendo a mira em f7."
+          },
+          "2": {
+            "title": "7.O-O — rei seguro",
+            "why": "Coloca o rei em segurança e conecta a torre à futura abertura central."
+          }
+        },
+        "layer": "trunk",
+        "critical_ply_offset": 0
       },
       {
         "title": "Linha clássica: 5.d4 e o Möller",
@@ -177,9 +455,17 @@
         "start_fen": "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R w KQkq - 2 5",
         "moves_uci": "d2d4 e5d4 c3d4 c5b4 b1c3 f6e4",
         "step_notes": {
-          "0": {"title": "5.d4 — abrir o centro", "why": "A ruptura central clássica apoiada pelo peão de c3."},
-          "4": {"title": "7.Cc3 — manter a tensão", "why": "Mais forte que 7.Bd2, preservando iniciativas táticas sobre o centro."}
-        }
+          "0": {
+            "title": "5.d4 — abrir o centro",
+            "why": "A ruptura central clássica apoiada pelo peão de c3."
+          },
+          "4": {
+            "title": "7.Cc3 — manter a tensão",
+            "why": "Mais forte que 7.Bd2, preservando iniciativas táticas sobre o centro."
+          }
+        },
+        "layer": "main_variant",
+        "critical_ply_offset": 0
       },
       {
         "title": "Pianissimo completo e manobra do cavalo",
@@ -188,9 +474,17 @@
         "start_fen": "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R w KQkq - 2 5",
         "moves_uci": "d2d3 a7a6 c4b3 c5a7 e1g1 d7d6 f1e1 e8g8 b1d2",
         "step_notes": {
-          "6": {"title": "8.Te1 — torre atrás de e4", "why": "Sustenta e4 e libera a casa f1 para o passeio do cavalo."},
-          "8": {"title": "9.Cbd2 — inicia Cbd2–f1–g3", "why": "Leva o cavalo da ala da dama até o ataque na ala do rei."}
-        }
+          "6": {
+            "title": "8.Te1 — torre atrás de e4",
+            "why": "Sustenta e4 e libera a casa f1 para o passeio do cavalo."
+          },
+          "8": {
+            "title": "9.Cbd2 — inicia Cbd2–f1–g3",
+            "why": "Leva o cavalo da ala da dama até o ataque na ala do rei."
+          }
+        },
+        "layer": "main_variant",
+        "critical_ply_offset": 0
       },
       {
         "title": "Dois Cavalos sólido",
@@ -199,7 +493,20 @@
         "start_fen": "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
         "moves_uci": "f1c4 g8f6 d2d3 f8c5 c2c3 e8g8 e1g1 d7d6 f1e1 a7a6",
         "step_notes": {
-          "2": {"title": "4.d3 — plano sólido", "why": "Defende e4 e leva as pretas para o terreno estrutural que você domina."}
+          "2": {
+            "title": "4.d3 — plano sólido",
+            "why": "Defende e4 e leva as pretas para o terreno estrutural que você domina."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 1,
+        "contrast_note": {
+          "trigger_san": "3…Nf6",
+          "your_reply_san": "4.d3",
+          "your_reply_why": "Evita a tática aguda de 4.Ng5 e transpõe para o Pianissimo sólido que você domina.",
+          "alternative_trigger_san": "3…Bc5",
+          "alternative_reply_san": "4.c3",
+          "alternative_why": "Contra 3…Bc5, 4.c3 vem antes de d3 para manter viva a ameaça de d4."
         }
       },
       {
@@ -209,9 +516,17 @@
         "start_fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
         "moves_uci": "g8f6 f3e5 d7d6 e5f3 f6e4 d2d4 d6d5 f1d3 b8c6",
         "step_notes": {
-          "1": {"title": "3.Cxe5 — aceita o desafio", "why": "As pretas vão recuperar e4, mas você ganha espaço central primeiro."},
-          "5": {"title": "5.d4 — ocupar o centro", "why": "Questiona o cavalo em e4 e garante desenvolvimento harmonioso."}
-        }
+          "1": {
+            "title": "3.Cxe5 — aceita o desafio",
+            "why": "As pretas vão recuperar e4, mas você ganha espaço central primeiro."
+          },
+          "5": {
+            "title": "5.d4 — ocupar o centro",
+            "why": "Questiona o cavalo em e4 e garante desenvolvimento harmonioso."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 0
       },
       {
         "title": "Philidor: 2…d6",
@@ -220,11 +535,20 @@
         "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
         "moves_uci": "e2e4 e7e5 g1f3 d7d6 d2d4 b8d7 b1c3 g8f6 f1c4 f8e7 e1g1 e8g8",
         "step_notes": {
-          "4": {"title": "3.d4 — cobrar passividade", "why": "Abre o centro com vantagem clara de desenvolvimento."},
-          "8": {"title": "5.Bc4 — mira f7", "why": "Mantém a pressão típica da Italiana sobre o rei preto."}
-        }
+          "4": {
+            "title": "3.d4 — cobrar passividade",
+            "why": "Abre o centro com vantagem clara de desenvolvimento."
+          },
+          "8": {
+            "title": "5.Bc4 — mira f7",
+            "why": "Mantém a pressão típica da Italiana sobre o rei preto."
+          }
+        },
+        "layer": "anti_system",
+        "critical_ply_offset": 2
       }
-    ]
+    ],
+    "structure_slug": "italian_pianissimo_c3_d3"
   },
   {
     "slug": "caro-kann",
@@ -236,7 +560,71 @@
     "default_popularity_pct": 14.0,
     "root_moves_uci": "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5 e4g3 f5g6 h2h4 h7h6",
     "short_description": "Defesa sólida contra 1.e4 com estrutura sã, bispo de casas claras ativo e excelentes finais.",
-    "fit_description": "A defesa sólida que falta no seu repertório de pretas: poucas fraquezas estruturais e planos muito claros."
+    "fit_description": "A defesa sólida que falta no seu repertório de pretas: poucas fraquezas estruturais e planos muito claros.",
+    "structure_slug": "caro_kann_structure",
+    "sections": [
+      {
+        "title": "Tronco: Clássica com …Bf5",
+        "short_title": "Clássica 3…Bf5",
+        "objective": "Troca central saudável e desenvolvimento do bispo fora da cadeia antes de …e6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5 e4g3 f5g6 h2h4 h7h6 g1f3 b8d7",
+        "layer": "trunk",
+        "critical_ply_offset": 7,
+        "step_notes": {
+          "7": {
+            "title": "4…Bf5 — bispo livre",
+            "why": "Assinatura da Caro-Kann: resolve o bispo antes de fechar com …e6."
+          },
+          "11": {
+            "title": "6…h6! — casa de escape",
+            "why": "Evita h5 prendendo o bispo em g6."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3.e5 (Avanço)",
+          "your_reply_san": "3…Bf5 e …c5",
+          "your_reply_why": "Tira o bispo antes de …e6 e depois ataca a base d4.",
+          "alternative_trigger_san": "3.exd5",
+          "alternative_reply_san": "3…cxd5 + …Nc6",
+          "alternative_why": "Contra a variante das Trocas, desenvolva livremente pressionando d4."
+        }
+      },
+      {
+        "title": "Contra o Avanço (3.e5)",
+        "short_title": "Vs Avanço 3.e5",
+        "objective": "Desenvolva …Bf5 primeiro, feche com …e6 e ataque d4 com …c5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2 c6c5 c1e3 b8c6 e1g1 c5d4",
+        "layer": "main_variant",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…Bf5 — fora da cadeia",
+            "why": "O ponto mais forte da Caro-Kann em comparação à Francesa."
+          },
+          "9": {
+            "title": "5…c5! — ataca d4",
+            "why": "Desafia a base da cadeia branca com ótima estrutura."
+          }
+        }
+      },
+      {
+        "title": "Contra as Trocas (3.exd5)",
+        "short_title": "Vs Trocas 3.exd5",
+        "objective": "Posição simétrica muito confortável: …Nc6, …Nf6, …Bg4 e …e6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4d5 c6d5 f1d3 b8c6 c2c3 g8f6 c1f4 c8g4 d1b3 d8d7",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "11": {
+            "title": "6…Bg4 — desenvolvimento ativo",
+            "why": "Já que f5 está controlado por Bd3, o bispo sai ativo em g4."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "francesa",
@@ -248,7 +636,71 @@
     "default_popularity_pct": 11.0,
     "root_moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6",
     "short_description": "Cadeias de peões sólidas e contra-ataque imediato à base d4 com …c5 e …Db6.",
-    "fit_description": "Para quem gosta de estrutura definida e ataque sistemático sobre d4."
+    "fit_description": "Para quem gosta de estrutura definida e ataque sistemático sobre d4.",
+    "structure_slug": "french_chain_d4_e5",
+    "sections": [
+      {
+        "title": "Tronco: Avanço com …c5 e …Qb6",
+        "short_title": "Avanço …Qb6",
+        "objective": "Ataque sistemático à base d4 com …c5, …Nc6, …Qb6 e …Nge7–f5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6 a2a3 c5c4 b1d2 c8d7",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…c5 — ataca a base d4",
+            "why": "O contra-golpe imediato que define a estratégia da Francesa."
+          },
+          "9": {
+            "title": "5…Qb6 — pressão dupla",
+            "why": "Ataca d4 e vigia b2, atrapalhando o desenvolvimento de Bc1."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3.e5",
+          "your_reply_san": "3…c5 + …Qb6",
+          "your_reply_why": "Pressiona a base d4 com energia enquanto o centro está fechado.",
+          "alternative_trigger_san": "3.exd5",
+          "alternative_reply_san": "3…exd5 + …Nf6",
+          "alternative_why": "Contra a variante das Trocas, a igualdade é simples e o bispo de c8 fica livre."
+        }
+      },
+      {
+        "title": "Contra 3.Nc3 (Winawer / Clássica)",
+        "short_title": "Vs 3.Nc3",
+        "objective": "Use 3…Nf6 (Clássica) questionando e4 e respondendo a 4.e5 com …Nfd7 e …c5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 e4e5 f6d7 f2f4 c7c5 g1f3 b8c6 c1e3 c5d4",
+        "layer": "main_variant",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…Nf6 — Clássica",
+            "why": "Desenvolve com pressão em e4 e prepara …c5 rapidamente."
+          },
+          "9": {
+            "title": "5…c5 — demolição de d4",
+            "why": "Sem c3, o centro branco fica ainda mais sensível."
+          }
+        }
+      },
+      {
+        "title": "Contra as Trocas (3.exd5)",
+        "short_title": "Vs Trocas 3.exd5",
+        "objective": "O bispo de c8 finalmente sai livre! Desenvolva rápido e busque igualdade fácil.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4d5 e6d5 f1d3 b8c6 c2c3 f8d6 g1f3 g8e7 e1g1 c8f5",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "13": {
+            "title": "7…Bf5 — bispo mau virou bom",
+            "why": "Oferece troca do bispo forte das brancas e iguala com folga."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "escandinava",
@@ -260,7 +712,59 @@
     "default_popularity_pct": 9.0,
     "root_moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c7c6",
     "short_description": "Troca central logo no lance 1, pouca teoria e desenvolvimento rápido das peças.",
-    "fit_description": "Direta ao ponto: tira as brancas do piloto automático com baixa carga teórica."
+    "fit_description": "Direta ao ponto: tira as brancas do piloto automático com baixa carga teórica.",
+    "structure_slug": "scandinavian_structure",
+    "sections": [
+      {
+        "title": "Tronco: …Qa5 e fortaleza …c6/…e6",
+        "short_title": "Tronco …Qa5",
+        "objective": "Saia com a dama segura para a5 e construa um baluarte tipo Caro-Kann.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c7c6 f1c4 c8f5 c1d2 e7e6",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "5": {
+            "title": "3…Qa5 — recuo clássico",
+            "why": "Mantém pressão diagonal e prepara …c6/…Bf5/…e6."
+          },
+          "11": {
+            "title": "6…Bf5 — bispo fora da cadeia",
+            "why": "Antes de fechar com …e6, o bispo ocupa casa ativa."
+          }
+        }
+      },
+      {
+        "title": "Cuidado com Bd2 (recuo …Qc7)",
+        "short_title": "Vs Bd2 (…Qc7)",
+        "objective": "Se Bd2 criar descobertos sobre a5, garanta espaço e recuo tranquilo para c7.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c8f5 c1d2 c7c6 f1c4 e7e6 c3d5 a5d8",
+        "layer": "main_variant",
+        "critical_ply_offset": 10,
+        "step_notes": {
+          "15": {
+            "title": "8…Qd8 — evita perda material",
+            "why": "Desarma o truque Nd5 com calma e mantém posição sólida."
+          }
+        }
+      },
+      {
+        "title": "Contra 2.Nc3 ou desvios",
+        "short_title": "Vs desvios 2.Nc3",
+        "objective": "Se não tomarem em d5, ganhe espaço e centro com …d4 ou …Nf6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 b1c3 d5d4 c3e2 e7e5 e2g3 c8e6 g1f3 f7f6",
+        "layer": "anti_system",
+        "critical_ply_offset": 2,
+        "step_notes": {
+          "3": {
+            "title": "2…d4! — ganha tempo e espaço",
+            "why": "Empurra o cavalo branco e assume o controle central."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "pirc",
@@ -272,7 +776,63 @@
     "default_popularity_pct": 7.0,
     "root_moves_uci": "e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 f2f4 f8g7 g1f3 e8g8 f1d3 b8c6",
     "short_description": "Fianchetto hipermoderno que convida o avanço branco para contra-atacar depois.",
-    "fit_description": "Ensina sangue frio e contra-ataque central contra ataques diretos de peões."
+    "fit_description": "Ensina sangue frio e contra-ataque central contra ataques diretos de peões.",
+    "structure_slug": "kings_indian_flank_fianchetto",
+    "sections": [
+      {
+        "title": "Tronco: Fianchetto e roque",
+        "short_title": "Fianchetto …Bg7",
+        "objective": "Monte a fortaleza hipermoderna …d6, …Nf6, …g6, …Bg7 e …O-O antes de romper.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 g1f3 f8g7 f1e2 e8g8 e1g1 c7c6",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "7": {
+            "title": "4…Bg7 — pressão à distância",
+            "why": "Vigiará d4 e e5 ao longo de toda a partida."
+          },
+          "11": {
+            "title": "6…c6 — prepara …b5 ou …d5",
+            "why": "Alternativa sólida para contra-jogo na ala da dama."
+          }
+        }
+      },
+      {
+        "title": "Contra Ataque Austríaco (4.f4)",
+        "short_title": "Vs 4.f4",
+        "objective": "Responda ao centro agressivo com …O-O e ruptura rápida …c5!",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 f2f4 f8g7 g1f3 c7c5 d4c5 d8a5",
+        "layer": "main_variant",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "9": {
+            "title": "5…c5! — golpea d4",
+            "why": "Quebra o centro branco antes de f4–e5 virar avalanche."
+          },
+          "11": {
+            "title": "6…Qa5 — crava c3",
+            "why": "Recupera o peão com excelente atividade."
+          }
+        }
+      },
+      {
+        "title": "Contra 4.Be3 (ataque inglês)",
+        "short_title": "Vs 4.Be3",
+        "objective": "Prepare …c6, …Nbd7 e …b5 sem pressa de rocar em ataque.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d6 d2d4 g8f6 b1c3 g7g6 c1e3 c7c6 d1d2 b7b5 f2f3 b8d7",
+        "layer": "anti_system",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "9": {
+            "title": "5…b5 — contra-jogo imediato",
+            "why": "Inicia o ataque na ala da dama antes de O-O-O."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "india-do-rei",
@@ -284,7 +844,59 @@
     "default_popularity_pct": 13.0,
     "root_moves_uci": "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 g1f3 e8g8 f1e2 e7e5",
     "short_description": "Defesa dinâmica contra 1.d4: fianchetto, centro fechado com …e5 e ataque com …f5.",
-    "fit_description": "Excelente opção combativa contra 1.d4 com enorme recompensa prática."
+    "fit_description": "Excelente opção combativa contra 1.d4 com enorme recompensa prática.",
+    "structure_slug": "kings_indian_flank_fianchetto",
+    "sections": [
+      {
+        "title": "Tronco: Clássica com …e5",
+        "short_title": "Clássica …e5",
+        "objective": "Fianchetto, roque e a ruptura essencial …e5 desafiando o centro branco.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 g1f3 e8g8 f1e2 e7e5 e1g1 b8c6 d4d5 c6e7",
+        "layer": "trunk",
+        "critical_ply_offset": 11,
+        "step_notes": {
+          "11": {
+            "title": "6…e5! — coração da Índia do Rei",
+            "why": "Desafia o centro preparando o ataque clássico com …f5."
+          },
+          "15": {
+            "title": "8…Ne7 — rumo à ala do rei",
+            "why": "Libera …f5 e prepara a corrida temática contra o rei branco."
+          }
+        }
+      },
+      {
+        "title": "Contra Sämisch (5.f3)",
+        "short_title": "Vs Sämisch 5.f3",
+        "objective": "Responda com …O-O e …e5 (ou …c5) criando contra-jogo antes de Be3/Qd2/O-O-O.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 f2f3 e8g8 c1e3 e7e5 d4d5 c7c6",
+        "layer": "main_variant",
+        "critical_ply_offset": 8,
+        "step_notes": {
+          "13": {
+            "title": "7…c6 — abre linhas",
+            "why": "Ataca o centro e prepara contra-ataque rápido contra o roque grande."
+          }
+        }
+      },
+      {
+        "title": "Contra Fianchetto (g3/Bg2)",
+        "short_title": "Vs g3/Bg2",
+        "objective": "Use …Nbd7 e …e5 com centro sólido e pressão em d4.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 g8f6 c2c4 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 d7d6 e1g1 b8d7 b1c3 e7e5",
+        "layer": "anti_system",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "13": {
+            "title": "7…e5 — iguala o espaço",
+            "why": "Sem f4/e4 imediato, as pretas alcançam posição confortável."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "eslava",
@@ -296,7 +908,59 @@
     "default_popularity_pct": 8.0,
     "root_moves_uci": "d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 d5c4 a2a4 c8f5",
     "short_description": "Mantém o centro firme contra 1.d4 e desenvolve o bispo de c8 para f5 com segurança.",
-    "fit_description": "Estrutura rochosa e desenvolvimento natural contra o Gambito da Dama."
+    "fit_description": "Estrutura rochosa e desenvolvimento natural contra o Gambito da Dama.",
+    "structure_slug": "slav_london_triangle",
+    "sections": [
+      {
+        "title": "Tronco: …Bf5 fora da cadeia",
+        "short_title": "Tronco …Bf5",
+        "objective": "Segure d5 com …c6 e desenvolva o bispo para f5 antes de …e6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 b1c3 d5c4 a2a4 c8f5 e2e3 e7e6 f1c4 f8b4",
+        "layer": "trunk",
+        "critical_ply_offset": 7,
+        "step_notes": {
+          "7": {
+            "title": "4…dxc4 — ativa o bispo",
+            "why": "Abre a diagonal c8–f5 após 5.a4."
+          },
+          "9": {
+            "title": "5…Bf5 — bispo livre",
+            "why": "A grande vantagem da Eslava sobre o QGD."
+          }
+        }
+      },
+      {
+        "title": "Contra Eslava das Trocas",
+        "short_title": "Vs Trocas cxd5",
+        "objective": "Simetria saudável: desenvolva …Nc6, …Nf6, …Bf5 e equalize facilmente.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 c7c6 c4d5 c6d5 b1c3 g8f6 g1f3 b8c6 c1f4 c8f5",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "11": {
+            "title": "6…Bf5 — igualdade limpa",
+            "why": "Neutraliza o controle branco sobre a casa e5."
+          }
+        }
+      },
+      {
+        "title": "Setup tranquilo (5.e3 Bf5)",
+        "short_title": "Quiet 5.e3 Bf5",
+        "objective": "Mantenha a pirâmide sólida com …e6, …Nbd7 e …Bd6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 c7c6 g1f3 g8f6 e2e3 c8f5 b1c3 e7e6 f3h4 f5g6",
+        "layer": "main_variant",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "7": {
+            "title": "4…Bf5 — casa ideal",
+            "why": "Evita ficar passivo mesmo quando as brancas atrasam Nc3."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "gambito-da-dama-recusado",
@@ -308,7 +972,59 @@
     "default_popularity_pct": 10.0,
     "root_moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8",
     "short_description": "A defesa clássica mais confiável da história contra 1.d4 d5 2.c4.",
-    "fit_description": "Sólida, clássica e ótima para treinar compreensão posicional de centro e finais."
+    "fit_description": "Sólida, clássica e ótima para treinar compreensão posicional de centro e finais.",
+    "structure_slug": "queens_gambit_carlsbad",
+    "sections": [
+      {
+        "title": "Tronco: Tartakower / Sólida",
+        "short_title": "Tronco QGD",
+        "objective": "A defesa mais confiável contra 1.d4: …e6, …Nf6, …Be7, …O-O e liberação central.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8 g1f3 h7h6 g5h4 b7b6",
+        "layer": "trunk",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "7": {
+            "title": "4…Be7 — quebra a cravada",
+            "why": "Mantém d5 protegido e prepara o roque curto."
+          },
+          "13": {
+            "title": "7…b6 — ativa o bispo",
+            "why": "Resolve o bispo de c8 pelo fianchetto (…Bb7 e …c5)."
+          }
+        }
+      },
+      {
+        "title": "Contra Variante das Trocas (Carlsbad)",
+        "short_title": "Vs Trocas cxd5",
+        "objective": "Sustain d5 com …c6, manobre …Nbd7–f8 e busque contra-jogo com …Ne4/…Bf5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5 e6d5 c1g5 c7c6 e2e3 f8e7 f1d3 b8d7",
+        "layer": "main_variant",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "9": {
+            "title": "5…c6 — reforça d5",
+            "why": "Prepara a defesa clássica contra o ataque de minoria b4–b5."
+          }
+        }
+      },
+      {
+        "title": "Contra Catalão / 3.Nf3",
+        "short_title": "Vs 3.Nf3 / Catalão",
+        "objective": "Desenvolvimento calmo com …Be7 e …O-O mantendo …c5 ou …dxc4 na manga.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 e7e6 g1f3 g8f6 g2g3 f8e7 f1g2 e8g8 e1g1 b8d7",
+        "layer": "anti_system",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "11": {
+            "title": "6…Nbd7 — mantém tensão",
+            "why": "Prepara …c6 ou …c5 com solidez total."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-londres",
@@ -320,7 +1036,75 @@
     "default_popularity_pct": 12.0,
     "root_moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 g1f3 d8b6",
     "short_description": "Combate prático contra o Londres pressionando b2 com …c5, …Cc6 e …Db6.",
-    "fit_description": "Muito frequente na faixa intermediária; ter plano pronto contra o Londres paga dividendos rápidos."
+    "fit_description": "Muito frequente na faixa intermediária; ter plano pronto contra o Londres paga dividendos rápidos.",
+    "structure_slug": "slav_london_triangle",
+    "sections": [
+      {
+        "title": "Tronco: pressão com …c5, …Nc6 e …Qb6",
+        "short_title": "Plano …c5 e …Qb6",
+        "objective": "Cobre o peão b2 abandonado por Bf4 atacando d4 e b2 simultaneamente.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 b1d2 d8b6 d1b3 c5c4 b3c2 g7g6",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "5": {
+            "title": "3…c5! — questiona d4",
+            "why": "Desafia o centro imediatamente antes das brancas consolidarem tudo."
+          },
+          "9": {
+            "title": "5…Qb6 — mira b2",
+            "why": "Força as brancas a resolver o problema de b2 em vez de atacar."
+          },
+          "11": {
+            "title": "6…c4 — ganha espaço",
+            "why": "Empurra a dama e prepara …Bf5 ocupando a diagonal b1–h7."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3.e3 (Londres)",
+          "your_reply_san": "3…c5 + …Qb6",
+          "your_reply_why": "Explora a saída precoce do bispo de c1 atacando b2.",
+          "alternative_trigger_san": "2.c4 (Gambito)",
+          "alternative_reply_san": "2…e6 ou 2…c6",
+          "alternative_why": "Contra 2.c4, segure d5 com Eslava ou QGD sem expor a dama cedo."
+        }
+      },
+      {
+        "title": "Desafiando o bispo com …Bd6",
+        "short_title": "…Bd6 vs Bf4",
+        "objective": "Troque o bispo-chave do Londres com …Bd6 e equalize confortavelmente.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 e7e6 g1f3 f8d6 f4g3 e8g8 f1d3 c7c5 c2c3 b7b6",
+        "layer": "main_variant",
+        "critical_ply_offset": 7,
+        "step_notes": {
+          "7": {
+            "title": "4…Bd6 — contesta Bf4",
+            "why": "Força uma decisão sobre o bispo mais forte do sistema branco."
+          },
+          "13": {
+            "title": "7…b6 — prepara …Ba6",
+            "why": "Busca trocar o bispo de casas claras e anular todo o ataque em h7."
+          }
+        }
+      },
+      {
+        "title": "Plano dinâmico …g6 e …Bf5",
+        "short_title": "…g6 e …Bf5",
+        "objective": "Esquema rápido que domina casas escuras e neutraliza Ne5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 g1f3 c8f5 b1d2 e7e6 f1e2 h7h6",
+        "layer": "anti_system",
+        "critical_ply_offset": 9,
+        "step_notes": {
+          "9": {
+            "title": "5…Bf5 — simetria ativa",
+            "why": "Coloca seu bispo de c8 em casa igualmente ativa antes de …e6."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "petroff",
@@ -332,7 +1116,67 @@
     "default_popularity_pct": 6.0,
     "root_moves_uci": "e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4 d2d4 d6d5 f1d3",
     "short_description": "Contra-ataque simétrico sólido contra 1.e4 e5 2.Cf3.",
-    "fit_description": "Neutraliza linhas pesadas da Italiana e Espanhola com jogo limpo."
+    "fit_description": "Neutraliza linhas pesadas da Italiana e Espanhola com jogo limpo.",
+    "structure_slug": "open_game_e4_e5_central",
+    "sections": [
+      {
+        "title": "Tronco: …d6 antes de …Nxe4!",
+        "short_title": "3…d6 obrigatório",
+        "objective": "A regra de ouro da Petroff: nunca imite com 3…Nxe4? sem expulsar primeiro com 3…d6!",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 g8f6 f3e5 d7d6 e5f3 f6e4 d2d4 d6d5 f1d3 b8c6 e1g1 f8e7",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…d6! — evita a armadilha",
+            "why": "Se 3…Nxe4?, 4.Qe2 ganha peça ou peão explorando a coluna e."
+          },
+          "9": {
+            "title": "5…d5 — fixa o cavalo",
+            "why": "Garante igualdade confortável com estrutura limpa."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3.Nxe5",
+          "your_reply_san": "3…d6!",
+          "your_reply_why": "Expulsa o cavalo branco primeiro para recuperar e4 com segurança.",
+          "alternative_trigger_san": "3.Nxe5 (erro clássico)",
+          "alternative_reply_san": "3…Nxe4? 4.Qe2",
+          "alternative_why": "Copiar o lance deixa o cavalo cravado na coluna e."
+        }
+      },
+      {
+        "title": "Contra 3.d4 (linha Moderna)",
+        "short_title": "Vs 3.d4",
+        "objective": "Capture em e4 e desenvolva …d5 mantendo igualdade fácil.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 g8f6 d2d4 f6e4 f1d3 d7d5 f3e5 b8d7 e5d7 c8d7",
+        "layer": "main_variant",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…Nxe4 — simplificação segura",
+            "why": "Apoia …d5 centralizando o jogo preto."
+          }
+        }
+      },
+      {
+        "title": "Contra 3.Nc3 (Quatro Cavalos)",
+        "short_title": "Vs 3.Nc3",
+        "objective": "Responda com …Nc6 ou …Bb4 mantendo solidez absoluta.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 g8f6 b1c3 b8c6 f1b5 f8b4 e1g1 e8g8",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "7": {
+            "title": "4…Bb4 — simetria sólida",
+            "why": "Mantém o controle central e roque rápido."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "philidor",
@@ -344,7 +1188,59 @@
     "default_popularity_pct": 5.0,
     "root_moves_uci": "e2e4 e7e5 g1f3 d7d6 d2d4 b8d7 b1c3 g8f6 f1c4 f8e7",
     "short_description": "Defesa compacta mantendo o centro seguro antes de expandir.",
-    "fit_description": "Baixa complexidade tática para jogadores pacientes e estruturais."
+    "fit_description": "Baixa complexidade tática para jogadores pacientes e estruturais.",
+    "structure_slug": "open_game_e4_e5_central",
+    "sections": [
+      {
+        "title": "Tronco: Hanham compacta",
+        "short_title": "Philidor sólida",
+        "objective": "Mantenha …e5 firme com …Nbd7, …Be7 e …c6 antes de expandir.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 d7d6 d2d4 b8d7 f1c4 c7c6 e1g1 f8e7 a2a4 g8f6 b1c3 e8g8",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…Nd7 — evita troca em d8",
+            "why": "Mantém damas no tabuleiro e prepara …c6/…Be7/…Ngf6."
+          },
+          "7": {
+            "title": "4…c6 — protege d5 e b5",
+            "why": "Evita Ng5/Bb5 incômodos contra f7."
+          }
+        }
+      },
+      {
+        "title": "Contra 4.dxe5",
+        "short_title": "Vs 4.dxe5",
+        "objective": "Recapture …dxe5 mantendo estrutura simétrica saudável.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 d7d6 d2d4 b8d7 b1c3 g8f6 f1c4 f8e7 e1g1 e8g8",
+        "layer": "main_variant",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "9": {
+            "title": "5…Be7 — prepara roque",
+            "why": "Neutraliza ameaças sobre f7 rapidamente."
+          }
+        }
+      },
+      {
+        "title": "Contra 3.Bc4 direto",
+        "short_title": "Vs 3.Bc4",
+        "objective": "Desenvolva …Be7 e …Nf6 evitando golpes precoces em f7.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 d7d6 f1c4 f8e7 d2d4 b8d7 e1g1 g8f6",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "5": {
+            "title": "3…Be7 — seguro contra Ng5",
+            "why": "Evita a tática da Italiana com …Be7 e …c6."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "sistema-londres",
@@ -356,7 +1252,71 @@
     "default_popularity_pct": 16.0,
     "root_moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 b1d2 e7e6",
     "short_description": "Esquema universal sólido com Bf4, e3, c3 e Nbd2, reduzindo caos tático.",
-    "fit_description": "Baixíssima carga de memorização e planos fáceis de repetir contra quase qualquer defesa."
+    "fit_description": "Baixíssima carga de memorização e planos fáceis de repetir contra quase qualquer defesa.",
+    "structure_slug": "slav_london_triangle",
+    "sections": [
+      {
+        "title": "Tronco: Pirâmide d4–e3–c3 e Bg3",
+        "short_title": "Pirâmide Londres",
+        "objective": "Monte o esquema universal Bf4, e3, c3, Nd2, Ngf3 e aceite hxg3 abrindo a coluna h.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 b1d2 e7e6 g1f3 f8d6 f4g3 e8g8 f1d3",
+        "layer": "trunk",
+        "critical_ply_offset": 2,
+        "step_notes": {
+          "2": {
+            "title": "2.Bf4 — fora da cadeia",
+            "why": "Garante o bispo ativo antes de fechar com e3."
+          },
+          "12": {
+            "title": "7.Bg3! — aceita hxg3",
+            "why": "Se …Bxg3, 8.hxg3! abre a coluna h para a torre sem esforço."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "…c5 + …Qb6",
+          "your_reply_san": "Qb3 (ou c3)",
+          "your_reply_why": "Defende b2 e d4 ao mesmo tempo mantendo estrutura intacta.",
+          "alternative_trigger_san": "…Bd6",
+          "alternative_reply_san": "Bg3!",
+          "alternative_why": "Nunca ceda Bxd6 sem necessidade; recuar para g3 abre a coluna h se trocarem."
+        }
+      },
+      {
+        "title": "Contra pressão precoce …Qb6",
+        "short_title": "Vs …Qb6",
+        "objective": "Neutralize o ataque a b2 com Qb3 ou c3 e ocupe e5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c1f4 c7c5 e2e3 b8c6 c2c3 d8b6 d1b3 c5c4 b3c2 g8f6 b1d2",
+        "layer": "main_variant",
+        "critical_ply_offset": 7,
+        "step_notes": {
+          "8": {
+            "title": "5.Qb3 — defesa dupla",
+            "why": "Protege b2 imediatamente e oferece troca favorável em b3."
+          },
+          "10": {
+            "title": "6.Qc2 — mantém e4 vivo",
+            "why": "Se …c4, a dama fica bem em c2 preparando b3 ou e4."
+          }
+        }
+      },
+      {
+        "title": "Contra Índia do Rei (…g6)",
+        "short_title": "Vs …g6",
+        "objective": "Jogue h3 + Bd3 + e3 + c3 + Nbd2 mantendo e4 como ruptura central.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 g8f6 c1f4 g7g6 e2e3 f8g7 g1f3 e8g8 h2h3 d7d6 f1e2 b8d7 e1g1",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.h3 — salva o bispo",
+            "why": "Garante casa em h2 contra …Nh5 preservando o bispo de f4."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "ruy-lopez",
@@ -368,7 +1328,59 @@
     "default_popularity_pct": 16.0,
     "root_moves_uci": "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6",
     "short_description": "A abertura posicional clássica de brancas: pressão de longo prazo em e5.",
-    "fit_description": "Um degrau acima da Italiana em profundidade posicional e manobra."
+    "fit_description": "Um degrau acima da Italiana em profundidade posicional e manobra.",
+    "structure_slug": "italian_pianissimo_c3_d3",
+    "sections": [
+      {
+        "title": "Tronco: Morphy e manobra clássica",
+        "short_title": "Morphy 3…a6",
+        "objective": "Pressão clássica sobre e5: Ba4, O-O, Re1, c3 e d3/d4.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3 d7d6 c2c3 e8g8",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "4": {
+            "title": "3.Bb5 — Ruy Lopez",
+            "why": "Pressiona indiretamente e5 atacando seu defensor em c6."
+          },
+          "10": {
+            "title": "6.Re1 — defende e4",
+            "why": "Ameaça realmente Bxc6 seguido de Nxe5."
+          }
+        }
+      },
+      {
+        "title": "Contra Defesa Berlim (3…Nf6)",
+        "short_title": "Vs Berlim 3…Nf6",
+        "objective": "A resposta prática 4.d3 evita o final complexo da Berlim e mantém jogo posicional rico.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 b8c6 f1b5 g8f6 d2d3 f8c5 c2c3 e8g8 e1g1 d7d6",
+        "layer": "main_variant",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "6": {
+            "title": "4.d3 — Anti-Berlim sólida",
+            "why": "Transpõe para planos de manobra parecidos com a Italiana."
+          }
+        }
+      },
+      {
+        "title": "Contra 3…Bc5 (Clássica)",
+        "short_title": "Vs 3…Bc5",
+        "objective": "Consolide com c3, d3/d4 e O-O mantendo pressão central.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 b8c6 f1b5 f8c5 c2c3 g8f6 e1g1 e8g8 d2d4",
+        "layer": "anti_system",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "10": {
+            "title": "6.d4 — abre com tempo",
+            "why": "Ataca o bispo em c5 e ganha domínio central."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "gambito-da-dama",
@@ -380,7 +1392,59 @@
     "default_popularity_pct": 15.0,
     "root_moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7 e2e3 e8g8 g1f3 h7h6",
     "short_description": "Desafio imediato a d5 com c4 buscando centro clássico e finais superiores.",
-    "fit_description": "Ótima alternativa de 1.d4 com grande solidez e iniciativa."
+    "fit_description": "Ótima alternativa de 1.d4 com grande solidez e iniciativa.",
+    "structure_slug": "queens_gambit_carlsbad",
+    "sections": [
+      {
+        "title": "Tronco: QGD e Estrutura Carlsbad",
+        "short_title": "Carlsbad cxd5",
+        "objective": "Fixe a estrutura com cxd5 exd5 e execute o ataque de minoria b4–b5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5 e6d5 c1g5 f8e7 e2e3 e8g8 f1d3 c7c6 d1c2",
+        "layer": "trunk",
+        "critical_ply_offset": 6,
+        "step_notes": {
+          "6": {
+            "title": "4.cxd5 — fixa Carlsbad",
+            "why": "Dá o plano mais fácil de entender contra 1…d5: ataque de minoria b4–b5."
+          },
+          "14": {
+            "title": "8.Qc2 — prepara Rab1/b4",
+            "why": "Coordena a dama com Bd3 sobre h7 e apoia e4 ou b4."
+          }
+        }
+      },
+      {
+        "title": "Contra a Eslava (2…c6)",
+        "short_title": "Vs Eslava 2…c6",
+        "objective": "Variante das Trocas com Desenvolvimento Limpo (Bf4/Nf3/e3).",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 c7c6 c4d5 c6d5 b1c3 g8f6 g1f3 b8c6 c1f4 c8f5 e2e3",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "10": {
+            "title": "6.Bf4 — ativa o bispo",
+            "why": "Domina casas escuras e evita linhas agudas da Eslava."
+          }
+        }
+      },
+      {
+        "title": "Contra QGA (2…dxc4)",
+        "short_title": "Vs QGA 2…dxc4",
+        "objective": "Recupere o peão com e4/Bxc4 mantendo centro forte.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "d2d4 d7d5 c2c4 d5c4 e2e4 e7e5 g1f3 e5d4 f1c4 b8c6 e1g1",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.e4 — domina o centro",
+            "why": "Cobra imediatamente a saída prematura de d5."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "inglesa",
@@ -392,7 +1456,67 @@
     "default_popularity_pct": 8.0,
     "root_moves_uci": "c2c4 e7e5 b1c3 g8f6 g2g3 d7d5 c4d5 f6d5 f1g2 d5b6",
     "short_description": "Siciliana com tempo a mais: fianchetto em g2 e controle de d5.",
-    "fit_description": "Aproveita todo o conhecimento estrutural da sua Siciliana, agora de brancas."
+    "fit_description": "Aproveita todo o conhecimento estrutural da sua Siciliana, agora de brancas.",
+    "structure_slug": "kings_indian_flank_fianchetto",
+    "sections": [
+      {
+        "title": "Tronco: Inglesa com fianchetto",
+        "short_title": "Fianchetto g3/Bg2",
+        "objective": "Siciliana com tempo a mais: domine d5 com Nc3 e Bg2.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "c2c4 e7e5 b1c3 g8f6 g2g3 d7d5 c4d5 f6d5 f1g2 d5b6 g1f3 b8c6 e1g1 f8e7",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "8": {
+            "title": "5.Bg2 — o bispo rei",
+            "why": "Pressiona d5 e a grande diagonal h1–a8 imediatamente."
+          },
+          "10": {
+            "title": "6.Nf3 — pressão em e5",
+            "why": "Completa o desenvolvimento preparando O-O e d3/a3/b4."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "1…e5",
+          "your_reply_san": "2.Nc3 e 3.g3",
+          "your_reply_why": "Monta a estrutura favorita controlando d5 com tempo extra.",
+          "alternative_trigger_san": "1…c5",
+          "alternative_reply_san": "2.Nc3 + 3.g3 (Simétrica)",
+          "alternative_why": "Contra a Simétrica, mantenha Bg2 e escolha a hora certa de romper em d4."
+        }
+      },
+      {
+        "title": "Inglesa Simétrica (1…c5)",
+        "short_title": "Simétrica 1…c5",
+        "objective": "Controle d5 com Nc3/g3/Bg2 e prepare d4 ou expansão na ala da dama.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "c2c4 c7c5 b1c3 b8c6 g2g3 g7g6 f1g2 f8g7 g1f3 g8f6 e1g1 e8g8 d2d4",
+        "layer": "main_variant",
+        "critical_ply_offset": 1,
+        "step_notes": {
+          "12": {
+            "title": "7.d4 — ruptura central",
+            "why": "Quebra a simetria com desenvolvimento concluído e rei seguro."
+          }
+        }
+      },
+      {
+        "title": "Contra 1…e6 / 1…d5 (setup Catalão)",
+        "short_title": "Vs 1…e6 / d5",
+        "objective": "Mantenha a flexibilidade com Nf3, g3 e Bg2 transpondo para posições sólidas.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "c2c4 e7e6 g1f3 d7d5 g2g3 g8f6 f1g2 f8e7 e1g1 e8g8 d2d4",
+        "layer": "anti_system",
+        "critical_ply_offset": 1,
+        "step_notes": {
+          "10": {
+            "title": "6.d4 — estilo Catalão",
+            "why": "Une pressão na diagonal longa com centro sólido."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "viena",
@@ -404,7 +1528,59 @@
     "default_popularity_pct": 6.0,
     "root_moves_uci": "e2e4 e7e5 b1c3 g8f6 f2f4 d7d5 f4e5 f6e4 g1f3 f8e7",
     "short_description": "Ataque rápido com f4 sem os riscos extremos do Gambito do Rei.",
-    "fit_description": "Surpreende quem espera Italiana mantendo a estrutura de 1.e4."
+    "fit_description": "Surpreende quem espera Italiana mantendo a estrutura de 1.e4.",
+    "structure_slug": "open_game_e4_e5_central",
+    "sections": [
+      {
+        "title": "Tronco: Gambito de Viena (3.f4)",
+        "short_title": "Viena 3.f4",
+        "objective": "Ameace f4–f5/e5 contra quem esperar Italiana: contra 2…Nf6, 3.f4 exige precisão.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 b1c3 g8f6 f2f4 d7d5 f4e5 f6e4 g1f3 f8e7 d2d4 e8g8 f1d3",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "4": {
+            "title": "3.f4! — o Gambito de Viena",
+            "why": "Abre a coluna f e busca iniciativa imediata."
+          },
+          "10": {
+            "title": "6.d4 — centro sólido",
+            "why": "Sustenta e5 e prepara Bd3/O-O."
+          }
+        }
+      },
+      {
+        "title": "Contra 2…Nc6 (Copycat)",
+        "short_title": "Vs 2…Nc6",
+        "objective": "Se copiarem, jogue 3.Bc4 e prepare f4 ou d3 com ótima atividade.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 b1c3 b8c6 f1c4 g8f6 d2d3 f8c5 f2f4 d7d6 g1f3",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.f4 — iniciativa na coluna f",
+            "why": "Diferente da Italiana, a ausência de c3 permite f4 rápido."
+          }
+        }
+      },
+      {
+        "title": "Contra 2…Bc5 (desvio)",
+        "short_title": "Vs 2…Bc5",
+        "objective": "Desenvolva Nf3 ou f4 mantendo pressão sobre e5 e f7.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 b1c3 f8c5 g1f3 d7d6 d2d4 e5d4 f3d4",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "6": {
+            "title": "4.d4 — abre o centro",
+            "why": "Questiona o bispo em c5 e ganha espaço."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "gambito-do-rei",
@@ -416,7 +1592,59 @@
     "default_popularity_pct": 4.0,
     "root_moves_uci": "e2e4 e7e5 f2f4 e5f4 g1f3 g7g5 h2h4 g5g4 f3e5 g8f6",
     "short_description": "Sacrifício de peão pela coluna f aberta e iniciativa imediata contra f7.",
-    "fit_description": "Ótimo para exercitar cálculo concreto e ataque agressivo."
+    "fit_description": "Ótimo para exercitar cálculo concreto e ataque agressivo.",
+    "structure_slug": "open_game_e4_e5_central",
+    "sections": [
+      {
+        "title": "Tronco: Gambito do Cavalo (3.Nf3)",
+        "short_title": "3.Nf3 aceito",
+        "objective": "Sacrifique o peão pela coluna f aberta e ataque imediato em f7.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 f2f4 e5f4 g1f3 g7g5 h2h4 g5g4 f3e5 g8f6 f1c4 d7d5 e4d5",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "4": {
+            "title": "3.Nf3 — impede …Qh4+",
+            "why": "Controla h4 e prepara d4/Bc4."
+          },
+          "10": {
+            "title": "6.Bc4 — mira f7",
+            "why": "A bateria Ne5 + Bc4 coloca f7 em crise imediata."
+          }
+        }
+      },
+      {
+        "title": "Contra Recusado (2…Bc5)",
+        "short_title": "Vs 2…Bc5",
+        "objective": "Evite perder o roque: jogue 3.Nf3 e prepare c3/d4.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 f2f4 f8c5 g1f3 d7d6 c2c3 g8f6 d2d4 e5d4 c3d4",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.d4 — toma o centro",
+            "why": "Explora a falta de …exf4 para montar centro ideal."
+          }
+        }
+      },
+      {
+        "title": "Contra Contra-Gambito Falkbeer (2…d5)",
+        "short_title": "Vs 2…d5",
+        "objective": "Tome exd5 e desenvolva rápido mantendo vantagem no centro.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 f2f4 d7d5 e4d5 e5e4 d2d3 g8f6 d3e4 f6e4 g1f3",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "6": {
+            "title": "4.d3 — desmonta o peão em e4",
+            "why": "Remove a cunha preta e abre linhas para desenvolvimento."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "escocesa",
@@ -428,7 +1656,75 @@
     "default_popularity_pct": 9.0,
     "root_moves_uci": "e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6 b1c3 f8b4",
     "short_description": "Abre o centro já no lance 3 com espaço e desenvolvimento livre.",
-    "fit_description": "Evita a teoria longa da Italiana/Espanhola com jogo direto."
+    "fit_description": "Evita a teoria longa da Italiana/Espanhola com jogo direto.",
+    "structure_slug": "open_game_e4_e5_central",
+    "sections": [
+      {
+        "title": "Tronco: 3.d4 exd4 4.Nxd4",
+        "short_title": "Escocesa 3.d4",
+        "objective": "Abra o centro já no lance 3 buscando espaço rápido com e5 e peças ativas.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 g8f6 d4c6 b7c6 e4e5 d8e7 d1e2 f6d5 c2c4",
+        "layer": "trunk",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "4": {
+            "title": "3.d4 — ruptura imediata",
+            "why": "Evita a teoria longa da Italiana/Espanhola abrindo o jogo cedo."
+          },
+          "8": {
+            "title": "5.Nxc6 — dobra peões",
+            "why": "Prepara 6.e5 ganhando espaço contra o cavalo de f6."
+          },
+          "10": {
+            "title": "6.e5 — empurra f6",
+            "why": "Vantagem clara de espaço; agora Qe2 e c4 completam o plano."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "4…Nf6",
+          "your_reply_san": "5.Nxc6 bxc6 6.e5",
+          "your_reply_why": "Garante espaço e desequilíbrio favorável na estrutura preta.",
+          "alternative_trigger_san": "4…Bc5",
+          "alternative_reply_san": "5.Be3",
+          "alternative_why": "Contra 4…Bc5, 5.Be3 protege d4 e cria ameaça de descoberto sobre c5."
+        }
+      },
+      {
+        "title": "Contra 4…Bc5 (linha clássica)",
+        "short_title": "Vs 4…Bc5",
+        "objective": "Segure d4 com 5.Be3 e evite táticas em cima da dama preta em f6.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 f8c5 c1e3 d8f6 c2c3 g8e7 f1c4 e8g8 e1g1",
+        "layer": "main_variant",
+        "critical_ply_offset": 7,
+        "step_notes": {
+          "8": {
+            "title": "5.Be3 — protege d4",
+            "why": "Prepara descobertos em c5 e sustenta o centro com firmeza."
+          },
+          "10": {
+            "title": "6.c3 — trava d4",
+            "why": "Neutraliza completamente a pressão dupla sobre o cavalo."
+          }
+        }
+      },
+      {
+        "title": "Contra 3…d6 ou Petroff",
+        "short_title": "Vs 3…d6 / 2…Nf6",
+        "objective": "Se desviarem da Escocesa com Philidor ou Petroff, assuma o centro com d4 e desenvolvimento limpo.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e5 g1f3 d7d6 d2d4 e5d4 f3d4 g8f6 b1c3 f8e7 f1c4 e8g8 e1g1",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.d4 — cobra passividade",
+            "why": "Abre o centro com vantagem de espaço e peças livres."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-siciliana-alapin",
@@ -440,7 +1736,67 @@
     "default_popularity_pct": 10.0,
     "root_moves_uci": "e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4 c3d4 d7d6",
     "short_description": "Anti-Siciliana prática que luta pelo centro ideal e4+d4 sem entrar no caos da Aberta.",
-    "fit_description": "Simples de aprender e eficiente contra oponentes preparados só para a Siciliana Aberta."
+    "fit_description": "Simples de aprender e eficiente contra oponentes preparados só para a Siciliana Aberta.",
+    "structure_slug": "isolated_queen_pawn_alapin",
+    "sections": [
+      {
+        "title": "Alapin contra 2…Nf6",
+        "short_title": "Vs 2…Nf6",
+        "objective": "Avance e5, ganhe o centro com d4 e desenvolva com iniciativa em cima de d5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4 g1f3 b8c6 c3d4 d7d6 f1c4",
+        "layer": "trunk",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.e5 — expulsa o cavalo",
+            "why": "Ganha espaço central antes de construir d4."
+          },
+          "12": {
+            "title": "7.Bc4 — pressiona d5",
+            "why": "Desenvolve atacando o cavalo centralizado com iniciativa clara."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "2…Nf6",
+          "your_reply_san": "3.e5 e 4.d4",
+          "your_reply_why": "Conquista espaço e ataca o cavalo de d5.",
+          "alternative_trigger_san": "2…d5",
+          "alternative_reply_san": "3.exd5 Qxd5 4.d4",
+          "alternative_why": "Contra 2…d5, aceite a troca e ocupe o centro rapidamente."
+        }
+      },
+      {
+        "title": "Alapin contra 2…d5",
+        "short_title": "Vs 2…d5",
+        "objective": "Troque exd5, jogue d4 e mantenha atividade com peças rápidas contra o peão isolado.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 c2c3 d7d5 e4d5 d8d5 d2d4 g8f6 g1f3 e7e6 f1d3 b8c6 e1g1",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "6": {
+            "title": "4.d4 — centro ideal",
+            "why": "Desenvolvimento livre ganhando tempos sobre a dama preta."
+          }
+        }
+      },
+      {
+        "title": "Alapin contra 2…e6 (fechamento)",
+        "short_title": "Vs 2…e6",
+        "objective": "Ocupe e4+d4 sem oposição imediata, podendo transpor para uma Francesa favorável.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 c2c3 e7e6 d2d4 d7d5 e4e5 b8c6 g1f3 d8b6 a2a3",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.d4 — centro clássico",
+            "why": "Com …e6 já jogado, as brancas ganham o par de peões centrais e4+d4."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-siciliana",
@@ -452,7 +1808,90 @@
     "default_popularity_pct": 18.0,
     "root_moves_uci": "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6",
     "short_description": "Seu repertório principal de brancas para enfrentar a Siciliana com vantagem de espaço.",
-    "fit_description": "Desenvolve iniciativa direta contra a defesa mais popular contra 1.e4."
+    "fit_description": "Desenvolve iniciativa direta contra a defesa mais popular contra 1.e4.",
+    "structure_slug": "sicilian_open_d6_e5",
+    "sections": [
+      {
+        "title": "Siciliana Aberta contra 2…d6",
+        "short_title": "Aberta vs 2…d6",
+        "objective": "O plano clássico: 3.d4 cxd4 4.Nxd4 Nf6 5.Nc3 com espaço e ataque direto.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3 c8e6 f2f3",
+        "layer": "trunk",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.d4 — abre o centro",
+            "why": "Troca para ganhar vantagem de desenvolvimento e domínio de d5."
+          },
+          "10": {
+            "title": "6.Be3 — English Attack",
+            "why": "Plano claro e agressivo: f3, Qd2, O-O-O e g4–g5."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "2…d6",
+          "your_reply_san": "3.d4",
+          "your_reply_why": "Entra no English Attack com desenvolvimento rápido e plano claro.",
+          "alternative_trigger_san": "2…Nc6",
+          "alternative_reply_san": "3.Bb5 (Rossolimo)",
+          "alternative_why": "Contra 2…Nc6, o Rossolimo simplifica a teoria mantendo pressão posicional."
+        }
+      },
+      {
+        "title": "Rossolimo contra 2…Nc6",
+        "short_title": "Rossolimo vs 2…Nc6",
+        "objective": "Evite a Sveshnikov/Acelerado com 3.Bb5, roque rápido e plano sólido com Re1/c3.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 g1f3 b8c6 f1b5 g7g6 e1g1 f8g7 f1e1 g8f6 c2c3 e8g8 d2d4",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.Bb5 — Rossolimo",
+            "why": "Pressiona c6, prepara O-O rápido e evita linhas longas da Aberta."
+          },
+          "12": {
+            "title": "7.d4 — centro ideal",
+            "why": "Com c3, Re1 e O-O prontos, a ruptura central chega com máxima força."
+          }
+        }
+      },
+      {
+        "title": "Contra 2…e6 (Kan / Taimanov)",
+        "short_title": "Vs 2…e6",
+        "objective": "Monte um aperto posicional com Bd3/O-O/c4 ou desenvolvimento rápido.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 g1f3 e7e6 d2d4 c5d4 f3d4 a7a6 f1d3 g8f6 e1g1 d7d6 c2c4",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.Bd3 — sólida e ativa",
+            "why": "Evita …b5/…Bb4 incômodos e prepara O-O e c4 (Maroczy)."
+          },
+          "12": {
+            "title": "7.c4 — garrote Maroczy",
+            "why": "Trava d5 definitivamente restringindo o jogo preto."
+          }
+        }
+      },
+      {
+        "title": "Contra o Dragão (…g6)",
+        "short_title": "Vs Dragão",
+        "objective": "Ataque Yugoslavo direto: Be3, f3, Qd2 e O-O-O.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6 c1e3 f8g7 f2f3 e8g8 d1d2",
+        "layer": "anti_system",
+        "critical_ply_offset": 9,
+        "step_notes": {
+          "10": {
+            "title": "6.Be3 — preparação do ataque",
+            "why": "Apoia Qd2, O-O-O e Bh6 visando trocar o bispo de g7."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-francesa",
@@ -464,7 +1903,129 @@
     "default_popularity_pct": 11.0,
     "root_moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6",
     "short_description": "Linha do Avanço sólida sustentando o centro d4–e5 com planos claros de ataque.",
-    "fit_description": "Reduz opções das pretas e mantém espaço permanente."
+    "fit_description": "Reduz opções das pretas e mantém espaço permanente.",
+    "structure_slug": "french_chain_d4_e5",
+    "sections": [
+      {
+        "title": "Avanço: neutralizando …Qb6 com 6.a3!",
+        "short_title": "6.a3 contra …Qb6",
+        "objective": "Linha tronco da Francesa do Avanço: sustente d4 e b2 com 6.a3! antes de desenvolver o bispo de c1.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6 a2a3 c5c4 b1d2 c8d7 f1e2 g8e7 e1g1",
+        "layer": "trunk",
+        "critical_ply_offset": 9,
+        "step_notes": {
+          "4": {
+            "title": "3.e5 — fecha e ganha espaço",
+            "why": "Tira f6 do cavalo preto e cria vantagem permanente de espaço na ala do rei."
+          },
+          "6": {
+            "title": "4.c3 — base da cadeia",
+            "why": "Sustenta d4 com peão, pronto para recapturar cxd4 se as pretas abrirem."
+          },
+          "9": {
+            "title": "5…Qb6 — a pergunta crítica",
+            "why": "Pressiona d4 e olha para b2, dificultando o desenvolvimento precoce de Bc1."
+          },
+          "10": {
+            "title": "6.a3! — profilaxia e plano b4",
+            "why": "Impede …Bb4+ e ameaça b4 expulsando a dama e trancando a ala da dama."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "5…Qb6",
+          "your_reply_san": "6.a3!",
+          "your_reply_why": "Evita …Bb4+ e prepara expandir com b4 sem pendurar b2.",
+          "alternative_trigger_san": "5…Qb6 (erro comum)",
+          "alternative_reply_san": "6.Be3? Qxb2",
+          "alternative_why": "Desenvolver Be3 cedo deixa o peão de b2 completamente desprotegido."
+        }
+      },
+      {
+        "title": "Manobra sólida: 6.Be2 e Ca3–c2",
+        "short_title": "6.Be2 e Ca3–c2",
+        "objective": "Quando as pretas trocam em d4 cedo, 6.Be2 seguido de Na3–c2 cimenta o peão de d4.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6 f1e2 c5d4 c3d4 g8e7 b1a3 e7f5 a3c2",
+        "layer": "main_variant",
+        "critical_ply_offset": 10,
+        "step_notes": {
+          "10": {
+            "title": "6.Be2 — desenvolvimento sem riscos",
+            "why": "Prepara O-O rápido deixando o peão b2 indireto protegido em várias linhas."
+          },
+          "14": {
+            "title": "8.Na3! — rumo a c2",
+            "why": "Cavalo recua elegantemente para c2, o defensor definitivo da base d4."
+          },
+          "16": {
+            "title": "9.Nc2 — fortaleza concluída",
+            "why": "d4 está seguro, O-O vem em seguida e depois h4 ou Bd3 na ala do rei."
+          }
+        }
+      },
+      {
+        "title": "Contra 5…Bd7 (Euwe/Wade)",
+        "short_title": "5…Bd7 sólido",
+        "objective": "Sem …Qb6 imediato, roque rápido e pressione o centro com dxc5 quando apropriado.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 c8d7 f1e2 g8e7 e1g1 e7f5 d4c5 f8c5 b2b4",
+        "layer": "main_variant",
+        "critical_ply_offset": 9,
+        "step_notes": {
+          "10": {
+            "title": "6.Be2 — prepara roque",
+            "why": "Mantém d4 estável e evita dar contra-jogo prematuro."
+          },
+          "14": {
+            "title": "8.dxc5 — ganha espaço na ala da dama",
+            "why": "Libera a casa d4 para peças e prepara b4 ganhando tempo sobre o bispo."
+          },
+          "16": {
+            "title": "9.b4 — expansão com tempo",
+            "why": "Empurra o bispo de c5 e abre caminho para a5/Bb2."
+          }
+        }
+      },
+      {
+        "title": "Contra ruptura …f6",
+        "short_title": "Contra …f6",
+        "objective": "Se as pretas atacarem a ponta e5 cedo com …f6, desenvolva com Bd3 mantendo iniciativa.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 f7f6 f1d3 f6e5 f3e5 c6e5 d4e5",
+        "layer": "main_variant",
+        "critical_ply_offset": 9,
+        "step_notes": {
+          "10": {
+            "title": "6.Bd3! — mira h7",
+            "why": "Recusa perder tempo defendendo passivamente e já prepara ataque com Qh5+ se descuidarem."
+          },
+          "12": {
+            "title": "7.Nxe5 — mantém controle central",
+            "why": "Depois de dxe5, o peão em e5 continua sufocando a ala do rei preta."
+          }
+        }
+      },
+      {
+        "title": "Desvio de clube: 3…b6 (…Ba6)",
+        "short_title": "Desvio 3…b6",
+        "objective": "Quando as pretas tentam trocar o bispo mau cedo com …b6 e …Ba6, proteja d4 e evite entregar o bispo bom de f1.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 b7b6 g1f3 c8a6 f1a6 b8a6 c2c3 a6b8 e1g1 c7c5",
+        "layer": "anti_system",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "5": {
+            "title": "3…b6 — plano …Ba6",
+            "why": "Busca trocar o bispo preso de c8 cedo, mas perde tempo no centro."
+          },
+          "8": {
+            "title": "5.Bxa6 — desloca o cavalo",
+            "why": "Deixa o cavalo de b8 fora de jogo em a6 enquanto as brancas consolidam com c3 e O-O."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-caro-kann",
@@ -476,7 +2037,98 @@
     "default_popularity_pct": 12.0,
     "root_moves_uci": "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2 c6c5",
     "short_description": "Sistema de espaço e desenvolvimento harmonioso contra a Caro-Kann.",
-    "fit_description": "Planos claros mantendo vantagem de espaço contra uma defesa muito sólida."
+    "fit_description": "Planos claros mantendo vantagem de espaço contra uma defesa muito sólida.",
+    "structure_slug": "caro_kann_structure",
+    "sections": [
+      {
+        "title": "Avanço Short contra 3…Bf5",
+        "short_title": "Short vs 3…Bf5",
+        "objective": "Sistema prático e sólido de brancas: consolide espaço com Nf3, Be2, O-O e Be3.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2 c6c5 c1e3 c5d4 f3d4 g8e7 e1g1",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "4": {
+            "title": "3.e5 — espaço imediato",
+            "why": "Garante vantagem de espaço e tira f6 do cavalo preto."
+          },
+          "8": {
+            "title": "5.Be2 — o Sistema Short",
+            "why": "Evita linhas ultra-agudas (h4/g4) mantendo vantagem estável e fácil de jogar."
+          },
+          "10": {
+            "title": "6.Be3 — reforça d4",
+            "why": "Controla d4 e prepara Nbd2 ou c3 com posição harmoniosa."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3…Bf5",
+          "your_reply_san": "4.Nf3 e 5.Be2",
+          "your_reply_why": "Mantém o espaço de e5 seguro antes de lutar contra a ruptura …c5.",
+          "alternative_trigger_san": "3…c5",
+          "alternative_reply_san": "4.dxc5",
+          "alternative_why": "Contra 3…c5 (Botvinnik-Carls), capturar dxc5 já ganha tempo e complica a recuperação."
+        }
+      },
+      {
+        "title": "Contra 3…c5 (Botvinnik-Carls)",
+        "short_title": "Vs 3…c5",
+        "objective": "Capture o peão cedo e segure a casa c5 com Bb5 e Be3 desenvolvendo com iniciativa.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4e5 c6c5 d4c5 b8c6 g1f3 c8g4 f1b5 e7e6 c1e3",
+        "layer": "main_variant",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "6": {
+            "title": "4.dxc5 — aceita o desafio",
+            "why": "Força as pretas a gastar tempo tentando recuperar o peão de c5."
+          },
+          "10": {
+            "title": "6.Bb5 — crava o cavalo",
+            "why": "Complica o plano preto sobre e5 e acelera o roque."
+          }
+        }
+      },
+      {
+        "title": "Linha de Trocas posicional",
+        "short_title": "Trocas 3.exd5",
+        "objective": "Alternativa simples para fugir de teoria pesada com planos claros na coluna e.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4d5 c6d5 f1d3 b8c6 c2c3 g8f6 c1f4 c8g4 g1f3",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "6": {
+            "title": "4.Bd3 — impede …Bf5",
+            "why": "O bispo em d3 controla f5 e h7 de uma só vez."
+          },
+          "10": {
+            "title": "6.Bf4 — ocupa a diagonal",
+            "why": "Mantém harmonia total e preparação simples para Nd2 e O-O."
+          }
+        }
+      },
+      {
+        "title": "Contra 2…dxe4 (desvio precoce)",
+        "short_title": "Desvio 2…d5/3…Bf5",
+        "objective": "Se enfrentarem a Clássica ou 3…Bg4, desenvolva rápido mirando e6 e o bispo exposto.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 c7c6 d2d4 d7d5 b1c3 d5e4 c3e4 c8f5 e4g3 f5g6 h2h4 h7h6 g1f3",
+        "layer": "anti_system",
+        "critical_ply_offset": 4,
+        "step_notes": {
+          "8": {
+            "title": "5.Ng3 — tempo no bispo",
+            "why": "Empurra o bispo para g6 ganhando espaço com h4."
+          },
+          "10": {
+            "title": "6.h4 — ameaça prender o bispo",
+            "why": "Força …h6 e cria fraqueza permanente nas casas escuras da ala do rei."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "contra-escandinava",
@@ -488,7 +2140,94 @@
     "default_popularity_pct": 9.0,
     "root_moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c7c6",
     "short_description": "Desenvolvimento ganhando tempos sobre a dama preta com vantagem central simples.",
-    "fit_description": "Resposta prática para punir a saída precoce da dama."
+    "fit_description": "Resposta prática para punir a saída precoce da dama.",
+    "structure_slug": "scandinavian_structure",
+    "sections": [
+      {
+        "title": "Contra 3…Qa5 (linha principal)",
+        "short_title": "Vs 3…Qa5",
+        "objective": "Desenvolva ganhando tempos: Nc3, d4, Nf3, Bc4 e Bd2 ameaçando descobertos sobre a dama.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c8f5 f1c4 e7e6 c1d2 c7c6 d1e2",
+        "layer": "trunk",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "4": {
+            "title": "3.Nc3 — tempo na dama",
+            "why": "Desenvolve atacando a dama exposta no centro."
+          },
+          "10": {
+            "title": "6.Bc4 — mira f7",
+            "why": "Aproveita o avanço de desenvolvimento para pressionar o rei preto."
+          },
+          "12": {
+            "title": "7.Bd2 — raio-x na dama",
+            "why": "Cria ameaças constantes de descoberto de cavalo (Nd5/Ne4) sobre Qa5."
+          }
+        },
+        "contrast_note": {
+          "trigger_san": "3…Qa5",
+          "your_reply_san": "4.d4 + 7.Bd2",
+          "your_reply_why": "Explora a dama em a5 com ameaças de descoberto de cavalo.",
+          "alternative_trigger_san": "3…Qd6",
+          "alternative_reply_san": "4.d4 + Nf3 + g3/Bf4",
+          "alternative_why": "Contra 3…Qd6, a dama bloqueia o bispo de f8 — mire desenvolvimento limpo e coluna e."
+        }
+      },
+      {
+        "title": "Contra 3…Qd6",
+        "short_title": "Vs 3…Qd6",
+        "objective": "Com a dama atrapalhando d7/f8, desenvolva com naturalidade e prepare Bf4/Ne5.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5d6 d2d4 g8f6 g1f3 c7c6 g2g3 c8g4 c1f4 d6d8 h2h3",
+        "layer": "main_variant",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "12": {
+            "title": "7.Bf4 — mais um tempo na dama",
+            "why": "Ataca Qd6 desenvolvendo e domina a diagonal b8–h2."
+          }
+        }
+      },
+      {
+        "title": "Contra 3…Qd8 (recuo passivo)",
+        "short_title": "Vs 3…Qd8",
+        "objective": "As pretas gastaram 2 tempos de graça: domine o centro com d4, Nf3, Bc4 e O-O.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5d8 d2d4 g8f6 g1f3 c8g4 h2h3 g4h5 g2g4 h5g6 f3e5",
+        "layer": "anti_system",
+        "critical_ply_offset": 5,
+        "step_notes": {
+          "10": {
+            "title": "6.h3 — questiona o bispo",
+            "why": "Com vantagem de tempo e desenvolvimento, pode expandir na ala do rei."
+          },
+          "14": {
+            "title": "8.Ne5 — casa dominante",
+            "why": "Cavalo centralizado pressionando f7 e c6."
+          }
+        }
+      },
+      {
+        "title": "Contra 2…Nf6 (Escandinava Moderna)",
+        "short_title": "Vs 2…Nf6",
+        "objective": "Não tente segurar d5 a qualquer custo: devolva com ganho de desenvolvimento e espaço.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "e2e4 d7d5 e4d5 g8f6 d2d4 f6d5 g1f3 c8g4 f1e2 e7e6 e1g1 f8e7 c2c4",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "4": {
+            "title": "3.d4 — desenvolvimento primeiro",
+            "why": "Mais sólido que 3.c4? — garante centro forte e evita truques táticos."
+          },
+          "12": {
+            "title": "7.c4 — expulsa o cavalo",
+            "why": "Conquista espaço central com desenvolvimento completo e rei seguro."
+          }
+        }
+      }
+    ]
   },
   {
     "slug": "reti",
@@ -500,6 +2239,54 @@
     "default_popularity_pct": 7.0,
     "root_moves_uci": "g1f3 d7d5 g2g3 g8f6 f1g2 c7c6 e1g1 c8f5 d2d3",
     "short_description": "Abertura flexível com fianchetto de rei, roque rápido e rupturas centrais oportunistas.",
-    "fit_description": "Evita confrontos teóricos imediatos mantendo grande flexibilidade posicional."
+    "fit_description": "Evita confrontos teóricos imediatos mantendo grande flexibilidade posicional.",
+    "structure_slug": "kings_indian_flank_fianchetto",
+    "sections": [
+      {
+        "title": "Tronco: Fianchetto e pressão flexível",
+        "short_title": "Réti g3/Bg2",
+        "objective": "Controle d4 e e5 sem comprometer peões centrais cedo.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "g1f3 d7d5 g2g3 g8f6 f1g2 c7c6 e1g1 c8f5 d2d3 e7e6 b1d2 f8e7 d1e1",
+        "layer": "trunk",
+        "critical_ply_offset": 2,
+        "step_notes": {
+          "8": {
+            "title": "5.d3 — prepara e4",
+            "why": "Apoia Nbd2 e e4 visando ganho de espaço central."
+          }
+        }
+      },
+      {
+        "title": "Contra 1…d5 2.g3 c5",
+        "short_title": "Vs …c5",
+        "objective": "Pressione d5 com Bg2 e c4 mantendo o centro dinâmico.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "g1f3 d7d5 g2g3 c7c5 f1g2 b8c6 e1g1 g8f6 d2d4 e7e6 c2c4",
+        "layer": "main_variant",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.d4 — entra em estrutura Grünfeld/Catalão",
+            "why": "Desafia c5 e d5 com o rei já seguro."
+          }
+        }
+      },
+      {
+        "title": "Contra 1…Nf6 2.g3 g6 (Duplo Fianchetto)",
+        "short_title": "Vs …g6",
+        "objective": "Dispute a diagonal longa com c4 e Nc3.",
+        "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        "moves_uci": "g1f3 g8f6 g2g3 g7g6 f1g2 f8g7 e1g1 e8g8 c2c4 d7d6 b1c3",
+        "layer": "anti_system",
+        "critical_ply_offset": 3,
+        "step_notes": {
+          "8": {
+            "title": "5.c4 — controle de d5",
+            "why": "Mantém flexibilidade total entre d3 e d4."
+          }
+        }
+      }
+    ]
   }
 ]

@@ -53,6 +53,14 @@ export function RepertoireCardsGrid({ openings, onOpenOpening }: RepertoireCards
                 <span>Partidas</span>
                 <strong>{op.games_count}</strong>
               </span>
+              <span>
+                <span>Cobertura</span>
+                <strong>
+                  {op.games_count > 0 && op.coverage_pct !== null && op.coverage_pct !== undefined
+                    ? formatPct(op.coverage_pct)
+                    : "—"}
+                </strong>
+              </span>
             </span>
 
             <span className="course-progress">

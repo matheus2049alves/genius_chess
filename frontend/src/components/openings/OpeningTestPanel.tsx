@@ -50,23 +50,26 @@ export function OpeningTestPanel({
   });
   const [arrows, setArrows] = useState<BoardArrow[]>([]);
   const [hintSquare, setHintSquare] = useState<Key | null>(null);
+  const [hintLevel, setHintLevel] = useState<0 | 1 | 2>(0);
+  const [usedHintForStep, setUsedHintForStep] = useState(false);
   const [score, setScore] = useState(0);
   const [answered, setAnswered] = useState(0);
   const [attempts, setAttempts] = useState(0);
-  const [wrongBtns, setWrongBtns] = useState<Record<string, boolean>>({});
-  const [rightBtn, setRightBtn] = useState<string | null>(null);
   const [missedMoves, setMissedMoves] = useState<MissedMoveInput[]>([]);
   const [busy, setBusy] = useState(false);
+  const [checkingMove, setCheckingMove] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<SectionTestSubmitResponse | null>(null);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ title: string; tone: "" | "ok" | "no"; body: string }>(
-    {
-      title: "Sua vez.",
-      tone: "",
-      body: "Arraste a peça no tabuleiro — ou escolha um dos botões abaixo. Errou, pode tentar de novo, mas o ponto de primeira já era.",
-    },
-  );
+  const [feedback, setFeedback] = useState<{
+    title: string;
+    tone: "" | "ok" | "no" | "alt";
+    body: string;
+  }>({
+    title: "Sua vez (recall ativo).",
+    tone: "",
+    body: "Jogue o lance diretamente no tabuleiro. Se travar, peça uma dica conceitual antes de desistir.",
+  });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
 
   const timersRef = useRef<number[]>([]);
@@ -96,21 +99,22 @@ export function OpeningTestPanel({
     );
     setArrows([]);
     setHintSquare(null);
+    setHintLevel(0);
+    setUsedHintForStep(false);
     setScore(0);
     setAnswered(0);
     setAttempts(0);
-    setWrongBtns({});
-    setRightBtn(null);
     setMissedMoves([]);
     setBusy(false);
+    setCheckingMove(false);
     setSubmitting(false);
     setResult(null);
     setSubmitErr(null);
     setPendingPromo(null);
     setFeedback({
-      title: "Sua vez.",
+      title: "Sua vez (recall ativo).",
       tone: "",
-      body: "Arraste a peça no tabuleiro — ou escolha um dos botões abaixo. Errou, pode tentar de novo, mas o ponto de primeira já era.",
+      body: "Jogue o lance diretamente no tabuleiro. Se travar, peça uma dica conceitual antes de desistir.",
     });
   }, [clearTimers, firstUserIdx, section]);
 
@@ -118,10 +122,10 @@ export function OpeningTestPanel({
 
   const legalDests = useMemo(
     () =>
-      !result && !busy && activeStep && activeStep.who === "you"
+      !result && !busy && !checkingMove && activeStep && activeStep.who === "you"
         ? getLegalDests(boardFen)
         : new Map<Key, Key[]>(),
-    [result, busy, activeStep, boardFen],
+    [result, busy, checkingMove, activeStep, boardFen],
   );
 
   const finishAndSubmit = useCallback(
@@ -147,8 +151,8 @@ export function OpeningTestPanel({
     [section.opening_id, section.section_id, totalUserMoves, onTestSubmitted],
   );
 
-  const handleWrongAttempt = useCallback(
-    (labelSan?: string) => {
+  const recordRealError = useCallback(
+    (customBody?: string) => {
       if (!activeStep || busy || result) return;
       const nextAttempts = attempts + 1;
       setAttempts(nextAttempts);
@@ -158,21 +162,23 @@ export function OpeningTestPanel({
           { expected_uci: activeStep.uci, expected_san: activeStep.san },
         ]);
       }
-      if (labelSan) {
-        setWrongBtns((prev) => ({ ...prev, [labelSan]: true }));
-      }
       if (nextAttempts >= 2) {
         setHintSquare(activeStep.from_sq as Key);
+        setHintLevel(2);
         setFeedback({
           title: "Ainda não.",
           tone: "no",
-          body: `A peça certa está destacada no tabuleiro. Pense no plano da seção: ${section.objective}`,
+          body:
+            customBody ||
+            `A peça certa está destacada no tabuleiro. Pense no plano do capítulo: ${section.objective}`,
         });
       } else {
         setFeedback({
           title: "Não é esse.",
           tone: "no",
-          body: "Esse lance não é o da linha — e o ponto de primeira já era. Olhe a posição de novo e tente outra vez.",
+          body:
+            customBody ||
+            "Esse lance não é o da linha — e o ponto de primeira já era. Observe a posição e tente de novo.",
         });
       }
     },
@@ -184,9 +190,9 @@ export function OpeningTestPanel({
     setBusy(true);
     setPendingPromo(null);
     setHintSquare(null);
-    setRightBtn(activeStep.san);
 
-    const nextScore = attempts === 0 ? score + 1 : score;
+    const countedFirstTry = attempts === 0 && !usedHintForStep;
+    const nextScore = countedFirstTry ? score + 1 : score;
     const nextAnswered = answered + 1;
     setScore(nextScore);
     setAnswered(nextAnswered);
@@ -200,7 +206,7 @@ export function OpeningTestPanel({
       },
     ]);
     setFeedback({
-      title: `Isso — ${activeStep.san}.`,
+      title: countedFirstTry ? `Isso — ${activeStep.san}.` : `Certo — ${activeStep.san}.`,
       tone: "ok",
       body: activeStep.why,
     });
@@ -239,9 +245,9 @@ export function OpeningTestPanel({
           setPointer(afterOppIdx);
           setArrows([]);
           setHintSquare(null);
+          setHintLevel(0);
+          setUsedHintForStep(false);
           setAttempts(0);
-          setWrongBtns({});
-          setRightBtn(null);
           setBusy(false);
           setFeedback({
             title: "Sua vez.",
@@ -253,9 +259,9 @@ export function OpeningTestPanel({
         setPointer(nextIdx);
         setArrows([]);
         setHintSquare(null);
+        setHintLevel(0);
+        setUsedHintForStep(false);
         setAttempts(0);
-        setWrongBtns({});
-        setRightBtn(null);
         setBusy(false);
         setFeedback({
           title: "Sua vez.",
@@ -276,11 +282,35 @@ export function OpeningTestPanel({
     schedule,
     score,
     section.steps,
+    usedHintForStep,
   ]);
+
+  const handleRequestHint = () => {
+    if (!activeStep || busy || result) return;
+    setUsedHintForStep(true);
+    if (hintLevel === 0) {
+      setHintLevel(1);
+      setFeedback({
+        title: "Dica conceitual",
+        tone: "alt",
+        body:
+          activeStep.conceptual_hint ||
+          `Objetivo deste capítulo: ${section.objective}`,
+      });
+    } else {
+      setHintLevel(2);
+      setHintSquare(activeStep.from_sq as Key);
+      setFeedback({
+        title: "Dica de peça",
+        tone: "alt",
+        body: "A peça que deve se mover está destacada em amarelo no tabuleiro.",
+      });
+    }
+  };
 
   const handleBoardMove = useCallback(
     (orig: Key, dest: Key, promotion?: string) => {
-      if (!activeStep || busy || result) return;
+      if (!activeStep || busy || checkingMove || result) return;
       if (!promotion && isPromotionMove(boardFen, orig, dest)) {
         setPendingPromo({ orig, dest });
         return;
@@ -288,12 +318,47 @@ export function OpeningTestPanel({
       const playedUci = `${orig}${dest}${promotion ?? ""}`.toLowerCase();
       if (playedUci === activeStep.uci.toLowerCase()) {
         handleCorrectAttempt();
-      } else {
-        setPendingPromo(null);
-        handleWrongAttempt();
+        return;
       }
+      setPendingPromo(null);
+      setCheckingMove(true);
+      void api
+        .checkOpeningSectionMove(section.opening_id, section.section_id, {
+          step_index: activeStep.step_index,
+          played_uci: playedUci,
+        })
+        .then((res) => {
+          if (res.exact_match) {
+            handleCorrectAttempt();
+          } else if (res.accepted_as_alternative) {
+            // Não registra em missedMoves e não pune needs_relearn!
+            setFeedback({
+              title: `Lance bom (${res.played_san})!`,
+              tone: "alt",
+              body: res.feedback,
+            });
+          } else {
+            recordRealError(res.feedback);
+          }
+        })
+        .catch(() => {
+          recordRealError();
+        })
+        .finally(() => {
+          setCheckingMove(false);
+        });
     },
-    [activeStep, boardFen, busy, handleCorrectAttempt, handleWrongAttempt, result],
+    [
+      activeStep,
+      boardFen,
+      busy,
+      checkingMove,
+      handleCorrectAttempt,
+      recordRealError,
+      result,
+      section.opening_id,
+      section.section_id,
+    ],
   );
 
   if (firstUserIdx < 0 || totalUserMoves === 0) {
@@ -314,16 +379,16 @@ export function OpeningTestPanel({
   return (
     <div>
       <p className="panel-intro">
-        Teste da{" "}
+        Teste de recall ativo:{" "}
         <strong>
-          seção {section.order_index + 1} · {section.title}
+          capítulo {section.order_index + 1} · {section.title}
         </strong>{" "}
-        de {section.opening_name}. O app joga as respostas do oponente; você precisa acertar os
-        seus lances de primeira para pontuar. Passa com{" "}
+        de {section.opening_name}. Sem múltipla escolha — encontre os lances direto no tabuleiro.
+        Passa com{" "}
         <strong>
           {passThreshold} de {totalUserMoves}
-        </strong>
-        {section.next_section_title ? " — e a próxima seção destrava." : "."}
+        </strong>{" "}
+        de primeira.
       </p>
 
       <div className="test-grid">
@@ -331,7 +396,7 @@ export function OpeningTestPanel({
           <ChessBoard
             fen={boardFen}
             orientation={section.side}
-            interactive={!result && !busy && Boolean(activeStep && activeStep.who === "you")}
+            interactive={!result && !busy && !checkingMove && Boolean(activeStep && activeStep.who === "you")}
             turnColor={getTurnColor(boardFen)}
             dests={legalDests}
             arrows={arrows}
@@ -359,7 +424,7 @@ export function OpeningTestPanel({
             <span>
               {section.side === "black" ? "Você joga de pretas" : "Você joga de brancas"}
             </span>
-            <span>Arraste a peça no tabuleiro — ou use os botões ao lado.</span>
+            <span>Arraste ou clique na peça e na casa de destino.</span>
           </p>
         </div>
 
@@ -391,13 +456,15 @@ export function OpeningTestPanel({
           {!result && activeStep && (
             <div>
               <p className="drill-kind" style={{ marginTop: 22 }}>
-                Teste · seção {section.order_index + 1} · lance{" "}
+                Recall ativo · capítulo {section.order_index + 1} · lance{" "}
                 {Math.min(answered + 1, totalUserMoves)} de {totalUserMoves}
               </p>
               <h3 className="drill-prompt">
                 {submitting
                   ? "Registrando resultado…"
-                  : `Seu lance de ${section.side === "black" ? "pretas" : "brancas"}`}
+                  : checkingMove
+                    ? "Avaliando alternativa…"
+                    : `Seu lance de ${section.side === "black" ? "pretas" : "brancas"}`}
               </h3>
 
               <div className="feedback" aria-live="polite">
@@ -407,33 +474,21 @@ export function OpeningTestPanel({
                 <p>{feedback.body}</p>
               </div>
 
-              {activeStep.who === "you" && activeStep.test_options_san.length > 0 && (
-                <>
-                  <p className="options-label">Ou escolha o lance</p>
-                  <div className="test-options">
-                    {activeStep.test_options_san.map((sanOpt) => {
-                      const isWrong = Boolean(wrongBtns[sanOpt]);
-                      const isRight = rightBtn === sanOpt;
-                      return (
-                        <button
-                          key={sanOpt}
-                          type="button"
-                          disabled={busy || isWrong || submitting}
-                          className={isRight ? "right" : isWrong ? "wrong" : undefined}
-                          onClick={() => {
-                            if (sanOpt === activeStep.san) handleCorrectAttempt();
-                            else handleWrongAttempt(sanOpt);
-                          }}
-                        >
-                          {sanOpt}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
+              {activeStep.who === "you" && hintLevel < 2 && (
+                <div className="hint-bar">
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={busy || checkingMove || submitting}
+                    onClick={handleRequestHint}
+                  >
+                    {hintLevel === 0 ? "Pedir dica conceitual" : "Destacar a peça no tabuleiro"}
+                  </button>
+                  <span className="hint-note">Usar dica desconta o ponto de primeira.</span>
+                </div>
               )}
 
-              <div className="drill-actions" style={{ marginTop: 24 }}>
+              <div className="drill-actions" style={{ marginTop: 22 }}>
                 <button type="button" className="btn ghost" onClick={onExitToLearn}>
                   Sair do teste
                 </button>
@@ -455,21 +510,21 @@ export function OpeningTestPanel({
                   {result.needs_relearn
                     ? "Hora de revisar a linha antes de repetir."
                     : result.passed && result.unlocked_next_section_id
-                      ? `Aprovado. Seção ${section.order_index + 2} destravada.`
+                      ? "Aprovado! Próximo capítulo recomendado pronto."
                       : result.passed && result.trail_completed
-                        ? "Aprovado. Trilha completa!"
+                        ? "Aprovado. Todos os capítulos dominados!"
                         : result.passed
                           ? "Aprovado de novo."
                           : "Ainda não. Revisar e tentar de novo."}
                 </p>
                 <p>
                   {result.needs_relearn
-                    ? `Você errou ${result.repeated_missed_san.join(", ")} duas vezes seguidas — sinal de que o plano ainda não firmou. Volte para aprender a seção antes de fazer outro teste.`
+                    ? `Você errou ${result.repeated_missed_san.join(", ")} duas vezes seguidas — sinal de que o plano ainda não firmou. Volte para aprender o capítulo antes de fazer outro teste.`
                     : result.passed && result.unlocked_next_section_title
-                      ? `Você provou que sabe a linha. A próxima da trilha é "${result.unlocked_next_section_title}".`
+                      ? `Você provou que sabe a linha. Próximo recomendado: "${result.unlocked_next_section_title}".`
                       : result.passed
-                        ? `Seção confirmada. Ela segue voltando no Treino (${result.srs_due_label}) para virar reflexo.`
-                        : `Faltou ${result.pass_threshold - result.score} lance(s) para passar. Revise a seção e refaça o teste para destravar a próxima.`}
+                        ? `Capítulo confirmado. Ele segue voltando no Treino (${result.srs_due_label}) a partir do ponto crítico.`
+                        : `Faltou ${result.pass_threshold - result.score} lance(s) para passar. Revise e refaça o teste.`}
                 </p>
 
                 {missedMoves.length > 0 ? (
@@ -505,7 +560,7 @@ export function OpeningTestPanel({
                     className="btn"
                     onClick={() => onGoNextSection(result.unlocked_next_section_id!)}
                   >
-                    Começar a seção {section.order_index + 2} →
+                    Próximo capítulo →
                   </button>
                 ) : !result.passed ? (
                   <button type="button" className="btn" onClick={onExitToLearn}>

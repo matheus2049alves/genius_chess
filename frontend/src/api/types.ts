@@ -662,6 +662,8 @@ export interface RepertoireOpeningCard {
   progress_label: string;
   is_focus: boolean;
   source: string;
+  coverage_pct?: number | null;
+  covered_games?: number;
 }
 
 export interface OpeningsHubResponse {
@@ -687,6 +689,11 @@ export interface TrailSectionSummary {
   needs_relearn: boolean;
   repeated_missed_san: string[];
   last_tested_at: string | null;
+  layer?: string;
+  mastery_state?: "unseen" | "studied" | "tested" | "mastered" | string;
+  is_recommended_next?: boolean;
+  critical_ply_offset?: number;
+  chapter_source?: string;
 }
 
 export interface OpeningErrorItem {
@@ -714,6 +721,109 @@ export interface OpeningErrorItem {
   sample_game_ids: number[];
 }
 
+export interface SemanticArrow {
+  orig: string;
+  dest: string;
+  kind: "best" | "plan" | "opp" | "err";
+  label: string;
+}
+
+export interface KeySquare {
+  square: string;
+  kind: "strong" | "weak" | "target";
+  label: string;
+}
+
+export interface ModelGameStep {
+  step_index: number;
+  move_number: number;
+  san: string;
+  uci: string;
+  from_sq: string;
+  to_sq: string;
+  fen_before: string;
+  fen_after: string;
+  checkpoint_note: string | null;
+}
+
+export interface MiniModelGame {
+  title: string;
+  start_fen: string;
+  steps: ModelGameStep[];
+}
+
+export interface OpeningStrategicDossier {
+  structure_slug: string;
+  structure_name: string;
+  opening_focus_note: string;
+  tabiya_fen: string;
+  pawn_skeleton_summary: string;
+  semantic_arrows: SemanticArrow[];
+  piece_arrows: SemanticArrow[];
+  key_squares: KeySquare[];
+  piece_placement_map: string[];
+  good_trades: string[];
+  bad_trades: string[];
+  middlegame_plans: string[];
+  endgame_outlook: string;
+  typical_traps: string[];
+  mini_model_game: MiniModelGame;
+}
+
+export interface CoverageGapItem {
+  fen_key: string;
+  fen_before: string;
+  ply: number;
+  move_number: number;
+  opp_move_uci: string;
+  opp_move_san: string;
+  line_prefix_san: string | null;
+  games_count: number;
+  user_score_pct: number;
+  avg_eval_after_cp: number | null;
+  impact_score: number;
+  sample_game_ids: number[];
+}
+
+export interface CoverageLeakItem {
+  fen_key: string;
+  fen_before: string;
+  ply: number;
+  move_number: number;
+  played_uci: string;
+  played_san: string;
+  expected_uci: string;
+  expected_san: string;
+  games_count: number;
+  user_score_pct: number;
+  avg_cp_loss: number;
+  target_section_id: number | null;
+  target_section_title: string | null;
+  sample_game_ids: number[];
+}
+
+export interface StepPersonalStats {
+  games_seen: number;
+  win_pct: number | null;
+  top_played_uci: string | null;
+  top_played_san: string | null;
+  top_played_count: number;
+}
+
+export interface OpeningCoverageReport {
+  opening_id: number;
+  slug: string;
+  side: "white" | "black";
+  period: string;
+  time_classes: string[];
+  total_games: number;
+  covered_games: number;
+  coverage_pct: number | null;
+  max_audit_move: number;
+  top_opponent_gaps: CoverageGapItem[];
+  top_user_leaks: CoverageLeakItem[];
+}
+
 export interface OpeningDetailResponse {
   id: number;
   slug: string;
@@ -735,6 +845,19 @@ export interface OpeningDetailResponse {
   trail: TrailSectionSummary[];
   golpes: CrushingLineItem[];
   my_errors: OpeningErrorItem[];
+  rating_band?: string | null;
+  user_elo?: number | null;
+  strategic_dossier?: OpeningStrategicDossier | null;
+  coverage?: OpeningCoverageReport | null;
+}
+
+export interface ContrastNote {
+  trigger_san: string;
+  your_reply_san: string;
+  your_reply_why: string;
+  alternative_trigger_san: string;
+  alternative_reply_san: string;
+  alternative_why: string;
 }
 
 export interface LikelyReplyItem {
@@ -744,6 +867,8 @@ export interface LikelyReplyItem {
   total_games: number;
   is_main_line: boolean;
   note: string;
+  target_section_id?: number | null;
+  target_section_title?: string | null;
 }
 
 export interface SectionStepItem {
@@ -761,6 +886,8 @@ export interface SectionStepItem {
   why: string;
   likely_replies: LikelyReplyItem[];
   test_options_san: string[];
+  personal_stats?: StepPersonalStats | null;
+  conceptual_hint?: string;
 }
 
 export interface SectionLearnResponse {
@@ -781,6 +908,86 @@ export interface SectionLearnResponse {
   next_section_id: number | null;
   next_section_title: string | null;
   rating_band: string | null;
+  layer?: string;
+  mastery_state?: string;
+  contrast_note?: ContrastNote | null;
+}
+
+export interface ExpandBranchResponse {
+  opening_id: number;
+  section_id: number;
+  title: string;
+  created: boolean;
+}
+
+export interface SectionMoveCheckResponse {
+  exact_match: boolean;
+  accepted_as_alternative: boolean;
+  is_error: boolean;
+  played_uci: string;
+  played_san: string;
+  expected_uci: string;
+  expected_san: string;
+  cp_loss: number | null;
+  win_pct_loss: number | null;
+  feedback: string;
+}
+
+export interface MixedBranchPrompt {
+  section_id: number;
+  section_title: string;
+  layer: string;
+  line_prefix_san: string | null;
+  trigger_fen_before: string;
+  trigger_move_uci: string | null;
+  trigger_move_san: string | null;
+  prompt_fen: string;
+  expected_moves_uci: string[];
+  expected_moves_san: string[];
+  expected_whys: string[];
+  conceptual_hint: string;
+}
+
+export interface MixedBranchTestResponse {
+  opening_id: number;
+  opening_name: string;
+  side: "white" | "black";
+  total_prompts: number;
+  prompts: MixedBranchPrompt[];
+}
+
+export interface SparringOpponentMoveResponse {
+  move_uci: string | null;
+  move_san: string | null;
+  from_sq: string | null;
+  to_sq: string | null;
+  fen_after: string;
+  source: "lichess_human" | "engine_practical" | "fallback" | "game_over";
+  freq_pct: number | null;
+  rating_band: string | null;
+  in_repertoire: boolean;
+  note: string;
+}
+
+export interface SparringSummaryResponse {
+  opening_id: number;
+  opening_name: string;
+  side: "white" | "black";
+  total_plies: number;
+  user_moves_played: number;
+  last_in_repertoire_ply: number;
+  first_deviation_by: "none" | "user" | "opponent";
+  first_deviation_move_number: number | null;
+  first_deviation_fen_before: string | null;
+  first_deviation_uci: string | null;
+  first_deviation_san: string | null;
+  expected_repertoire_san: string | null;
+  can_expand_opponent_deviation: boolean;
+  final_eval_user_cp: number | null;
+  final_win_pct: number | null;
+  verdict_tone: "ok" | "mid" | "warn";
+  verdict_title: string;
+  verdict_body: string;
 }
 
 export interface MissedMoveInput {

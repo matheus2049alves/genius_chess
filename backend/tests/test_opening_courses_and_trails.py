@@ -147,16 +147,16 @@ async def test_hub_detail_learn_test_relearn_and_srs_integration(tmp_path: Path)
                 hub = hub_resp.json()
                 assert hub["focus_opening"] is not None
                 assert hub["focus_opening"]["slug"] == "siciliana"
-                assert hub["focus_opening"]["total_sections"] == 8
+                assert hub["focus_opening"]["total_sections"] >= 11
                 assert len(hub["repertoire_openings"]) == 2
                 sic_id = hub["focus_opening"]["opening_id"]
 
-                # 2) Detalhe da abertura: trilha com seção 0 unlocked e resto locked + erro grave único
+                # 2) Detalhe da abertura: todas as seções unlocked (sem cadeado!) + erro grave único
                 det_resp = await api.get(f"/api/openings/{sic_id}?time_classes=rapid")
                 assert det_resp.status_code == 200
                 det = det_resp.json()
-                assert det["trail"][0]["status"] == "unlocked"
-                assert all(s["status"] == "locked" for s in det["trail"][1:])
+                assert all(s["status"] == "unlocked" for s in det["trail"])
+                assert sum(1 for s in det["trail"] if s["is_recommended_next"]) == 1
                 assert len(det["my_errors"]) == 1
                 assert det["my_errors"][0]["is_catastrophic_single"] is True
                 assert det["my_errors"][0]["sample_badge"] == "erro grave único"
@@ -173,8 +173,8 @@ async def test_hub_detail_learn_test_relearn_and_srs_integration(tmp_path: Path)
                 assert len(learn["steps"]) == 4
                 user_steps = [s for s in learn["steps"] if s["who"] == "you"]
                 assert len(user_steps) == 2
-                assert len(user_steps[0]["test_options_san"]) == 3
-                assert user_steps[0]["san"] in user_steps[0]["test_options_san"]
+                assert user_steps[0]["test_options_san"] == []
+                assert user_steps[0]["conceptual_hint"]
                 assert len(user_steps[0]["likely_replies"]) >= 1
 
                 # 4) Teste reprovado 1ª vez (não destrava seção 1, agenda SRS para amanhã)
@@ -282,9 +282,8 @@ async def test_hub_detail_learn_test_relearn_and_srs_integration(tmp_path: Path)
                 assert add_resp.status_code == 201
                 ck_data = add_resp.json()
                 assert ck_data["name"] == "Caro-Kann"
-                assert len(ck_data["trail"]) == 3
-                assert ck_data["trail"][0]["status"] == "unlocked"
-                assert ck_data["trail"][1]["status"] == "locked"
+                assert len(ck_data["trail"]) >= 3
+                assert all(s["status"] == "unlocked" for s in ck_data["trail"])
 
                 del_resp = await api.delete(f"/api/openings/repertoire-openings/{ck_data['id']}")
                 assert del_resp.status_code == 204

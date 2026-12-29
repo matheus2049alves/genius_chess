@@ -560,7 +560,7 @@ def _compute_steepest_drop_window(
     return best
 
 
-async def _fetch_player_ratings(db: Any) -> PlayerRatings:
+async def fetch_player_ratings(db: Any) -> PlayerRatings:
     rapid: int | None = None
     blitz: int | None = None
     latest_time_class: str | None = None
@@ -617,6 +617,26 @@ async def _fetch_player_ratings(db: Any) -> PlayerRatings:
         latest_time_class=latest_time_class,
         latest_rating=latest_rating,
     )
+
+
+_fetch_player_ratings = fetch_player_ratings
+
+
+def resolve_elo_for_time_classes(
+    ratings: PlayerRatings,
+    time_classes: Sequence[str],
+    default_elo: int = 1500,
+) -> int:
+    tcs = [tc.strip().lower() for tc in time_classes if tc.strip()]
+    if tcs == ["blitz"] and ratings.blitz is not None:
+        return ratings.blitz
+    if "rapid" in tcs and ratings.rapid is not None:
+        return ratings.rapid
+    if "blitz" in tcs and ratings.blitz is not None:
+        return ratings.blitz
+    if ratings.latest_rating is not None:
+        return ratings.latest_rating
+    return default_elo
 
 
 def infer_player_profile(

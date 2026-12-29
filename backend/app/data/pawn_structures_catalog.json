@@ -1,0 +1,1369 @@
+[
+  {
+    "slug": "sicilian_open_d6_e5",
+    "name": "Siciliana Aberta — Boleslavsky / Najdorf (d6–e5)",
+    "tabiya_fen": "r2q1rk1/1p1nbppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R w - - 5 11",
+    "pawn_skeleton_summary": "As pretas trocam o peão lateral c por d e erguem d6–e5 contra e4. Isso dá espaço e maioria central às pretas, mas cria um posto sensível em d5 que precisa ser vigiado com peças (Be6, Nbd7, Be7) e compensado por contra-jogo com ...b5.",
+    "semantic_arrows": [
+      {
+        "orig": "b7",
+        "dest": "b5",
+        "kind": "best",
+        "label": "Contra-ataque temático na ala da dama"
+      },
+      {
+        "orig": "g2",
+        "dest": "g4",
+        "kind": "opp",
+        "label": "Avanço rival contra o roque curto"
+      },
+      {
+        "orig": "d4",
+        "dest": "d5",
+        "kind": "err",
+        "label": "Buraco d5 — vigiar antes de abrir"
+      },
+      {
+        "orig": "d6",
+        "dest": "d5",
+        "kind": "plan",
+        "label": "Ruptura libertadora quando segura"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "d7",
+        "dest": "b6",
+        "kind": "plan",
+        "label": "Cavalo mira b6 e c4"
+      },
+      {
+        "orig": "e6",
+        "dest": "c4",
+        "kind": "best",
+        "label": "Bispo controla d5 e a diagonal c4–f1"
+      },
+      {
+        "orig": "b3",
+        "dest": "a5",
+        "kind": "opp",
+        "label": "Cavalo branco tenta travar a ala da dama"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d5",
+        "kind": "weak",
+        "label": "Posto avançado clássico das brancas"
+      },
+      {
+        "square": "c4",
+        "kind": "strong",
+        "label": "Casa forte para cavalo ou bispo preto"
+      },
+      {
+        "square": "b4",
+        "kind": "target",
+        "label": "Ponto de ataque contra o cavalo de c3"
+      }
+    ],
+    "piece_placement_map": [
+      "Pretas: Be6 e Be7 seguram d5 e preparam roque; Nbd7 vai para b6/c5 apoiando ...b5.",
+      "Coluna c: semiaberta para a torre preta (Rc8) mirando c3 e o rei branco.",
+      "Brancas: Be3–Qd2–O-O-O formam bateria para g4–g5; Nb3 controla c5 e d4."
+    ],
+    "good_trades_white": [
+      "Trocar o cavalo de f6 ou o bispo de e6 para liberar a casa d5 definitivamente.",
+      "Trocar peças na ala da dama se o contra-ataque preto ficar rápido demais."
+    ],
+    "bad_trades_white": [
+      "Ceder o bispo de e3/f1 por cavalo sem compensação clara sobre d5.",
+      "Abrir a coluna c prematuramente antes de proteger c2 e b2."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo de e3 branco (via ...Bxb3 ou ...Ng4) alivia a pressão e melhora o controle de d5.",
+      "Eliminar o cavalo de c3 (muitas vezes com sacrifício de qualidade ...Rxc3) quando abre o rei branco."
+    ],
+    "bad_trades_black": [
+      "Trocar o bispo de casas escuras (Be6) sem necessidade: ele é o principal guardião de d5 e das casas escuras.",
+      "Trocar o cavalo de f6 antes de completar o desenvolvimento."
+    ],
+    "middlegame_plans_white": [
+      "Lançar g4–g5 e h4 em roques opostos, disputando tempos antes de ...b4.",
+      "Ocupar d5 com cavalo ou bispo quando as pretas descuidarem do controle central.",
+      "Jogar Kb1 como profilaxia antes de abrir linhas contra o rei preto."
+    ],
+    "middlegame_plans_black": [
+      "Lançar ...b5–b4 expulsando o cavalo de c3 e pressionando e4.",
+      "Preparar a ruptura libertadora ...d6–d5 quando o rei branco estiver vulnerável.",
+      "Colocar a torre em c8 para criar ameaças concretas na coluna semiaberta."
+    ],
+    "endgame_outlook": "A maioria central preta (d6/e5) e a coluna c costumam favorecer as pretas nos finais caso a casa d5 não vire um posto permanente para um cavalo branco.",
+    "typical_traps": [
+      "Esquecer ...a6 e permitir Bb5+ ou Nb5 atacando d6 e c7.",
+      "Jogar ...d5 cedo demais antes de rocar, levando exd5 Nxd5 Nxd5 Bxd5 com perda tática.",
+      "Permitir g5 sem preparar ...b4 ou ...Nh5 contra a bateria Be3/Qd2."
+    ],
+    "mini_model_game": {
+      "title": "Corrida em roques opostos: ...e5 e contra-ataque com ...b5–b4",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3 c8e6 f2f3 f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8",
+      "checkpoints": {
+        "11": "6...e5! expulsa o cavalo de d4, ganha espaço central e prepara ...Be6, ...Be7 e ...b5.",
+        "19": "10...Nbd7 completa o desenvolvimento e apoia a corrida ...b5–b4 na ala da dama.",
+        "21": "11...b5! Em roques opostos, a resposta a g4 não é defender passivamente, mas contra-atacar!"
+      }
+    }
+  },
+  {
+    "slug": "sicilian_open_d6_e6",
+    "name": "Siciliana Aberta — Scheveningen / Sozin (d6–e6)",
+    "tabiya_fen": "rnb1k2r/2q1bppp/p2ppn2/1p6/3NP3/1BN2Q2/PPP2PPP/R1B2RK1 w kq - 4 10",
+    "pawn_skeleton_summary": "A estrutura compacta d6–e6 (pequeno centro) segura d5 e e5 com elasticidade, mantendo a coluna c aberta para as pretas. É menos explosiva que d6–e5, mas exige precisão contra sacrifícios em e6/f7 e avanços e5/f4–f5.",
+    "semantic_arrows": [
+      {
+        "orig": "b5",
+        "dest": "b4",
+        "kind": "best",
+        "label": "Empurrar o cavalo de c3 para pressionar e4"
+      },
+      {
+        "orig": "c4",
+        "dest": "f7",
+        "kind": "opp",
+        "label": "Diagonal clássica do Sozin mirando f7/e6"
+      },
+      {
+        "orig": "e4",
+        "dest": "e5",
+        "kind": "err",
+        "label": "Ameaça tática contra a8 se c7 estiver solto"
+      },
+      {
+        "orig": "c7",
+        "dest": "c3",
+        "kind": "plan",
+        "label": "Pressão na coluna c"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "d8",
+        "dest": "c7",
+        "kind": "best",
+        "label": "Dama na coluna c e defendendo e5/a8"
+      },
+      {
+        "orig": "c8",
+        "dest": "b7",
+        "kind": "plan",
+        "label": "Fianchetto do bispo mirando e4"
+      },
+      {
+        "orig": "b3",
+        "dest": "e6",
+        "kind": "opp",
+        "label": "Sacrifícios típicos em e6 quando aberto"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "e6",
+        "kind": "weak",
+        "label": "Alvo frequente de sacrifícios brancos (Bxe6/Nxe6)"
+      },
+      {
+        "square": "d5",
+        "kind": "strong",
+        "label": "Controlada pelo peão de e6 — difícil de ocupar"
+      },
+      {
+        "square": "c4",
+        "kind": "target",
+        "label": "Posto futuro para o cavalo preto após ...Nbd7"
+      }
+    ],
+    "piece_placement_map": [
+      "Pretas: Be7 protege f6 e prepara roque; Qc7 evita e4–e5 com raio-x na torre de a8.",
+      "Peão em ...e6 é a coluna vertebral: segura d5 e neutraliza o bispo de c4.",
+      "Brancas: Bb3 mantém mira constante em e6/f7; f4–f5 e Qg3 buscam ataque direto ao rei."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo de casas escuras preto para enfraquecer o rei após roque curto.",
+      "Trocar peças quando isso viabilizar Bxe6/Nxe6 ou e4–e5."
+    ],
+    "bad_trades_white": [
+      "Recuar ou trocar o bispo ativo de b3 sem abrir linhas contra o rei preto."
+    ],
+    "good_trades_black": [
+      "Trocar o cavalo de d4 quando isso simplifica a defesa de e6.",
+      "Trocar damas: o pequeno centro d6–e6 e a coluna c brilham em finais."
+    ],
+    "bad_trades_black": [
+      "Trocar o bispo de e7 se f6 e g6 ficarem vulneráveis a invasões."
+    ],
+    "middlegame_plans_white": [
+      "Avançar f4–f5 para sobrecarregar o peão de e6 e abrir linhas para as torres.",
+      "Vigiar a hora exata de e4–e5 explorando a grande diagonal h1–a8.",
+      "Centralizar a dama em g3/f3 mantendo pressão contínua em g7 e e6."
+    ],
+    "middlegame_plans_black": [
+      "Desenvolver ...Be7, ...O-O, ...Nbd7 e ...Bb7 (ou ...Bd7) protegendo e6.",
+      "Contra-atacar na ala da dama com ...b5–b4 e ...Nc5 pressionando e4.",
+      "Preparar a ruptura ...d6–d5 assim que o centro branco se superestender."
+    ],
+    "endgame_outlook": "Sem damas, o pequeno centro d6–e6 das pretas é uma rocha: dificilmente cria fraquezas e quase sempre encontra boa ruptura central.",
+    "typical_traps": [
+      "Jogar ...e5 contra Bc4 (Sozin), entregando d5 e deixando f7 vulnerável.",
+      "Esquecer ...Qc7 quando as brancas jogam Qf3, caindo no golpe e4–e5! dxe5 Qxa8.",
+      "Deixar o cavalo de f6 cravado por Bg5 sem ...e6/...Be7."
+    ],
+    "mini_model_game": {
+      "title": "Fechando o Sozin: ...e6, ...b5 e ...Qc7 contra e4–e5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 f1c4 e7e6 c4b3 b7b5 e1g1 f8e7 d1f3 d8c7 f3g3 e8g8",
+      "checkpoints": {
+        "11": "6...e6! fecha a diagonal do bispo em c4 e guarda d5 com solidez (ao contrário de ...e5).",
+        "13": "7...b5! ganha espaço na ala da dama e prepara ...Bb7 pressionando e4.",
+        "17": "9...Qc7 defende a diagonal h1–a8 contra o golpe e4–e5 e evita truques sobre a8."
+      }
+    }
+  },
+  {
+    "slug": "sicilian_closed_and_antis",
+    "name": "Siciliana Fechada & Anti-Sicilianas (Bowdler / Grand Prix)",
+    "tabiya_fen": "r1bqk1nr/pp2ppbp/2np2p1/2p5/4P3/2NP2P1/PPP2PBP/R1BQK1NR w KQkq - 0 6",
+    "pawn_skeleton_summary": "Sem o choque imediato 3.d4, o centro permanece fechado ou semifechado. Quem joga de pretas deve aproveitar para disputar o centro com ...d5 (contra 2.Bc4 ou 2.f4) ou montar o triângulo flexível ...Nc6, ...g6, ...Bg7 e ...d6 (contra a Fechada).",
+    "semantic_arrows": [
+      {
+        "orig": "d7",
+        "dest": "d5",
+        "kind": "best",
+        "label": "Ruptura central imediata contra Bc4 / f4"
+      },
+      {
+        "orig": "b7",
+        "dest": "b5",
+        "kind": "plan",
+        "label": "Ganho de tempo contra o bispo em c4"
+      },
+      {
+        "orig": "f2",
+        "dest": "f4",
+        "kind": "opp",
+        "label": "Ataque lateral típico (Grand Prix / Fechada)"
+      },
+      {
+        "orig": "e7",
+        "dest": "e6",
+        "kind": "best",
+        "label": "Corta a diagonal do bispo branco"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f8",
+        "dest": "g7",
+        "kind": "plan",
+        "label": "Fianchetto pressiona a grande diagonal h8–a1"
+      },
+      {
+        "orig": "c8",
+        "dest": "b7",
+        "kind": "best",
+        "label": "Bispo ativo atacando e4"
+      },
+      {
+        "orig": "b8",
+        "dest": "c6",
+        "kind": "best",
+        "label": "Controle de d4 e e5"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d4",
+        "kind": "strong",
+        "label": "Casa que as pretas disputam com ...Nc6 e ...c5"
+      },
+      {
+        "square": "d5",
+        "kind": "target",
+        "label": "Ruptura chave que libera o jogo preto"
+      },
+      {
+        "square": "f7",
+        "kind": "weak",
+        "label": "Alvo lateral se as pretas deixarem a diagonal aberta"
+      }
+    ],
+    "piece_placement_map": [
+      "Contra Bowdler (2.Bc4): ...e6 fecha o bispo, depois ...a6, ...b5, ...Nf6 e ...d5.",
+      "Contra Grand Prix (2.f4): ...d5! imediato questiona o centro enfraquecido por f4.",
+      "Contra Fechada (2.Nc3): ...Nc6, ...g6, ...Bg7, ...d6, ...e6 e ...Nge7 preparam ...d5 ou ...b5."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo de fianchetto g7 para enfraquecer as casas escuras perto do rei preto."
+    ],
+    "bad_trades_white": [
+      "Trocar o bispo de casas claras cedo quando f4–f5 já avançou."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo de casas claras (Bg2 ou Bc4) se isso eliminar o atacante principal.",
+      "Simplificar no centro quando as brancas lançam ataque de flanco com f4 sem roque."
+    ],
+    "bad_trades_black": [
+      "Trocar o bispo de g7 antes de neutralizar o ataque na ala do rei."
+    ],
+    "middlegame_plans_white": [
+      "Na Fechada/Grand Prix: f4–f5, Qe1–h4, Bh6 tentando trocar o bispo de g7 e atacar h7.",
+      "Pressionar d5 com Nc3 e Bg2 mantendo a posição fechada."
+    ],
+    "middlegame_plans_black": [
+      "Contra desvios (Bowdler/McDonnell): abrir o centro rápido com ...d5 e explorar os tempos ganhos.",
+      "Contra a Fechada: expandir na ala da dama com ...Rb8, ...b5–b4 ou preparar ...d5.",
+      "Manter flexibilidade com ...e6 e ...Nge7 para bloquear qualquer ataque em f5."
+    ],
+    "endgame_outlook": "Se o ataque lateral das brancas falhar, a estrutura de peões das pretas e o controle central costumam render vantagem posicional clara no final.",
+    "typical_traps": [
+      "Contra 2.Bc4, jogar automaticamente ...d6 ou ...g6 sem avaliar ...e6 seguido de ...d5.",
+      "Contra 2.f4, recuar passivamente em vez de contra-atacar no centro com 2...d5!",
+      "Na Fechada, esquecer de vigiar Bh6 e perder o bispo defensor de g7."
+    ],
+    "mini_model_game": {
+      "title": "Punindo o Bowdler (2.Bc4): ...e6, ...b5 e ruptura ...d5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 c7c5 f1c4 e7e6 b1c3 a7a6 g1f3 b7b5 c4b3 c8b7 d2d3 g8f6 e1g1 d7d5",
+      "checkpoints": {
+        "3": "Contra o Bowdler (2.Bc4), 2...e6! tranca imediatamente o bispo branco fora do jogo.",
+        "7": "4...b5! ganha tempos preciosos expulsando o bispo de c4.",
+        "13": "7...d5! rompe o centro com ganho de tempo e desenvolvimento completo."
+      }
+    }
+  },
+  {
+    "slug": "italian_pianissimo_c3_d3",
+    "name": "Italiana Pianissimo (c3–d3 e manobra Cbd2–f1–g3)",
+    "tabiya_fen": "r1bq1rk1/1pp2ppp/p1np1n2/2b1p3/4P3/1BPP1N2/PP3PPP/RNBQR1K1 b - - 3 8",
+    "pawn_skeleton_summary": "Estrutura simétrica e de baixa volatilidade com c3–d3–e4. Em vez de abrir o centro cedo, as brancas acumulam harmonia: rocam, defendem e4 com Re1, recuam o bispo para b3 e preparam ou a manobra Nbd2–f1–g3 ou a ruptura d3–d4.",
+    "semantic_arrows": [
+      {
+        "orig": "b1",
+        "dest": "d2",
+        "kind": "plan",
+        "label": "Início da manobra clássica rumo à ala do rei"
+      },
+      {
+        "orig": "d3",
+        "dest": "d4",
+        "kind": "best",
+        "label": "Ruptura central quando as peças estiverem prontas"
+      },
+      {
+        "orig": "c4",
+        "dest": "b3",
+        "kind": "best",
+        "label": "Profilaxia contra ...d5 e ...Na5"
+      },
+      {
+        "orig": "f6",
+        "dest": "g4",
+        "kind": "opp",
+        "label": "Pressão típica sobre f2 — atenção a h3"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "d2",
+        "dest": "f1",
+        "kind": "plan",
+        "label": "Passagem pela casa liberada por Re1"
+      },
+      {
+        "orig": "f1",
+        "dest": "g3",
+        "kind": "best",
+        "label": "Cavalo aponta para f5 e h5"
+      },
+      {
+        "orig": "c1",
+        "dest": "e3",
+        "kind": "plan",
+        "label": "Contestando o bispo ativo de c5/a7"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "f5",
+        "kind": "strong",
+        "label": "Posto dos sonhos para o cavalo vindo de g3"
+      },
+      {
+        "square": "d4",
+        "kind": "target",
+        "label": "Ruptura central preparada por c3"
+      },
+      {
+        "square": "f7",
+        "kind": "weak",
+        "label": "Alvo permanente na diagonal do bispo de b3"
+      }
+    ],
+    "piece_placement_map": [
+      "Bispo de c4 recua para b3/c2 ficando imune a ...Na5/...d5 e mantendo mira em f7.",
+      "Torre em e1 protege e4 e abre f1 para Nbd2–f1–g3.",
+      "Peão h3 evita a cravada incômoda ...Bg4 e prepara g4 em alguns ataques."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo de a7 por Be3 se isso render a coluna f aberta e controle de d4.",
+      "Trocar o cavalo de g3 apenas se entrar com peça forte em f5 ou abrir a coluna h."
+    ],
+    "bad_trades_white": [
+      "Trocar o bispo de casas claras (Bb3) cedo sem ganho estrutural.",
+      "Permitir ...Bxf3 quebrando a estrutura do roque sem compensação."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo forte de b3 usando ...Na5 quando for possível.",
+      "Neutralizar o cavalo de g3 com ...Ne7–g6 ou ...d5 abrindo o centro."
+    ],
+    "bad_trades_black": [
+      "Abrir f7 ou permitir Bxf7+ após trocas descuidadas em e4/d5."
+    ],
+    "middlegame_plans_white": [
+      "Concluir Nbd2–f1–g3 (e ocasionalmente h3/g4) preparando salto em f5.",
+      "Preparar d3–d4 no momento exato para disputar espaço central.",
+      "Manobrar Be3 ou c3–c4 para restringir o bispo preto de a7."
+    ],
+    "middlegame_plans_black": [
+      "Recuar o bispo ...a6/...Ba7 evitando tempos de d4.",
+      "Contra-atacar no centro com ...d5 ou espelhar com ...Nbd7–f8–g6.",
+      "Vigiar f5 e a diagonal do bispo de b3."
+    ],
+    "endgame_outlook": "Posições ricas em manobra: o lado que dominar d4/d5 e mantiver melhor coordenação entre bispos e cavalos leva vantagem nos finais.",
+    "typical_traps": [
+      "Jogar 4.d3 antes de 4.c3, perdendo a flexibilidade da ruptura d4 e da casa c2/b3.",
+      "Esquecer ...Bg4 cravando o cavalo de f3 e pressionando d4.",
+      "Avançar d4 com o rei ainda no centro e o cavalo de c6 mirando d4."
+    ],
+    "mini_model_game": {
+      "title": "O passeio clássico: Nbd2–f1–g3 mirando f5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6 d2d3 d7d6 e1g1 a7a6 c4b3 c5a7 f1e1 e8g8 b1d2 h7h6 d2f1 f8e8 f1g3",
+      "checkpoints": {
+        "6": "4.c3 prepara d4 no momento certo e cria a casa de fuga b3/c2 para o bispo.",
+        "14": "8.Re1 sustenta e4 e libera a casa f1 para a manobra famosa do cavalo.",
+        "20": "11.Ng3 conclui Nbd2–f1–g3 mirando f5 e h5 com o centro sob controle."
+      }
+    }
+  },
+  {
+    "slug": "open_game_e4_e5_central",
+    "name": "Centro Aberto 1.e4 e5 (Escocesa / Petroff / Philidor)",
+    "tabiya_fen": "r1bqkb1r/p1pp1ppp/2p2n2/4P3/8/8/PPP2PPP/RNBQKB1R b KQkq - 0 6",
+    "pawn_skeleton_summary": "Abertura rápida do centro com troca de peões e linhas abertas para bispos e damas. Aqui o tempo de desenvolvimento e a segurança do rei pesam mais que manobras lentas.",
+    "semantic_arrows": [
+      {
+        "orig": "d2",
+        "dest": "d4",
+        "kind": "best",
+        "label": "Ruptura central imediata"
+      },
+      {
+        "orig": "e4",
+        "dest": "e5",
+        "kind": "plan",
+        "label": "Ganha espaço e expulsa o cavalo de f6"
+      },
+      {
+        "orig": "f1",
+        "dest": "c4",
+        "kind": "best",
+        "label": "Pressão ativa sobre f7"
+      },
+      {
+        "orig": "d7",
+        "dest": "d5",
+        "kind": "opp",
+        "label": "Ruptura libertadora das pretas"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "c1",
+        "dest": "e3",
+        "kind": "best",
+        "label": "Sustenta o centro e contesta c5"
+      },
+      {
+        "orig": "b1",
+        "dest": "c3",
+        "kind": "plan",
+        "label": "Desenvolvimento natural mirando d5"
+      },
+      {
+        "orig": "f1",
+        "dest": "d3",
+        "kind": "plan",
+        "label": "Alternativa sólida (Petroff) mirando h7"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d4",
+        "kind": "strong",
+        "label": "Eixo central aberto após exd4"
+      },
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Cunha que limita o cavalo de f6"
+      },
+      {
+        "square": "f7",
+        "kind": "weak",
+        "label": "Vulnerável em jogos abertos antes do roque"
+      }
+    ],
+    "piece_placement_map": [
+      "Desenvolva cavalos e bispos rapidamente antes de mover a mesma peça duas vezes.",
+      "Coloque o rei em segurança (O-O) antes de abrir a coluna e com Re1.",
+      "Evite deixar peças soltas na coluna e — a tática aparece cedo em 1.e4 e5."
+    ],
+    "good_trades_white": [
+      "Trocar cavalos em c6 (Escocesa) quando dobra os peões e cria e5 forte.",
+      "Trocar peças ativas pretas que defendem f7 ou a coluna e."
+    ],
+    "bad_trades_white": [
+      "Trocar o bispo ativo de casas claras sem compensação posicional."
+    ],
+    "good_trades_black": [
+      "Trocar damas cedo se estiver atrás em desenvolvimento ou sob ataque no centro.",
+      "Simplificar peças menores na Petroff buscando igualdade limpa."
+    ],
+    "bad_trades_black": [
+      "Permitir dobramento de peões sem compensação de atividade do par de bispos."
+    ],
+    "middlegame_plans_white": [
+      "Explorar a vantagem de espaço com e5 (Escocesa) ou pressão na coluna e (Petroff).",
+      "Atacar rapidamente o centro contra defesas passivas como Philidor.",
+      "Manter peças coordenadas mirando f7 e o rei adversário."
+    ],
+    "middlegame_plans_black": [
+      "Liberar o jogo com a ruptura temática ...d7–d5 no momento exato.",
+      "Ativar o par de bispos e evitar ficar espremido atrás de ...d6.",
+      "Priorizar o roque rápido antes de caçar peões."
+    ],
+    "endgame_outlook": "Peões centrais dobrados ou maioria de peões na ala do rei (Escocesa) decidem muitos finais: foco em atividade de torre e rei centralizado.",
+    "typical_traps": [
+      "Na Petroff, imitar demais e cair em Nxe5 Nxe4? Qe2! perdendo peça cravada.",
+      "Na Escocesa, permitir ...Bc5 seguido de ...Qf6 sem defender o cavalo em d4.",
+      "No Gambito do Rei / Vienna, perder o controle do centro por ganância material."
+    ],
+    "mini_model_game": {
+      "title": "Atividade no centro aberto: desenvolvimento rápido e espaço em e4/e5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 e7e5 g1f3 b8c6 d2d4 e5d4 f3d4 f8c5 c1e3 d8f6 c2c3 g8e7 f1c4 e8g8 e1g1",
+      "checkpoints": {
+        "4": "3.d4 abre o centro imediatamente e cobra precisão na resposta.",
+        "8": "5.Be3 defende o cavalo de d4 e mantém pressão direta sobre o bispo de c5.",
+        "14": "8.O-O completa o desenvolvimento com vantagem de espaço central."
+      }
+    }
+  },
+  {
+    "slug": "french_chain_d4_e5",
+    "name": "Cadeia da Francesa (d4–e5 vs d5–e6–c5)",
+    "tabiya_fen": "r1b1kbnr/pp3ppp/1qn1p3/2ppP3/3P4/2P2N2/PP3PPP/RNBQKB1R w KQkq - 3 6",
+    "pawn_skeleton_summary": "A cadeia branca d4–e5 conquista espaço na ala do rei e tira a casa f6 do cavalo preto. Em troca, d4 vira alvo permanente das pretas com ...c5, ...Nc6, ...Qb6 e ...Nge7–f5, enquanto o bispo de c8 luta para sair da prisão.",
+    "semantic_arrows": [
+      {
+        "orig": "c5",
+        "dest": "d4",
+        "kind": "opp",
+        "label": "Ataque sistemático à base da cadeia"
+      },
+      {
+        "orig": "b6",
+        "dest": "b2",
+        "kind": "err",
+        "label": "Tensão sobre b2 — impede desenvolver Bc1 cedo"
+      },
+      {
+        "orig": "a2",
+        "dest": "a3",
+        "kind": "best",
+        "label": "Profilaxia contra ...Bb4+ preparando b4"
+      },
+      {
+        "orig": "h2",
+        "dest": "h4",
+        "kind": "plan",
+        "label": "Plano de ataque na ala do rei com espaço"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f1",
+        "dest": "d3",
+        "kind": "plan",
+        "label": "Bispo dos sonhos apontando para h7"
+      },
+      {
+        "orig": "e7",
+        "dest": "f5",
+        "kind": "opp",
+        "label": "Rota clássica do cavalo preto atacando d4"
+      },
+      {
+        "orig": "c8",
+        "dest": "d7",
+        "kind": "opp",
+        "label": "Busca ...Bb5 para trocar o bispo mau"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d4",
+        "kind": "weak",
+        "label": "Base da cadeia branca — segurar com c3, Nf3 e Be2"
+      },
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Cunha de espaço que dita o plano de ataque"
+      },
+      {
+        "square": "f5",
+        "kind": "target",
+        "label": "Casa ideal do cavalo preto contra d4"
+      }
+    ],
+    "piece_placement_map": [
+      "Brancas: c3 e Nf3 sustentam d4; a3 ou Be2 estabilizam antes de desenvolver o bispo de c1.",
+      "Pretas: ...Qb6 e ...Nge7–f5 pressionam d4; ...Bd7–b5 tenta trocar o bispo mau de c8.",
+      "Cuidado com ...f6: ruptura secundária que ataca a ponta e5 da cadeia branca."
+    ],
+    "good_trades_white": [
+      "Preservar o bispo de casas claras (Bd3/Be2) — ele é superior ao bispo preso de c8.",
+      "Trocar o bispo de casas escuras quando isso facilitar controle de d4."
+    ],
+    "bad_trades_white": [
+      "Trocar o bispo de casas claras (Bd3) pelo bispo mau de c8 (...Ba6/...Bb5) sem ganho concreto.",
+      "Ceder dxc5 cedo entregando o centro d5/e5."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo mau de c8 (via ...Bd7–b5 ou ...Ba6) pelo bispo bom das brancas.",
+      "Trocar o cavalo de f3 para reduzir defensores de d4 e h7."
+    ],
+    "bad_trades_black": [
+      "Abrir o centro com o rei ainda em e8 e as peças da ala do rei dormindo."
+    ],
+    "middlegame_plans_white": [
+      "Defender d4 e b2 com calma (a3, Be2, O-O) antes de sair para o ataque.",
+      "Atacar na ala do rei aproveitando o espaço de e5 (h4, Bd3, Qg4 ou Ng5).",
+      "Contra ...f6, avaliar exf6 gxf6 ou manter tensão conforme a segurança de d4."
+    ],
+    "middlegame_plans_black": [
+      "Somar pressão em d4 com ...c5, ...Nc6, ...Qb6, ...Nge7–f5.",
+      "Romper com ...f6 no momento certo para demolir a ponta e5.",
+      "Ativar ou trocar o bispo mau de c8 antes do final."
+    ],
+    "endgame_outlook": "A vantagem de espaço branca ajuda no meio-jogo, mas finais puros podem favorecer as pretas se o peão de d4 cair ou se o bispo mau de c8 for trocado.",
+    "typical_traps": [
+      "Jogar Be3 cedo de brancas permitindo ...Qb6 atacando b2 e d4 simultaneamente.",
+      "Cair na armadilha de Milner-Barry se não defender d4 antes de pegar peões.",
+      "Sofrer o Presente Grego (Bxh7+) ao rocar curto de pretas sem ...Nf5/...f5 cobrindo h7."
+    ],
+    "mini_model_game": {
+      "title": "Neutralizando ...Qb6 com 6.a3 e consolidando a cadeia",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 e7e6 d2d4 d7d5 e4e5 c7c5 c2c3 b8c6 g1f3 d8b6 a2a3 c5c4 b1d2 c8d7 f1e2 g8e7 e1g1",
+      "checkpoints": {
+        "9": "5...Qb6 é a pergunta crítica da Francesa: ataca d4 e vigia b2 ao mesmo tempo.",
+        "10": "6.a3! impede ...Bb4+ e ameaça b4 expulsando a dama e trancando a ala da dama.",
+        "16": "9.O-O estabiliza o rei; agora as brancas preparam b3 ou plano de ataque na ala do rei."
+      }
+    }
+  },
+  {
+    "slug": "caro_kann_structure",
+    "name": "Estrutura Caro-Kann (Avanço & Clássica)",
+    "tabiya_fen": "rn1qkbnr/pp3ppp/4p3/2ppPb2/3P4/5N2/PPP1BPPP/RNBQK2R w KQkq - 0 6",
+    "pawn_skeleton_summary": "Parecida com a Francesa, mas com uma diferença decisiva: o bispo de casas claras preto sai para f5/g4 ANTES de ...e6. Em compensação, as pretas gastam um tempo jogando ...c6 e depois ...c5.",
+    "semantic_arrows": [
+      {
+        "orig": "c5",
+        "dest": "d4",
+        "kind": "opp",
+        "label": "Ruptura temática atacando d4"
+      },
+      {
+        "orig": "f5",
+        "dest": "e4",
+        "kind": "plan",
+        "label": "Bispo livre controla a diagonal principal"
+      },
+      {
+        "orig": "e5",
+        "dest": "f6",
+        "kind": "best",
+        "label": "Espaço branco sufocando a ala do rei"
+      },
+      {
+        "orig": "c2",
+        "dest": "c4",
+        "kind": "plan",
+        "label": "Ruptura branca para punir o tempo de ...c5"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "g8",
+        "dest": "e7",
+        "kind": "opp",
+        "label": "Cavalo evita e5/g5 e mira c6 ou f5"
+      },
+      {
+        "orig": "f1",
+        "dest": "e2",
+        "kind": "best",
+        "label": "Desenvolvimento sólido (Short System)"
+      },
+      {
+        "orig": "b1",
+        "dest": "d2",
+        "kind": "plan",
+        "label": "Apoia c3/Nb3 mantendo controle central"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Cunha de espaço das brancas"
+      },
+      {
+        "square": "d4",
+        "kind": "target",
+        "label": "Alvo de ...c5 e ...Nc6"
+      },
+      {
+        "square": "f5",
+        "kind": "strong",
+        "label": "Casa nobre do bispo de c8 fora da cadeia"
+      }
+    ],
+    "piece_placement_map": [
+      "Pretas: Bf5 fora da cadeia, depois ...e6, ...c5, ...Nc6 e ...Nge7 (ou ...Ne7–g6).",
+      "Brancas: sistema Short (Nf3, Be2, O-O, Be3/c3) consolida o centro com baixo risco.",
+      "Alternativa agressiva branca: h4–h5 caçando o bispo de f5."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo ativo de f5 (ex.: via Bd3) quando deixa f6/e6 expostos.",
+      "Entrar em posições onde o peão de c6–c5 cede d4 ou e5."
+    ],
+    "bad_trades_white": [
+      "Trocar todas as peças menores sem vantagem concreta: finais de Caro-Kann costumam ser ótimos para as pretas."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo de casas claras de f5 pelo bispo bom das brancas (Bd3).",
+      "Trocar damas cedo para brilhar nos finais estruturais."
+    ],
+    "bad_trades_black": [
+      "Prender o bispo de f5 deixando-o exposto a h4–h5 e g4 sem casa de fuga."
+    ],
+    "middlegame_plans_white": [
+      "Consolidar espaço com Be2, O-O e Be3/c3 antes de lançar c4 ou f4–f5.",
+      "Aproveitar a vantagem de desenvolvimento enquanto as pretas gastam tempo em ...c5.",
+      "Pressionar o bispo em f5 quando ele ficar sem ...h6/...h5 de escape."
+    ],
+    "middlegame_plans_black": [
+      "Atacar d4 com ...c5 e ...Nc6 sem abrir demais o centro.",
+      "Desenvolver ...Ne7–c6/f5 e rocar com calma.",
+      "Simplificar peças rumo a um final onde a estrutura preta não tem fraquezas."
+    ],
+    "endgame_outlook": "Uma das melhores defesas para finais: poucas ilhas de peões, sem bispo mau e ótimo controle de casas claras.",
+    "typical_traps": [
+      "Deixar o bispo de f5 ser aprisionado por h4–g4 quando esqueceu de criar fuga com ...h6 ou ...h5.",
+      "Jogar ...c5 cedo demais perdendo o peão de c5 para dxc5 sem compensação.",
+      "Ignorar o salto de cavalo Nd6+ após ...dxe4 ou falhas nas casas escuras."
+    ],
+    "mini_model_game": {
+      "title": "O duelo do bispo fora da cadeia: 3...Bf5 e ruptura ...c5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 c7c6 d2d4 d7d5 e4e5 c8f5 g1f3 e7e6 f1e2 c6c5 c1e3 c5d4 f3d4 g8e7 e1g1 b8c6 f2f4",
+      "checkpoints": {
+        "5": "3...Bf5! é a alma da Caro-Kann: desenvolve o bispo de c8 fora da cadeia antes de ...e6.",
+        "9": "5...c5! ataca a base d4 da cadeia branca com estrutura sã e bispo já ativo.",
+        "12": "7.Nxd4 centraliza o cavalo ganhando tempo sobre o bispo em f5."
+      }
+    }
+  },
+  {
+    "slug": "scandinavian_structure",
+    "name": "Estrutura Escandinava (c6–e6 vs centro e tempo sobre a dama)",
+    "tabiya_fen": "rnb1kb1r/pp2pppp/2p2n2/q7/2BP4/2N2N2/PPP2PPP/R1BQK2R b KQkq - 1 6",
+    "pawn_skeleton_summary": "A troca 1...d5 2.exd5 limpa o centro logo cedo. As brancas ficam com peão central em d4 e desenvolvimento à frente (tempos sobre a dama preta), enquanto as pretas buscam um forte baluarte tipo Caro-Kann com ...c6, ...Bf5 e ...e6.",
+    "semantic_arrows": [
+      {
+        "orig": "c1",
+        "dest": "d2",
+        "kind": "best",
+        "label": "Prepara descoberto tático sobre a dama em a5"
+      },
+      {
+        "orig": "c3",
+        "dest": "d5",
+        "kind": "plan",
+        "label": "Ideia tática típica se o bispo preto sair descuidado"
+      },
+      {
+        "orig": "c4",
+        "dest": "f7",
+        "kind": "best",
+        "label": "Mira f7 aproveitando a liderança no desenvolvimento"
+      },
+      {
+        "orig": "c7",
+        "dest": "c6",
+        "kind": "opp",
+        "label": "Apoia o recuo ...Qc7 e tranca d5"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f3",
+        "dest": "e5",
+        "kind": "plan",
+        "label": "Posto ativo pressionando f7 e c6"
+      },
+      {
+        "orig": "a5",
+        "dest": "c7",
+        "kind": "opp",
+        "label": "Recuo seguro da dama quando pressionada"
+      },
+      {
+        "orig": "f1",
+        "dest": "c4",
+        "kind": "best",
+        "label": "Desenvolvimento natural com iniciativa"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Posto ideal para cavalo branco"
+      },
+      {
+        "square": "a5",
+        "kind": "target",
+        "label": "Alvo indireto de Bd2 e b4"
+      },
+      {
+        "square": "f7",
+        "kind": "weak",
+        "label": "Vulnerável se as pretas demorarem a rocar"
+      }
+    ],
+    "piece_placement_map": [
+      "Brancas: Nc3, d4, Nf3, Bc4/Be2, Bd2 e O-O — desenvolvimento limpo ganhando tempos.",
+      "Pretas: ...c6 e ...e6 montam fortaleza; ...Bf5/...Bg4 antes de ...e6; dama recua para c7.",
+      "Fique atento à diagonal a5–e1 e à coluna e aberta."
+    ],
+    "good_trades_white": [
+      "Manter peças no tabuleiro enquanto estiver à frente no desenvolvimento.",
+      "Trocar o bispo de casas claras preto se isso abrir ataque a f7/e6."
+    ],
+    "bad_trades_white": [
+      "Trocar damas cedo: apaga o maior defeito da Escandinava (a exposição da dama)."
+    ],
+    "good_trades_black": [
+      "Trocar damas e um par de peças menores alivia toda a pressão de tempo."
+    ],
+    "bad_trades_black": [
+      "Abrir o centro (com ...c5 ou ...e5) antes de colocar o rei em segurança."
+    ],
+    "middlegame_plans_white": [
+      "Pressionar rapidamente com Bd2, Ne5 e torres em e1/d1 antes do roque preto.",
+      "Usar a vantagem de espaço com d4–d5 quando as peças estiverem alinhadas.",
+      "Procurar descobertos de Nc3 contra a dama em a5."
+    ],
+    "middlegame_plans_black": [
+      "Completar o esquema compacto ...c6, ...Bf5, ...e6, ...Nbd7, ...Qc7 e ...O-O.",
+      "Evitar táticas em d5 e c7 mantendo a dama protegida.",
+      "Após consolidar, buscar rupturas ...e5 ou ...c5 para igualar."
+    ],
+    "endgame_outlook": "Sem a dama exposta, a estrutura c6–e6 preta é surpreendentemente sólida; a vantagem branca depende de manter atividade e espaço.",
+    "typical_traps": [
+      "Jogar ...Bb4? contra Bd2 e sofrer Nd5! atacando dama e bispo ao mesmo tempo.",
+      "Deixar a dama em a5 quando as brancas jogam b4 ou descoberto de cavalo.",
+      "Capturar 2...Nf6 e deixar as brancas devolverem o peão por grande avanço de desenvolvimento."
+    ],
+    "mini_model_game": {
+      "title": "Cobrando a saída precoce da dama com Bd2 e tempo no centro",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 d2d4 g8f6 g1f3 c8f5 f1c4 e7e6 c1d2 f8b4 a2a3",
+      "checkpoints": {
+        "4": "3.Nc3 desenvolve ganhando tempo imediato sobre a dama exposta.",
+        "10": "6.Bc4 já mira f7 e e6 aproveitando a vantagem de desenvolvimento.",
+        "12": "7.Bd2 prepara a ameaça tática de descoberto Nd5! contra a dama em a5."
+      }
+    }
+  },
+  {
+    "slug": "queens_gambit_carlsbad",
+    "name": "Gambito da Dama / Estrutura Carlsbad (d4–c4 vs d5–e6)",
+    "tabiya_fen": "r1bq1rk1/pppnbppp/5n2/3p2B1/3P4/2NBP3/PP3PPP/R2QK1NR w KQ - 3 8",
+    "pawn_skeleton_summary": "Após cxd5 exd5, surge um desequilíbrio posicional clássico: as brancas têm maioria na ala da dama (a, b) e miram o ataque de minoria b4–b5 para enfraquecer c6/d5; as pretas têm maioria na ala do rei e buscam contra-jogo com ...Ne4 e ...f5.",
+    "semantic_arrows": [
+      {
+        "orig": "b2",
+        "dest": "b4",
+        "kind": "best",
+        "label": "Início do ataque de minoria na ala da dama"
+      },
+      {
+        "orig": "b4",
+        "dest": "b5",
+        "kind": "plan",
+        "label": "Cria peão atrasado em c6 ou isolado em d5"
+      },
+      {
+        "orig": "f6",
+        "dest": "e4",
+        "kind": "opp",
+        "label": "Posto avançado clássico das pretas"
+      },
+      {
+        "orig": "f7",
+        "dest": "f5",
+        "kind": "opp",
+        "label": "Contra-ataque na ala do rei"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "g5",
+        "dest": "f6",
+        "kind": "plan",
+        "label": "Cravada incômoda pressionando d5"
+      },
+      {
+        "orig": "a1",
+        "dest": "b1",
+        "kind": "best",
+        "label": "Torre atrás da ruptura b4–b5"
+      },
+      {
+        "orig": "d7",
+        "dest": "f8",
+        "kind": "opp",
+        "label": "Manobra defensiva sólida ...Nf8–e6/g6"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "c6",
+        "kind": "target",
+        "label": "Alvo do ataque de minoria b4–b5"
+      },
+      {
+        "square": "e4",
+        "kind": "strong",
+        "label": "Posto natural para o cavalo preto"
+      },
+      {
+        "square": "c5",
+        "kind": "strong",
+        "label": "Casa que as brancas podem invadir após b5"
+      }
+    ],
+    "piece_placement_map": [
+      "Brancas: Bd3, Qc2, Nf3, O-O, Rab1 e b4–b5.",
+      "Pretas: ...c6 sustenta d5; ...Nbd7–f8 protege h7; ...Ne4 busca atividade.",
+      "Na variante Recusada (antes de cxd5), o plano preto é ...O-O, ...h6 e ...b6/...c5."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo de casas escuras quando o cavalo preto ainda não encontrou casa boa.",
+      "Trocar damas apenas se as pretas já estiverem com peões fracos (c6/d5) no final."
+    ],
+    "bad_trades_white": [
+      "Trocar o cavalo que apoia b5 ou deixar o bispo de c8 preto ficar super ativo."
+    ],
+    "good_trades_black": [
+      "Trocar peças menores quando falta espaço para manobrar (ex.: ...Be7–f5 ou ...Ne4).",
+      "Eliminar o bispo forte de d3 das brancas."
+    ],
+    "bad_trades_black": [
+      "Trocar ...dxc4 sem preparo quando deixa o centro branco inteiro livre."
+    ],
+    "middlegame_plans_white": [
+      "Executar o ataque de minoria: Rb1, b4–b5 bxc5 e criar peão fraco em c6 ou isolado em d5.",
+      "Alternativa agressiva: empurrar f3 e e4 quando as pretas atrasam o contra-jogo.",
+      "Fixar pressão na coluna c com Rfc1 e Na4–c5."
+    ],
+    "middlegame_plans_black": [
+      "Liberar o jogo com ...c6–c5 (quando não há troca) ou contra-atacar com ...Ne4 e ...f5.",
+      "Segurar a ala da dama com ...a6/...a5 impedindo b5.",
+      "Defender h7 com ...Nf8–e6/g6."
+    ],
+    "endgame_outlook": "Se o ataque de minoria acertar c6, as brancas ganham um final técnico de livro pressionando o peão atrasado na coluna c.",
+    "typical_traps": [
+      "Na variante Tarrasch/QGD, esquecer que cxd5 seguido de Qa4+ ou Qb3 ataca d5 e b7.",
+      "Permitir b5 sem preparo, ficando com peões pendurados em a7/c6.",
+      "Em ...d5, perder a conta da cravada Bg5 em f6 levando Bxf6 e Nxd5."
+    ],
+    "mini_model_game": {
+      "title": "A clássica Carlsbad: plano de minoria b4–b5 vs defesa na ala do rei",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5 e6d5 c1g5 f8e7 e2e3 e8g8 f1d3 c7c6 d1c2 b8d7 g1f3 f8e8 e1g1 d7f8",
+      "checkpoints": {
+        "6": "4.cxd5 exd5 fixa a famosa estrutura Carlsbad: plano claríssimo para os dois lados.",
+        "14": "8.Qc2 prepara o ataque de minoria (Rb1, b4–b5) na ala da dama.",
+        "19": "10...Nf8 é a manobra defensiva clássica protegendo h7."
+      }
+    }
+  },
+  {
+    "slug": "slav_london_triangle",
+    "name": "Triângulo Sólido (Sistema Londres & Defesa Eslava)",
+    "tabiya_fen": "r1bqk2r/pp3ppp/2nbpn2/2pp4/3P4/2P1PNB1/PP1N1PPP/R2QKB1R b KQkq - 3 7",
+    "pawn_skeleton_summary": "Uma estrutura de pirâmide extremamente resiliente (d4–e3–c3 contra d5–e6–c6/c5). O bispo de casas escuras sai antes da cadeia fechar, e toda a estratégia gira em torno do controle da casa e5 (brancas) ou da ruptura ...c5/...Qb6 (pretas).",
+    "semantic_arrows": [
+      {
+        "orig": "f3",
+        "dest": "e5",
+        "kind": "best",
+        "label": "Posto avançado clássico apoiado por f4/d4"
+      },
+      {
+        "orig": "c5",
+        "dest": "d4",
+        "kind": "opp",
+        "label": "Desafio principal das pretas à pirâmide"
+      },
+      {
+        "orig": "b6",
+        "dest": "b2",
+        "kind": "opp",
+        "label": "Pressão em b2 após Bf4 sair"
+      },
+      {
+        "orig": "f4",
+        "dest": "g3",
+        "kind": "plan",
+        "label": "Recuo que aceita hxg3 abrindo a coluna h"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f1",
+        "dest": "d3",
+        "kind": "plan",
+        "label": "Bispo alinhado com h7"
+      },
+      {
+        "orig": "d2",
+        "dest": "f3",
+        "kind": "best",
+        "label": "Coordenação dupla controlando e5"
+      },
+      {
+        "orig": "c8",
+        "dest": "f5",
+        "kind": "opp",
+        "label": "Na Eslava, pretas copiam o plano fora da cadeia"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Coração estratégico do Sistema Londres"
+      },
+      {
+        "square": "b2",
+        "kind": "weak",
+        "label": "Peão deixado para trás após Bf4 — vigiar ...Qb6"
+      },
+      {
+        "square": "h7",
+        "kind": "target",
+        "label": "Alvo de Bd3 + Ne5 + coluna h"
+      }
+    ],
+    "piece_placement_map": [
+      "Londres: Bf4–g3, e3, c3, Bd3, Nbd2, Ngf3 — ordem flexível e baixíssimo risco.",
+      "Contra-Londres: ...c5, ...Nc6, ...Qb6 (ou ...Bd6 contestando o bispo de f4) criam dor de cabeça real.",
+      "Eslava: ...c6 e ...Bf5 resolvem o bispo antes de ...e6."
+    ],
+    "good_trades_white": [
+      "Aceitar ...Bxg3 hxg3: troca o bispo por coluna h aberta sem gastar tempo.",
+      "Trocar peças em e5 se recapturar com peão f ou d abrindo ataque."
+    ],
+    "bad_trades_white": [
+      "Deixar o bispo de casas claras preso ou trocar Bd3 cedo sem vantagem."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo de f4 com ...Bd6 ou ...Nh5 elimina a peça-chave do Londres.",
+      "Trocar o cavalo invasor de e5 antes que o ataque f4–Rf3–Rh3 comece."
+    ],
+    "bad_trades_black": [
+      "Capturar em g3 cedo demais quando a torre branca ainda está em h1 sem contra-jogo."
+    ],
+    "middlegame_plans_white": [
+      "Plantar Ne5, apoiar com f4 e considerar Rf3–Rh3 ou ataque direto em h7.",
+      "Se as pretas fecharem a ala do rei, preparar a ruptura e3–e4.",
+      "Usar Qb3 defendendo b2 caso as pretas joguem ...Qb6."
+    ],
+    "middlegame_plans_black": [
+      "Atacar b2 e d4 imediatamente com ...c5, ...Nc6 e ...Qb6.",
+      "Contestar o bispo com ...Bd6 ou ...Nh5 no momento oportuno.",
+      "Preparar a ruptura ...e5 depois de completar o desenvolvimento."
+    ],
+    "endgame_outlook": "Estrutura super equilibrada e sólida; quem controlar melhor as casas claras e evitar fraquezas em b2/d4 chega confortável ao final.",
+    "typical_traps": [
+      "Ignorar ...Qb6 após Bf4 e perder b2 ou d4 por falta de defesa (c3/Qb3).",
+      "No Londres, jogar Bd3 cedo contra ...c5 ...c4? perdendo o bispo ou tempos.",
+      "Na Eslava, capturar ...dxc4 sem saber segurar o peão ou devolver por atividade."
+    ],
+    "mini_model_game": {
+      "title": "O segredo do Londres: pirâmide d4–e3–c3, Bg3 e salto Ne5",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 c2c3 b8c6 b1d2 e7e6 g1f3 f8d6 f4g3 e8g8 f1d3 b7b6 f3e5",
+      "checkpoints": {
+        "4": "3.e3 fecha a pirâmide sólida depois de já ter colocado o bispo de c1 fora da cadeia em f4.",
+        "12": "7.Bg3! recua com elegância: se ...Bxg3, 8.hxg3! abre a coluna h para a torre.",
+        "16": "9.Ne5 instala o cavalo no posto nobre suportado por d4 e f4."
+      }
+    }
+  },
+  {
+    "slug": "isolated_queen_pawn_alapin",
+    "name": "Peão da Dama Isolado / Alapin (d4 isolado vs bloqueio d5)",
+    "tabiya_fen": "r1bqkb1r/pp2pppp/2np4/3nP3/2BP4/5N2/PP3PPP/RNBQK2R b KQkq - 1 7",
+    "pawn_skeleton_summary": "A batalha gira em torno do centro aberto e muitas vezes do Peão da Dama Isolado (d4): quem TEM o peão ganha espaço, colunas abertas e ataque; quem joga CONTRA o peão quer bloquear d5, trocar peças e colher o fruto no final.",
+    "semantic_arrows": [
+      {
+        "orig": "d5",
+        "dest": "d4",
+        "kind": "opp",
+        "label": "Bloqueio clássico e pressão frontal sobre d4"
+      },
+      {
+        "orig": "d4",
+        "dest": "d5",
+        "kind": "best",
+        "label": "Ruptura central dinâmica para liberar o peão isolado"
+      },
+      {
+        "orig": "f3",
+        "dest": "e5",
+        "kind": "plan",
+        "label": "Posto avançado criado pelo peão em d4"
+      },
+      {
+        "orig": "d6",
+        "dest": "e5",
+        "kind": "opp",
+        "label": "Desmonte da ponta avançada branca"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f1",
+        "dest": "c4",
+        "kind": "best",
+        "label": "Ataque imediato sobre d5 e f7"
+      },
+      {
+        "orig": "b1",
+        "dest": "c3",
+        "kind": "plan",
+        "label": "Pressiona d5 apoiando a ruptura d4–d5"
+      },
+      {
+        "orig": "c8",
+        "dest": "g4",
+        "kind": "opp",
+        "label": "Cravada clássica contra o defensor de d4"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d4",
+        "kind": "weak",
+        "label": "Peão isolado — alvo no final, motor de espaço no meio-jogo"
+      },
+      {
+        "square": "d5",
+        "kind": "strong",
+        "label": "Posto perfeito de bloqueio para um cavalo preto"
+      },
+      {
+        "square": "e5",
+        "kind": "strong",
+        "label": "Casa nobre para ataque branco"
+      }
+    ],
+    "piece_placement_map": [
+      "Com o peão d4 (Alapin/IQP): evite trocas, ative torres nas colunas c e e, mire f7/e5.",
+      "Contra o peão d4: plante um cavalo em d5, troque peças menores e damas, pressione d4.",
+      "No Alapin contra 2...Nf6: 3.e5 Nd5 4.d4 cxd4 5.Nf3 Nc6 6.Bc4 mantém iniciativa."
+    ],
+    "good_trades_white": [
+      "Preservar o máximo de peças no meio-jogo para transformar o espaço em ataque direto."
+    ],
+    "bad_trades_white": [
+      "Trocar damas e 2+ peças menores: o peão d4 deixa de ser motor e vira alvo morto no final."
+    ],
+    "good_trades_black": [
+      "Trocar damas e peças menores! Cada peça trocada deixa o peão d4 mais vulnerável.",
+      "Eliminar o bispo de casas claras que ataca f7."
+    ],
+    "bad_trades_black": [
+      "Deixar o cavalo sair de d5 sem manter controle da ruptura d4–d5."
+    ],
+    "middlegame_plans_white": [
+      "Colocar torres nas colunas semiabertas (e1/c1) e cavalo em e5.",
+      "Preparar o avanço libertador d4–d5 para abrir linhas contra o rei preto.",
+      "Manter peças ativas evitando simplificações prematuras."
+    ],
+    "middlegame_plans_black": [
+      "Atacar e5 imediatamente com ...d6 e fixar o bloqueio com cavalo em d5.",
+      "Trocar peças rumo a um final onde d4 precisa ser defendido passivamente.",
+      "Evitar táticas sobre f7 e a diagonal c4–f7."
+    ],
+    "endgame_outlook": "Regra de ouro dos livros: o lado COM o peão isolado teme o final; o lado CONTRA o peão isolado vive para chegar nele.",
+    "typical_traps": [
+      "No Alapin, capturar 3...dxe5? deixando o cavalo de d5 solto ou o rei no centro.",
+      "Deixar ...Qa5+ no Alapin ganhando o peão de e5 ou c3 se perder a ordem dos lances.",
+      "Jogar ...Bg4 em momento errado levando Bxf7+ seguido de Ne5+."
+    ],
+    "mini_model_game": {
+      "title": "Dinâmica contra o Alapin: ...Nf6, ...Cd5 e pressão em e5/d4",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "e2e4 c7c5 c2c3 g8f6 e4e5 f6d5 d2d4 c5d4 c3d4 d7d6 g1f3 b8c6 f1c4 d5b6 c4b5 d6e5 f3e5 c8d7",
+      "checkpoints": {
+        "2": "2.c3 prepara d4 ideal — mas contra 2...Nf6 é preciso precisão para não perder o centro.",
+        "12": "7.Bc4 desenvolve atacando o cavalo centralizado de d5.",
+        "16": "9.Nxe5 recupera espaço aproveitando a cravada sobre c6."
+      }
+    }
+  },
+  {
+    "slug": "kings_indian_flank_fianchetto",
+    "name": "Fianchetto & Centro Hipermoderno (Índia do Rei / Pirc / Inglesa / Réti)",
+    "tabiya_fen": "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQK2R w KQ - 0 7",
+    "pawn_skeleton_summary": "A estratégia hipermoderna cede espaço central no início para controlar o centro à distância com o bispo em g7/g2 e contra-atacar mais tarde com ...e5/...c5/...d5. Quando o centro fecha (d5–e4 vs d6–e5), cada lado corre em uma ala oposta.",
+    "semantic_arrows": [
+      {
+        "orig": "f7",
+        "dest": "f5",
+        "kind": "opp",
+        "label": "Ataque temático preto na ala do rei"
+      },
+      {
+        "orig": "c4",
+        "dest": "c5",
+        "kind": "best",
+        "label": "Ataque temático branco na ala da dama"
+      },
+      {
+        "orig": "g7",
+        "dest": "d4",
+        "kind": "plan",
+        "label": "Grande diagonal que governa o centro"
+      },
+      {
+        "orig": "e4",
+        "dest": "e5",
+        "kind": "opp",
+        "label": "Ruptura central quando a ala da dama não fecha"
+      }
+    ],
+    "piece_arrows": [
+      {
+        "orig": "f3",
+        "dest": "e1",
+        "kind": "plan",
+        "label": "Ne1–d3 sustenta c5 e segura f2/g4"
+      },
+      {
+        "orig": "f6",
+        "dest": "d7",
+        "kind": "opp",
+        "label": "Abre o peão f7 para ...f5"
+      },
+      {
+        "orig": "c1",
+        "dest": "e3",
+        "kind": "best",
+        "label": "Reforça d4 e controla f4"
+      }
+    ],
+    "key_squares": [
+      {
+        "square": "d4",
+        "kind": "strong",
+        "label": "Casa central disputada pela grande diagonal"
+      },
+      {
+        "square": "c5",
+        "kind": "target",
+        "label": "Ponto de ruptura branca na ala da dama"
+      },
+      {
+        "square": "f4",
+        "kind": "target",
+        "label": "Avanço que fecha o ataque preto rumo a g5–g4"
+      }
+    ],
+    "piece_placement_map": [
+      "Bispo de fianchetto (g7/g2) é a joia do sistema — proteja-o contra trocas Bh6/Bh3.",
+      "Na Inglesa/Réti de brancas: você joga uma Siciliana/Índia do Rei com um tempo a mais!",
+      "No centro fechado da Índia do Rei: ...Nc6–e7, ...Nd7 e ...f5; brancas com Ne1–d3 e c4–c5."
+    ],
+    "good_trades_white": [
+      "Trocar o bispo de fianchetto preto (Bh6/Be3–h6) deixa o rei preto cheio de buracos escuros.",
+      "Trocar peças defensoras da ala da dama quando c5 já abriu linhas."
+    ],
+    "bad_trades_white": [
+      "Trocar o bispo de g2 na Inglesa/Réti sem compensação posicional."
+    ],
+    "good_trades_black": [
+      "Trocar o bispo bom das brancas (geralmente o de casas escuras) ou aliviar espaço na ala da dama."
+    ],
+    "bad_trades_black": [
+      "Perder o bispo de g7 (a peça alma da defesa) sem contra-ataque imediato."
+    ],
+    "middlegame_plans_white": [
+      "No centro fechado: expandir rápido na ala da dama com b4, c5 e invasão na coluna c.",
+      "Na Inglesa/Réti: controlar d5 com Nc3 e Bg2, preparando d4 ou b4–b5 conforme a resposta.",
+      "Manobrar Ne1–d3 para travar o contra-jogo e impulsionar c5."
+    ],
+    "middlegame_plans_black": [
+      "Contra-atacar com ...e5 (ou ...c5) sem deixar o adversário dominar todas as casas centrais.",
+      "Na Índia do Rei fechada: ...f5–f4, ...g5, ...Ng6–f4 e ataque direto ao rei.",
+      "Manter a grande diagonal viva para o bispo de g7."
+    ],
+    "endgame_outlook": "Se o ataque de ala não der mate, a vantagem de espaço central e os peões passados na ala da dama costumam pesar muito no final.",
+    "typical_traps": [
+      "Na Índia do Rei, esquecer ...e5 deixando as brancas esmagarem com e5 e f4.",
+      "Na Pirc/Moderna, ignorar f4–e5 e ficar sem espaço e com cavalo em h5.",
+      "Na Inglesa, permitir ...d5 sem calcular o controle central da diagonal h1–a8."
+    ],
+    "mini_model_game": {
+      "title": "A corrida clássica da Índia do Rei: c4–c5 contra ...f5–f4",
+      "start_fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "moves_uci": "d2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6 g1f3 e8g8 f1e2 e7e5 e1g1 b8c6 d4d5 c6e7 f3e1 f6d7",
+      "checkpoints": {
+        "11": "6...e5! é o coração da Índia do Rei: desafia o centro branco preparando o fechamento.",
+        "14": "8.d5 fecha o centro e inicia duas guerras separadas: ala da dama vs ala do rei.",
+        "17": "9...Nd7 prepara a famosa ruptura ...f5!"
+      }
+    }
+  }
+]

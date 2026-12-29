@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Key } from "chessground/types";
 import type { SectionLearnResponse } from "../../api/types";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
@@ -7,22 +7,43 @@ interface OpeningLearnPanelProps {
   section: SectionLearnResponse | null;
   loading: boolean;
   refreshingExplorer: boolean;
+  expandingUci: string | null;
   onRefreshExplorer: () => void;
   onStartTest: () => void;
+  onSelectSectionId: (sectionId: number) => void;
+  onExpandBranch: (startFen: string, oppMoveUci: string) => void;
+  onMarkStudied: (sectionId: number) => void;
 }
 
 export function OpeningLearnPanel({
   section,
   loading,
   refreshingExplorer,
+  expandingUci,
   onRefreshExplorer,
   onStartTest,
+  onSelectSectionId,
+  onExpandBranch,
+  onMarkStudied,
 }: OpeningLearnPanelProps) {
   const [stepIdx, setStepIdx] = useState(0);
+  const studiedSentRef = useRef<number | null>(null);
 
   useEffect(() => {
     setStepIdx(0);
   }, [section?.section_id]);
+
+  useEffect(() => {
+    if (!section || section.steps.length === 0) return;
+    if (
+      stepIdx === section.steps.length - 1 &&
+      studiedSentRef.current !== section.section_id &&
+      (section.mastery_state ?? "unseen") === "unseen"
+    ) {
+      studiedSentRef.current = section.section_id;
+      onMarkStudied(section.section_id);
+    }
+  }, [stepIdx, section, onMarkStudied]);
 
   useEffect(() => {
     if (!section || section.steps.length === 0) return undefined;
@@ -64,7 +85,7 @@ export function OpeningLearnPanel({
     <div>
       <p className="panel-intro">
         <strong>
-          Seção {section.order_index + 1} · {section.title}.
+          Capítulo {section.order_index + 1} · {section.title}.
         </strong>{" "}
         {section.objective}
       </p>
@@ -134,20 +155,59 @@ export function OpeningLearnPanel({
               {isLast ? "Testar se sei →" : "Próximo lance →"}
             </button>
             <span className="step-count">
-              Lance {safeIdx + 1} de {section.steps.length} da seção {section.order_index + 1}
+              Lance {safeIdx + 1} de {section.steps.length} · capítulo {section.order_index + 1}
             </span>
           </div>
         </div>
 
         <div className="learn-copy">
           <p className={`who${step.who === "opp" ? " opp" : ""}`}>
-            Seção {section.order_index + 1} ·{" "}
+            Capítulo {section.order_index + 1} ·{" "}
             {step.who === "you"
               ? `Seu lance · de ${section.side === "black" ? "pretas" : "brancas"}`
               : "Lance do oponente"}
           </p>
           <h3>{step.title}</h3>
           <p className="why">{step.why}</p>
+
+          {step.personal_stats && step.personal_stats.games_seen > 0 && (
+            <p className="personal-stats-pill">
+              Nas suas partidas: <strong>{step.personal_stats.games_seen}×</strong> nesta posição
+              {step.personal_stats.win_pct !== null ? (
+                <>
+                  {" "}
+                  · score <strong>{Math.round(step.personal_stats.win_pct)}%</strong>
+                </>
+              ) : null}
+              {step.personal_stats.top_played_san ? (
+                <>
+                  {" "}
+                  · mais jogado: <strong>{step.personal_stats.top_played_san}</strong> (
+                  {step.personal_stats.top_played_count}×)
+                </>
+              ) : null}
+            </p>
+          )}
+
+          {section.contrast_note && (
+            <div className="contrast-card">
+              <p className="contrast-kicker">Regra de decisão (contraste)</p>
+              <div className="contrast-grid">
+                <div className="contrast-col good">
+                  <span className="c-trigger">Gatilho: {section.contrast_note.trigger_san}</span>
+                  <strong>{section.contrast_note.your_reply_san}</strong>
+                  <p>{section.contrast_note.your_reply_why}</p>
+                </div>
+                <div className="contrast-col alt">
+                  <span className="c-trigger">
+                    Se jogar: {section.contrast_note.alternative_trigger_san}
+                  </span>
+                  <strong>{section.contrast_note.alternative_reply_san}</strong>
+                  <p>{section.contrast_note.alternative_why}</p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="replies">
             <div className="replies-head">
@@ -178,6 +238,25 @@ export function OpeningLearnPanel({
                       <i style={{ width: `${Math.min(100, rep.freq_pct)}%` }} />
                     </span>
                     <span className="pct">{Math.round(rep.freq_pct)}%</span>
+                    {!rep.is_main_line && rep.target_section_id ? (
+                      <button
+                        type="button"
+                        className="reply-action-btn"
+                        title={rep.target_section_title ?? undefined}
+                        onClick={() => onSelectSectionId(rep.target_section_id!)}
+                      >
+                        Ver variante →
+                      </button>
+                    ) : !rep.is_main_line && step.who === "you" ? (
+                      <button
+                        type="button"
+                        className="reply-action-btn expand"
+                        disabled={expandingUci === rep.uci}
+                        onClick={() => onExpandBranch(step.fen_after, rep.uci)}
+                      >
+                        {expandingUci === rep.uci ? "Criando…" : "+ Expandir"}
+                      </button>
+                    ) : null}
                   </div>
                 ))}
                 <p className="freq-note">
@@ -198,10 +277,9 @@ export function OpeningLearnPanel({
 
           <div className="test-cta">
             <p>
-              Terminou a seção {section.order_index + 1}? Prove no tabuleiro: o app joga as
-              respostas do oponente e você acerta os{" "}
+              Pronto para provar no tabuleiro? O app joga as respostas do oponente e você acerta os{" "}
               <strong>{section.total_user_moves} lance(s) seu(s)</strong> da linha. Passa com{" "}
-              {section.pass_threshold} — e a próxima seção destrava.
+              {section.pass_threshold}.
             </p>
             <button type="button" className="btn" onClick={onStartTest}>
               Testar se sei

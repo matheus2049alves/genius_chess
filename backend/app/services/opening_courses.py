@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+import random
+import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -19,13 +21,19 @@ from app.services.crushing_lines import (
     list_crushing_lines,
     load_crushing_position_keys,
 )
-from app.services.engine import compute_win_pct_loss
+from app.services.engine import ChessEngine, compute_cp_loss, compute_win_pct_loss
 from app.services.lichess_explorer import (
     LichessExplorerClient,
     rating_band_for_elo,
     speeds_for_time_class,
 )
 from app.services.move_explainer import explain_drill_position
+from app.services.opening_explainer import explain_opening_step
+from app.services.opening_structures import (
+    OpeningStrategicDossier,
+    get_opening_strategic_dossier,
+    resolve_structure_slug,
+)
 from app.services.opening_systems import (
     PlayerSystemStat,
     aggregate_player_systems,
@@ -40,16 +48,37 @@ from app.services.recommender import (
     MIN_FULL_SAMPLE,
     MIN_SMALL_SAMPLE,
 )
+from app.services.repertoire_coverage import (
+    OpeningCoverageReport,
+    StepPersonalStats,
+    compute_hub_coverage_summaries,
+    compute_opening_coverage,
+    compute_section_step_personal_stats,
+)
 from app.services.srs_service import compute_sm2_next
 from app.services.weakness_report import (
     DEFAULT_TIME_CLASSES,
+    fetch_player_ratings,
     lookup_refutations_batch,
+    resolve_elo_for_time_classes,
     to_user_pov,
 )
 
 TRAILS_CATALOG_PATH = Path(__file__).resolve().parents[1] / "data" / "opening_trails_catalog.json"
 PASS_RATIO = 0.8
 AUTO_OPENING_MIN_GAMES = 5
+CURRENT_CATALOG_VERSION = 2
+_LEGACY_FALLBACK_TITLES = frozenset({"Fundamentos", "Linha principal completa", "Consolidação"})
+
+
+@dataclass(frozen=True)
+class ContrastNote:
+    trigger_san: str
+    your_reply_san: str
+    your_reply_why: str
+    alternative_trigger_san: str
+    alternative_reply_san: str
+    alternative_why: str
 
 
 @dataclass(frozen=True)
@@ -60,6 +89,12 @@ class TrailSectionSeed:
     start_fen: str
     moves_uci: list[str]
     step_notes: dict[str, dict[str, str]] = field(default_factory=dict)
+    layer: str = "trunk"
+    critical_ply_offset: int = 0
+    contrast_note: dict[str, str] = field(default_factory=dict)
+    branch_fen_key: str | None = None
+    branch_trigger_uci: str | None = None
+    chapter_source: str = "curated"
 
 
 @dataclass(frozen=True)
@@ -75,6 +110,7 @@ class OpeningCourseTemplate:
     short_description: str
     fit_description: str
     sections: list[TrailSectionSeed]
+    structure_slug: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +154,8 @@ class RepertoireOpeningCard:
     progress_label: str
     is_focus: bool
     source: str
+    coverage_pct: float | None = None
+    covered_games: int = 0
 
 
 @dataclass(frozen=True)
@@ -145,6 +183,11 @@ class TrailSectionSummary:
     needs_relearn: bool
     repeated_missed_san: list[str]
     last_tested_at: str | None
+    layer: str = "trunk"
+    mastery_state: str = "unseen"
+    is_recommended_next: bool = False
+    critical_ply_offset: int = 0
+    chapter_source: str = "curated"
 
 
 @dataclass(frozen=True)
@@ -195,6 +238,10 @@ class OpeningDetailResult:
     trail: list[TrailSectionSummary]
     golpes: list[CrushingLineItem]
     my_errors: list[OpeningErrorItem]
+    rating_band: str | None = None
+    user_elo: int | None = None
+    strategic_dossier: OpeningStrategicDossier | None = None
+    coverage: OpeningCoverageReport | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +252,8 @@ class LikelyReplyItem:
     total_games: int
     is_main_line: bool
     note: str
+    target_section_id: int | None = None
+    target_section_title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -223,6 +272,47 @@ class SectionStepItem:
     why: str
     likely_replies: list[LikelyReplyItem]
     test_options_san: list[str]
+    personal_stats: StepPersonalStats | None = None
+    conceptual_hint: str = ""
+
+
+@dataclass(frozen=True)
+class SectionMoveCheckResult:
+    exact_match: bool
+    accepted_as_alternative: bool
+    is_error: bool
+    played_uci: str
+    played_san: str
+    expected_uci: str
+    expected_san: str
+    cp_loss: int | None
+    win_pct_loss: float | None
+    feedback: str
+
+
+@dataclass(frozen=True)
+class MixedBranchPrompt:
+    section_id: int
+    section_title: str
+    layer: str
+    line_prefix_san: str | None
+    trigger_fen_before: str
+    trigger_move_uci: str | None
+    trigger_move_san: str | None
+    prompt_fen: str
+    expected_moves_uci: list[str]
+    expected_moves_san: list[str]
+    expected_whys: list[str]
+    conceptual_hint: str
+
+
+@dataclass(frozen=True)
+class MixedBranchTestData:
+    opening_id: int
+    opening_name: str
+    side: Literal["white", "black"]
+    total_prompts: int
+    prompts: list[MixedBranchPrompt]
 
 
 @dataclass(frozen=True)
@@ -244,6 +334,9 @@ class SectionLearnData:
     next_section_id: int | None
     next_section_title: str | None
     rating_band: str | None
+    layer: str = "trunk"
+    mastery_state: str = "unseen"
+    contrast_note: ContrastNote | None = None
 
 
 @dataclass(frozen=True)
@@ -390,6 +483,16 @@ def load_trails_catalog() -> dict[tuple[str, str], OpeningCourseTemplate]:
                             }
                             for k, v in (sec.get("step_notes") or {}).items()
                         },
+                        layer=str(sec.get("layer") or "trunk"),
+                        critical_ply_offset=int(sec.get("critical_ply_offset") or 0),
+                        contrast_note=dict(sec.get("contrast_note") or {}),
+                        branch_fen_key=str(sec["branch_fen_key"]) if sec.get("branch_fen_key") else None,
+                        branch_trigger_uci=(
+                            str(sec["branch_trigger_uci"]).lower()
+                            if sec.get("branch_trigger_uci")
+                            else None
+                        ),
+                        chapter_source=str(sec.get("chapter_source") or "curated"),
                     )
                 )
         else:
@@ -407,6 +510,9 @@ def load_trails_catalog() -> dict[tuple[str, str], OpeningCourseTemplate]:
             short_description=short_desc,
             fit_description=fit_desc,
             sections=sections,
+            structure_slug=(
+                str(entry["structure_slug"]) if entry.get("structure_slug") else None
+            ),
         )
     return catalog
 
@@ -423,6 +529,306 @@ def _compute_progress(statuses: Sequence[str]) -> tuple[int, int, int, str]:
     if pct == 0 and current_idx == 0:
         pct = round((1 / total) * 100 * 0.5)
     return completed, total, pct, f"Seção {min(current_idx + 1, total)} de {total} · {pct}%"
+
+
+async def _insert_trail_section(
+    db: Any,
+    opening_id: int,
+    order_index: int,
+    sec: TrailSectionSeed,
+    side: Literal["white", "black"],
+    now_iso: str,
+    *,
+    status: str = "unlocked",
+    mastery_state: str = "unseen",
+) -> int:
+    total_u = _count_user_moves(sec.start_fen, sec.moves_uci, side)
+    cur = await db.execute(
+        """
+        INSERT INTO opening_trail_sections (
+            opening_id, order_index, title, short_title, objective,
+            start_fen, moves_uci_json, step_notes_json, status,
+            layer, branch_fen_key, branch_trigger_uci, contrast_note_json,
+            mastery_state, critical_ply_offset, chapter_source,
+            total_user_moves, unlocked_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            opening_id,
+            order_index,
+            sec.title,
+            sec.short_title,
+            sec.objective,
+            sec.start_fen,
+            json.dumps(sec.moves_uci),
+            json.dumps(sec.step_notes, ensure_ascii=False),
+            status,
+            sec.layer,
+            sec.branch_fen_key,
+            sec.branch_trigger_uci,
+            json.dumps(sec.contrast_note or {}, ensure_ascii=False),
+            mastery_state,
+            sec.critical_ply_offset,
+            sec.chapter_source,
+            total_u,
+            now_iso,
+        ),
+    )
+    return int(cur.lastrowid)
+
+
+async def _upgrade_opening_sections_to_v2(
+    db: Any,
+    opening_id: int,
+    side: Literal["white", "black"],
+    slug: str,
+) -> bool:
+    catalog = load_trails_catalog()
+    tmpl = catalog.get((side, slug))
+    now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    existing_rows = await (
+        await db.execute(
+            """
+            SELECT id, order_index, title, start_fen, moves_uci_json, step_notes_json,
+                   status, mastery_state, chapter_source
+            FROM opening_trail_sections
+            WHERE opening_id = ?
+            ORDER BY order_index ASC
+            """,
+            (opening_id,),
+        )
+    ).fetchall()
+
+    # Garante sempre todas as seções desbloqueadas e com structure_slug
+    sys_obj = get_system(side, slug)
+    struct_slug = (
+        tmpl.structure_slug
+        if (tmpl is not None and tmpl.structure_slug)
+        else resolve_structure_slug(side, slug, eco=(tmpl.eco if tmpl else sys_obj.canonical_eco))
+    )
+
+    if tmpl is None:
+        await db.execute(
+            """
+            UPDATE opening_trail_sections
+            SET status = 'unlocked', unlocked_at = COALESCE(unlocked_at, ?)
+            WHERE opening_id = ? AND status = 'locked'
+            """,
+            (now_iso, opening_id),
+        )
+        await db.execute(
+            """
+            UPDATE repertoire_openings
+            SET structure_slug = ?, catalog_version = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (struct_slug, CURRENT_CATALOG_VERSION, now_iso, opening_id),
+        )
+        return False
+
+    # Verifica se eram apenas as 3 seções legadas vazias do antigo _build_starter_sections
+    is_legacy_empty = (
+        len(existing_rows) == 3
+        and all(str(r["title"]) in _LEGACY_FALLBACK_TITLES for r in existing_rows)
+        and all(str(r["step_notes_json"] or "{}").strip() in {"", "{}"} for r in existing_rows)
+    )
+
+    if is_legacy_empty:
+        # Verifica se havia testes ou SRS vinculados antes de limpar
+        old_ids = [int(r["id"]) for r in existing_rows]
+        had_completed = any(str(r["status"]) == "completed" for r in existing_rows)
+        ph = ",".join("?" for _ in old_ids)
+        tests_cnt = int(
+            (
+                await (
+                    await db.execute(
+                        f"SELECT COUNT(*) FROM opening_section_tests WHERE section_id IN ({ph})",
+                        old_ids,
+                    )
+                ).fetchone()
+            )[0]
+        )
+        if tests_cnt == 0:
+            # Remove referências SRS antigas órfãs? Mantém se houver, apenas desvincula se vazio
+            await db.execute(
+                f"DELETE FROM opening_trail_sections WHERE id IN ({ph})",
+                old_ids,
+            )
+            for idx, sec in enumerate(tmpl.sections):
+                st = "completed" if (had_completed and idx == 0) else "unlocked"
+                mst = "tested" if (had_completed and idx == 0) else "unseen"
+                await _insert_trail_section(
+                    db, opening_id, idx, sec, side, now_iso, status=st, mastery_state=mst
+                )
+        else:
+            # Preserva histórico: atualiza a linha 0..N-1 in-place e insere as seções extras
+            for idx, sec in enumerate(tmpl.sections):
+                total_u = _count_user_moves(sec.start_fen, sec.moves_uci, side)
+                if idx < len(existing_rows):
+                    row = existing_rows[idx]
+                    keep_completed = str(row["status"]) == "completed"
+                    new_st = "completed" if keep_completed else "unlocked"
+                    new_mst = (
+                        str(row["mastery_state"])
+                        if str(row["mastery_state"]) != "unseen"
+                        else ("tested" if keep_completed else "unseen")
+                    )
+                    await db.execute(
+                        """
+                        UPDATE opening_trail_sections
+                        SET order_index = ?, title = ?, short_title = ?, objective = ?,
+                            start_fen = ?, moves_uci_json = ?, step_notes_json = ?,
+                            status = ?, layer = ?, branch_fen_key = ?, branch_trigger_uci = ?,
+                            contrast_note_json = ?, mastery_state = ?, critical_ply_offset = ?,
+                            chapter_source = ?, total_user_moves = ?,
+                            unlocked_at = COALESCE(unlocked_at, ?)
+                        WHERE id = ?
+                        """,
+                        (
+                            idx,
+                            sec.title,
+                            sec.short_title,
+                            sec.objective,
+                            sec.start_fen,
+                            json.dumps(sec.moves_uci),
+                            json.dumps(sec.step_notes, ensure_ascii=False),
+                            new_st,
+                            sec.layer,
+                            sec.branch_fen_key,
+                            sec.branch_trigger_uci,
+                            json.dumps(sec.contrast_note or {}, ensure_ascii=False),
+                            new_mst,
+                            sec.critical_ply_offset,
+                            sec.chapter_source,
+                            total_u,
+                            now_iso,
+                            int(row["id"]),
+                        ),
+                    )
+                else:
+                    await _insert_trail_section(
+                        db, opening_id, idx, sec, side, now_iso, status="unlocked", mastery_state="unseen"
+                    )
+    else:
+        # Preserva progresso e testes das seções existentes; atualiza metadados por moves_uci_json e insere faltantes (ex.: Bowdler/Grand Prix/Smith-Morra)
+        existing_by_key: dict[tuple[str, str], Any] = {}
+        for r in existing_rows:
+            moves_key = " ".join(json.loads(str(r["moves_uci_json"])))
+            existing_by_key[(str(r["start_fen"]), moves_key)] = r
+
+        kept_auto = [r for r in existing_rows if str(r["chapter_source"]) == "auto_builder"]
+        next_order = 0
+        # Primeiro reordena/atualiza todas as seções v2 do catálogo
+        # Evita colisão de UNIQUE(opening_id, order_index) deslocando temporariamente
+        await db.execute(
+            "UPDATE opening_trail_sections SET order_index = order_index + 1000 WHERE opening_id = ?",
+            (opening_id,),
+        )
+        for sec in tmpl.sections:
+            mkey = " ".join(sec.moves_uci)
+            match = existing_by_key.get((sec.start_fen, mkey))
+            if match is not None:
+                st = "completed" if str(match["status"]) == "completed" else "unlocked"
+                mst = (
+                    str(match["mastery_state"])
+                    if str(match["mastery_state"]) != "unseen"
+                    else ("tested" if st == "completed" else "unseen")
+                )
+                await db.execute(
+                    """
+                    UPDATE opening_trail_sections
+                    SET order_index = ?, title = ?, short_title = ?, objective = ?,
+                        step_notes_json = ?, status = ?, layer = ?,
+                        contrast_note_json = ?, mastery_state = ?, critical_ply_offset = ?,
+                        unlocked_at = COALESCE(unlocked_at, ?)
+                    WHERE id = ?
+                    """,
+                    (
+                        next_order,
+                        sec.title,
+                        sec.short_title,
+                        sec.objective,
+                        json.dumps(sec.step_notes, ensure_ascii=False),
+                        st,
+                        sec.layer,
+                        json.dumps(sec.contrast_note or {}, ensure_ascii=False),
+                        mst,
+                        sec.critical_ply_offset,
+                        now_iso,
+                        int(match["id"]),
+                    ),
+                )
+            else:
+                await _insert_trail_section(
+                    db, opening_id, next_order, sec, side, now_iso, status="unlocked", mastery_state="unseen"
+                )
+            next_order += 1
+
+        # Reposiciona seções preservadas que não estavam no template v2
+        matched_ids = {
+            int(existing_by_key[(s.start_fen, " ".join(s.moves_uci))]["id"])
+            for s in tmpl.sections
+            if (s.start_fen, " ".join(s.moves_uci)) in existing_by_key
+        }
+        for r in existing_rows:
+            rid = int(r["id"])
+            if rid in matched_ids or r in kept_auto:
+                continue
+            await db.execute(
+                """
+                UPDATE opening_trail_sections
+                SET order_index = ?, status = CASE WHEN status = 'completed' THEN 'completed' ELSE 'unlocked' END,
+                    unlocked_at = COALESCE(unlocked_at, ?)
+                WHERE id = ?
+                """,
+                (next_order, now_iso, rid),
+            )
+            next_order += 1
+        for r in kept_auto:
+            await db.execute(
+                """
+                UPDATE opening_trail_sections
+                SET order_index = ?, status = CASE WHEN status = 'completed' THEN 'completed' ELSE 'unlocked' END,
+                    unlocked_at = COALESCE(unlocked_at, ?)
+                WHERE id = ?
+                """,
+                (next_order, now_iso, int(r["id"])),
+            )
+            next_order += 1
+
+    await db.execute(
+        """
+        UPDATE repertoire_openings
+        SET structure_slug = ?, catalog_version = ?, updated_at = ?
+        WHERE id = ?
+        """,
+        (struct_slug, CURRENT_CATALOG_VERSION, now_iso, opening_id),
+    )
+    return True
+
+
+async def upgrade_all_repertoire_trails(db_path: Path) -> int:
+    """Atualiza aberturas já salvas para o catálogo v2 sem perder progresso."""
+    upgraded = 0
+    async with get_db(db_path) as db:
+        rows = await (
+            await db.execute(
+                "SELECT id, side, slug, catalog_version FROM repertoire_openings WHERE catalog_version < ?",
+                (CURRENT_CATALOG_VERSION,),
+            )
+        ).fetchall()
+        for r in rows:
+            did = await _upgrade_opening_sections_to_v2(
+                db,
+                int(r["id"]),
+                "black" if str(r["side"]) == "black" else "white",
+                str(r["slug"]),
+            )
+            if did:
+                upgraded += 1
+        await db.commit()
+    return upgraded
 
 
 async def ensure_opening_with_trail(
@@ -443,6 +849,7 @@ async def ensure_opening_with_trail(
         root_moves = tmpl.root_moves_uci
         short_desc = tmpl.short_description
         sections = tmpl.sections
+        struct_slug = tmpl.structure_slug or resolve_structure_slug(side, slug, eco=eco)
     else:
         sys_obj = get_system(side, slug)
         name = sys_obj.name
@@ -452,10 +859,11 @@ async def ensure_opening_with_trail(
         root_moves = sys_obj.default_line_uci
         short_desc = f"Linha principal e desvios mais comuns de {sys_obj.name}."
         sections = _build_starter_sections(root_moves, short_desc, name)
+        struct_slug = resolve_structure_slug(side, slug, eco=eco)
 
     existing = await (
         await db.execute(
-            "SELECT id, is_archived FROM repertoire_openings WHERE side = ? AND slug = ?",
+            "SELECT id, is_archived, catalog_version FROM repertoire_openings WHERE side = ? AND slug = ?",
             (side, slug),
         )
     ).fetchone()
@@ -466,10 +874,24 @@ async def ensure_opening_with_trail(
             """
             INSERT INTO repertoire_openings (
                 slug, side, name, eco, style, complexity, root_moves_uci,
-                short_description, source, catalog_id, is_archived
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                short_description, source, catalog_id, is_archived,
+                structure_slug, catalog_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
-            (slug, side, name, eco, style, complexity, root_moves, short_desc, source, catalog_id),
+            (
+                slug,
+                side,
+                name,
+                eco,
+                style,
+                complexity,
+                root_moves,
+                short_desc,
+                source,
+                catalog_id,
+                struct_slug,
+                CURRENT_CATALOG_VERSION,
+            ),
         )
         opening_id = int(cur.lastrowid)
     else:
@@ -483,6 +905,8 @@ async def ensure_opening_with_trail(
                 """,
                 (now_iso, opening_id),
             )
+        if int(existing["catalog_version"] or 1) < CURRENT_CATALOG_VERSION:
+            await _upgrade_opening_sections_to_v2(db, opening_id, side, slug)
 
     sec_cnt = int(
         (
@@ -496,30 +920,15 @@ async def ensure_opening_with_trail(
     )
     if sec_cnt == 0:
         for idx, sec in enumerate(sections):
-            total_u = _count_user_moves(sec.start_fen, sec.moves_uci, side)
-            status = "unlocked" if idx == 0 else "locked"
-            unlocked_at = now_iso if idx == 0 else None
-            await db.execute(
-                """
-                INSERT INTO opening_trail_sections (
-                    opening_id, order_index, title, short_title, objective,
-                    start_fen, moves_uci_json, step_notes_json, status,
-                    total_user_moves, unlocked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    opening_id,
-                    idx,
-                    sec.title,
-                    sec.short_title,
-                    sec.objective,
-                    sec.start_fen,
-                    json.dumps(sec.moves_uci),
-                    json.dumps(sec.step_notes, ensure_ascii=False),
-                    status,
-                    total_u,
-                    unlocked_at,
-                ),
+            await _insert_trail_section(
+                db,
+                opening_id,
+                idx,
+                sec,
+                side,
+                now_iso,
+                status="unlocked",
+                mastery_state="unseen",
             )
     return opening_id
 
@@ -628,6 +1037,9 @@ async def build_openings_hub(
     focus_id = int(focus_row["id"]) if focus_row is not None else None
     focus_card: FocusOpeningCard | None = None
     cards: list[RepertoireOpeningCard] = []
+    cov_map = await compute_hub_coverage_summaries(
+        db_path, period=period, side=side, time_classes=allowed_tc
+    )
 
     for row in op_rows:
         oid = int(row["id"])
@@ -642,6 +1054,7 @@ async def build_openings_hub(
         mini_fen = line_final_fen(root_tokens[:8])
         is_focus = oid == focus_id
 
+        cov_sum = cov_map.get(oid)
         card = RepertoireOpeningCard(
             id=oid,
             slug=r_slug,
@@ -661,6 +1074,8 @@ async def build_openings_hub(
             progress_label=prog_label,
             is_focus=is_focus,
             source=str(row["source"]),
+            coverage_pct=cov_sum.coverage_pct if cov_sum else None,
+            covered_games=cov_sum.covered_games if cov_sum else 0,
         )
         cards.append(card)
 
@@ -805,6 +1220,9 @@ async def get_opening_detail(
                 last_test_by_sec.setdefault(sid, tr)
 
         crushing_keys = await load_crushing_position_keys(db)
+        ratings = await fetch_player_ratings(db)
+        user_elo = resolve_elo_for_time_classes(ratings, allowed_tc)
+        rating_band = rating_band_for_elo(user_elo)
 
         # Erros do usuário nesta abertura (agrupados por fen_key, com guarda de amostra e dedup)
         tc_ph = ",".join("?" for _ in allowed_tc)
@@ -1027,7 +1445,7 @@ async def get_opening_detail(
                 short_title=str(sr["short_title"]),
                 objective=str(sr["objective"]),
                 line_san=uci_to_formatted_san(moves, str(sr["start_fen"])),
-                status=st_str,  # type: ignore[arg-type]
+                status="completed" if st_str == "completed" else "unlocked",
                 best_score=int(sr["best_score"]) if sr["best_score"] is not None else None,
                 total_user_moves=total_u,
                 pass_threshold=_pass_threshold(total_u),
@@ -1035,18 +1453,77 @@ async def get_opening_detail(
                 needs_relearn=needs_relearn,
                 repeated_missed_san=repeated_san,
                 last_tested_at=str(sr["last_tested_at"]) if sr["last_tested_at"] else None,
+                layer=str(sr["layer"] or "trunk"),
+                mastery_state=str(sr["mastery_state"] or ("tested" if st_str == "completed" else "unseen")),
+                is_recommended_next=False,
+                critical_ply_offset=int(sr["critical_ply_offset"] or 0),
+                chapter_source=str(sr["chapter_source"] or "curated"),
             )
+        )
+
+    # Marca exatamente 1 seção como recomendada agora (relearn -> trunk não concluído -> primeira não concluída)
+    rec_idx: int | None = None
+    for i, sec in enumerate(trail):
+        if sec.needs_relearn:
+            rec_idx = i
+            break
+    if rec_idx is None:
+        for i, sec in enumerate(trail):
+            if sec.layer == "trunk" and sec.status != "completed":
+                rec_idx = i
+                break
+    if rec_idx is None:
+        for i, sec in enumerate(trail):
+            if sec.status != "completed":
+                rec_idx = i
+                break
+    if rec_idx is not None:
+        rec = trail[rec_idx]
+        trail[rec_idx] = TrailSectionSummary(
+            id=rec.id,
+            order_index=rec.order_index,
+            title=rec.title,
+            short_title=rec.short_title,
+            objective=rec.objective,
+            line_san=rec.line_san,
+            status=rec.status,
+            best_score=rec.best_score,
+            total_user_moves=rec.total_user_moves,
+            pass_threshold=rec.pass_threshold,
+            attempts_count=rec.attempts_count,
+            needs_relearn=rec.needs_relearn,
+            repeated_missed_san=rec.repeated_missed_san,
+            last_tested_at=rec.last_tested_at,
+            layer=rec.layer,
+            mastery_state=rec.mastery_state,
+            is_recommended_next=True,
+            critical_ply_offset=rec.critical_ply_offset,
+            chapter_source=rec.chapter_source,
         )
 
     completed, total, pct, prog_label = _compute_progress(statuses)
     root_tokens = str(op_row["root_moves_uci"]).split()
+    eco_val = str(op_row["eco"]) if op_row["eco"] else None
+    strategic_dossier = get_opening_strategic_dossier(
+        side,
+        slug,
+        opening_name=str(op_row["name"]),
+        eco=eco_val,
+    )
+    coverage = await compute_opening_coverage(
+        db_path,
+        opening_id,
+        period=period,
+        time_classes=allowed_tc,
+        persist_summary=(period == "all"),
+    )
 
     return OpeningDetailResult(
         id=int(op_row["id"]),
         slug=slug,
         side=side,
         name=str(op_row["name"]),
-        eco=str(op_row["eco"]) if op_row["eco"] else None,
+        eco=eco_val,
         style=str(op_row["style"]),
         complexity=int(op_row["complexity"]),
         short_description=str(op_row["short_description"]),
@@ -1062,7 +1539,26 @@ async def get_opening_detail(
         trail=trail,
         golpes=golpes,
         my_errors=my_errors,
+        rating_band=rating_band,
+        user_elo=user_elo,
+        strategic_dossier=strategic_dossier,
+        coverage=coverage,
     )
+
+
+def _build_conceptual_hint(why: str, san: str, objective: str) -> str:
+    clean_san = san.replace("+", "").replace("#", "")
+    hint = why
+    if clean_san:
+        hint = re.sub(
+            rf"(?<![A-Za-z0-9]){re.escape(clean_san)}(?![A-Za-z0-9])",
+            "o lance temático",
+            hint,
+        )
+    hint = re.sub(r"\d+[.…]+o lance temático!?", "O lance temático", hint).strip()
+    if len(hint) < 16:
+        hint = objective.strip() or "Pense na casa crítica ou desenvolvimento prioritário desta variante."
+    return hint
 
 
 def _build_test_options_san(board: chess.Board, correct_move: chess.Move, seed: int) -> list[str]:
@@ -1130,13 +1626,58 @@ async def get_section_learn_data(
             )
         ).fetchone()
 
+        sibling_rows = await (
+            await db.execute(
+                """
+                SELECT id, title, start_fen, moves_uci_json, branch_fen_key, branch_trigger_uci
+                FROM opening_trail_sections
+                WHERE opening_id = ? AND id != ?
+                """,
+                (opening_id, section_id),
+            )
+        ).fetchall()
+
+        ratings = await fetch_player_ratings(db)
+
     side: Literal["white", "black"] = "black" if str(op_row["side"]) == "black" else "white"
     user_color = chess.WHITE if side == "white" else chess.BLACK
     start_fen = str(sec_row["start_fen"])
     moves_uci = [str(m) for m in json.loads(str(sec_row["moves_uci_json"]))]
     step_notes: dict[str, dict[str, str]] = json.loads(str(sec_row["step_notes_json"] or "{}"))
-    rating_band = rating_band_for_elo(1550)
-    speeds = speeds_for_time_class(time_classes[0] if time_classes else "rapid")
+    allowed_tc = [tc.strip().lower() for tc in time_classes if tc.strip()] or list(DEFAULT_TIME_CLASSES)
+    user_elo = resolve_elo_for_time_classes(ratings, allowed_tc)
+    rating_band = rating_band_for_elo(user_elo)
+    speeds = speeds_for_time_class(allowed_tc[0] if allowed_tc else "rapid")
+
+    dossier = get_opening_strategic_dossier(
+        side,
+        str(op_row["slug"]),
+        opening_name=str(op_row["name"]),
+        eco=str(op_row["eco"]) if op_row["eco"] else None,
+    )
+
+    # Indexa transições (fen_key, move_uci) -> (section_id, title) das seções irmãs
+    branch_targets: dict[tuple[str, str], tuple[int, str]] = {}
+    for sib in sibling_rows:
+        sib_id = int(sib["id"])
+        sib_title = str(sib["title"])
+        if sib["branch_fen_key"] and sib["branch_trigger_uci"]:
+            branch_targets[(str(sib["branch_fen_key"]), str(sib["branch_trigger_uci"]).lower())] = (
+                sib_id,
+                sib_title,
+            )
+        try:
+            sb = chess.Board(str(sib["start_fen"]))
+            for mu in json.loads(str(sib["moves_uci_json"])):
+                m_uci = str(mu).lower()
+                mv_obj = chess.Move.from_uci(m_uci)
+                if mv_obj not in sb.legal_moves:
+                    break
+                sfk = normalize_fen_key(sb)
+                branch_targets.setdefault((sfk, m_uci), (sib_id, sib_title))
+                sb.push(mv_obj)
+        except (ValueError, TypeError):
+            continue
 
     board = chess.Board(start_fen)
     steps: list[SectionStepItem] = []
@@ -1154,20 +1695,33 @@ async def get_section_learn_data(
         san = board.san(mv)
         from_sq = chess.square_name(mv.from_square)
         to_sq = chess.square_name(mv.to_square)
-        test_opts = _build_test_options_san(board, mv, idx) if who == "you" else []
+        test_opts: list[str] = []
+
+        note_dict = step_notes.get(str(idx)) or {}
+        if note_dict.get("title") and note_dict.get("why"):
+            title = str(note_dict["title"])
+            why = str(note_dict["why"])
+        else:
+            auto_title, auto_why = explain_opening_step(
+                board,
+                mv,
+                who=who,
+                opening_name=str(op_row["name"]),
+                side=side,
+                structure_name=dossier.structure_name,
+                section_objective=str(sec_row["objective"]),
+            )
+            title = str(note_dict.get("title") or auto_title)
+            why = str(note_dict.get("why") or auto_why)
+        hint_text = (
+            _build_conceptual_hint(why, san, str(sec_row["objective"]))
+            if who == "you"
+            else ""
+        )
 
         board.push(mv)
         fen_after = board.fen()
         after_fk = normalize_fen_key(board)
-
-        note_dict = step_notes.get(str(idx)) or {}
-        prefix_num = f"{move_number}." if who == "you" and side == "white" else f"{move_number}…"
-        title = note_dict.get("title") or f"{prefix_num}{san}"
-        why = note_dict.get("why") or (
-            f"Lance da linha principal de {op_row['name']}. Ideia da seção: {sec_row['objective']}"
-            if who == "you"
-            else "Resposta típica do oponente — reconheça o padrão para seguir o plano."
-        )
 
         likely_replies: list[LikelyReplyItem] = []
         if explorer_client is not None:
@@ -1183,6 +1737,9 @@ async def get_section_learn_data(
                 next_uci_in_line = moves_uci[idx + 1] if idx + 1 < len(moves_uci) else None
                 for opt in exp_data.moves[:4]:
                     is_main = bool(next_uci_in_line and opt.uci == next_uci_in_line)
+                    target_pair = (
+                        None if is_main else branch_targets.get((after_fk, opt.uci.lower()))
+                    )
                     likely_replies.append(
                         LikelyReplyItem(
                             uci=opt.uci,
@@ -1190,7 +1747,13 @@ async def get_section_learn_data(
                             freq_pct=opt.freq_pct,
                             total_games=opt.total,
                             is_main_line=is_main,
-                            note="linha desta seção" if is_main else "alternativa frequente",
+                            note=(
+                                "linha desta seção"
+                                if is_main
+                                else ("coberta em outra variante" if target_pair else "alternativa frequente")
+                            ),
+                            target_section_id=target_pair[0] if target_pair else None,
+                            target_section_title=target_pair[1] if target_pair else None,
                         )
                     )
 
@@ -1210,8 +1773,60 @@ async def get_section_learn_data(
                 why=why,
                 likely_replies=likely_replies,
                 test_options_san=test_opts,
+                conceptual_hint=hint_text,
             )
         )
+
+    # Anexa estatísticas pessoais do usuário em cada posição da seção
+    personal_map = await compute_section_step_personal_stats(
+        db_path,
+        opening_id,
+        [s.fen_before for s in steps],
+        time_classes=allowed_tc,
+    )
+    if personal_map:
+        enriched_steps: list[SectionStepItem] = []
+        for s in steps:
+            fk = " ".join(s.fen_before.split(" ")[:4])
+            pstat = personal_map.get(fk)
+            if pstat is not None:
+                enriched_steps.append(
+                    SectionStepItem(
+                        step_index=s.step_index,
+                        ply_in_section=s.ply_in_section,
+                        move_number=s.move_number,
+                        who=s.who,
+                        uci=s.uci,
+                        san=s.san,
+                        from_sq=s.from_sq,
+                        to_sq=s.to_sq,
+                        fen_before=s.fen_before,
+                        fen_after=s.fen_after,
+                        title=s.title,
+                        why=s.why,
+                        likely_replies=s.likely_replies,
+                        test_options_san=s.test_options_san,
+                        personal_stats=pstat,
+                        conceptual_hint=s.conceptual_hint,
+                    )
+                )
+            else:
+                enriched_steps.append(s)
+        steps = enriched_steps
+
+    raw_contrast = json.loads(str(sec_row["contrast_note_json"] or "{}"))
+    contrast_obj = (
+        ContrastNote(
+            trigger_san=str(raw_contrast["trigger_san"]),
+            your_reply_san=str(raw_contrast["your_reply_san"]),
+            your_reply_why=str(raw_contrast["your_reply_why"]),
+            alternative_trigger_san=str(raw_contrast["alternative_trigger_san"]),
+            alternative_reply_san=str(raw_contrast["alternative_reply_san"]),
+            alternative_why=str(raw_contrast["alternative_why"]),
+        )
+        if raw_contrast and raw_contrast.get("trigger_san")
+        else None
+    )
 
     total_u = int(sec_row["total_user_moves"]) or sum(1 for s in steps if s.who == "you")
     return SectionLearnData(
@@ -1223,7 +1838,7 @@ async def get_section_learn_data(
         title=str(sec_row["title"]),
         short_title=str(sec_row["short_title"]),
         objective=str(sec_row["objective"]),
-        status=str(sec_row["status"]),
+        status="completed" if str(sec_row["status"]) == "completed" else "unlocked",
         total_user_moves=total_u,
         pass_threshold=_pass_threshold(total_u),
         start_fen=start_fen,
@@ -1232,6 +1847,9 @@ async def get_section_learn_data(
         next_section_id=int(next_row["id"]) if next_row else None,
         next_section_title=str(next_row["title"]) if next_row else None,
         rating_band=rating_band,
+        layer=str(sec_row["layer"] or "trunk"),
+        mastery_state=str(sec_row["mastery_state"] or "unseen"),
+        contrast_note=contrast_obj,
     )
 
 
@@ -1255,8 +1873,6 @@ async def submit_section_test_result(
         ).fetchone()
         if sec_row is None:
             raise LookupError(f"Seção {section_id} não encontrada.")
-        if str(sec_row["status"]) == "locked":
-            raise ValueError("Esta seção ainda está bloqueada. Conclua a anterior primeiro.")
 
         effective_total = max(1, total)
         clamped_score = max(0, min(effective_total, score))
@@ -1303,10 +1919,19 @@ async def submit_section_test_result(
                     repeated_missed_san.append(label)
         needs_relearn = bool(repeated_missed_san)
 
-        # Atualiza seção e destrava próxima se aprovado
+        # Atualiza seção, domínio (mastery_state) e indica próxima variante recomendada
         old_best = int(sec_row["best_score"]) if sec_row["best_score"] is not None else -1
         new_best = max(old_best, clamped_score)
+        new_attempts = int(sec_row["attempts_count"]) + 1
         new_status = "completed" if (passed or str(sec_row["status"]) == "completed") else "unlocked"
+        prev_mastery = str(sec_row["mastery_state"] or "unseen")
+        if passed:
+            if clamped_score == effective_total or new_attempts >= 2:
+                new_mastery = "mastered"
+            else:
+                new_mastery = "mastered" if prev_mastery == "mastered" else "tested"
+        else:
+            new_mastery = prev_mastery if prev_mastery in {"tested", "mastered"} else "studied"
         completed_at = (
             str(sec_row["completed_at"])
             if sec_row["completed_at"]
@@ -1315,11 +1940,11 @@ async def submit_section_test_result(
         await db.execute(
             """
             UPDATE opening_trail_sections
-            SET status = ?, best_score = ?, attempts_count = attempts_count + 1,
+            SET status = ?, mastery_state = ?, best_score = ?, attempts_count = ?,
                 completed_at = ?, last_tested_at = ?
             WHERE id = ?
             """,
-            (new_status, new_best, completed_at, now_iso, section_id),
+            (new_status, new_mastery, new_best, new_attempts, completed_at, now_iso, section_id),
         )
 
         unlocked_next_id: int | None = None
@@ -1329,22 +1954,25 @@ async def submit_section_test_result(
                 await db.execute(
                     """
                     SELECT id, title, status FROM opening_trail_sections
-                    WHERE opening_id = ? AND order_index = ?
+                    WHERE opening_id = ? AND order_index > ? AND status != 'completed'
+                    ORDER BY order_index ASC
+                    LIMIT 1
                     """,
-                    (opening_id, int(sec_row["order_index"]) + 1),
+                    (opening_id, int(sec_row["order_index"])),
                 )
             ).fetchone()
-            if next_row is not None and str(next_row["status"]) == "locked":
+            if next_row is not None:
                 unlocked_next_id = int(next_row["id"])
                 unlocked_next_title = str(next_row["title"])
-                await db.execute(
-                    """
-                    UPDATE opening_trail_sections
-                    SET status = 'unlocked', unlocked_at = ?
-                    WHERE id = ?
-                    """,
-                    (now_iso, unlocked_next_id),
-                )
+                if str(next_row["status"]) == "locked":
+                    await db.execute(
+                        """
+                        UPDATE opening_trail_sections
+                        SET status = 'unlocked', unlocked_at = ?
+                        WHERE id = ?
+                        """,
+                        (now_iso, unlocked_next_id),
+                    )
 
         # Agenda/atualiza SRS (review_items com ref_id = 'trail_sec:<section_id>')
         ref_id = f"trail_sec:{section_id}"
@@ -1479,13 +2107,16 @@ async def list_explore_openings(
                 "SELECT id, side, slug FROM repertoire_openings WHERE is_archived = 0"
             )
         ).fetchall()
+        ratings = await fetch_player_ratings(db)
     rep_map = {(str(r["side"]), str(r["slug"])): int(r["id"]) for r in rep_rows}
 
     query = (q or "").strip().lower()
     target_side = side.strip().lower() if side in {"white", "black"} else None
     target_style = style.strip().lower() if style and style.strip().lower() != "all" else None
-    rating_band = rating_band_for_elo(1550)
-    speeds = speeds_for_time_class(time_classes[0] if time_classes else "rapid")
+    allowed_tc = [tc.strip().lower() for tc in time_classes if tc.strip()] or list(DEFAULT_TIME_CLASSES)
+    user_elo = resolve_elo_for_time_classes(ratings, allowed_tc)
+    rating_band = rating_band_for_elo(user_elo)
+    speeds = speeds_for_time_class(allowed_tc[0] if allowed_tc else "rapid")
 
     items: list[ExploreOpeningCard] = []
     for (o_side, slug), tmpl in catalog.items():
@@ -1571,3 +2202,313 @@ async def archive_repertoire_opening(db_path: Path, opening_id: int) -> bool:
         )
         await db.commit()
         return cur.rowcount > 0
+
+
+async def mark_section_studied(db_path: Path, opening_id: int, section_id: int) -> str:
+    async with get_db(db_path) as db:
+        row = await (
+            await db.execute(
+                "SELECT mastery_state FROM opening_trail_sections WHERE id = ? AND opening_id = ?",
+                (section_id, opening_id),
+            )
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"Seção {section_id} não encontrada.")
+        curr = str(row["mastery_state"] or "unseen")
+        if curr == "unseen":
+            await db.execute(
+                "UPDATE opening_trail_sections SET mastery_state = 'studied' WHERE id = ?",
+                (section_id,),
+            )
+            await db.commit()
+            return "studied"
+        return curr
+
+
+async def check_section_move(
+    db_path: Path,
+    opening_id: int,
+    section_id: int,
+    step_index: int,
+    played_uci: str,
+    *,
+    engine: ChessEngine | None = None,
+) -> SectionMoveCheckResult:
+    """Valida lance do usuário no teste: acerto exato, alternativa equivalente (<=15 cp) ou erro."""
+    async with get_db(db_path) as db:
+        op_row = await (
+            await db.execute("SELECT side, name FROM repertoire_openings WHERE id = ?", (opening_id,))
+        ).fetchone()
+        if op_row is None:
+            raise LookupError(f"Abertura {opening_id} não encontrada.")
+        sec_row = await (
+            await db.execute(
+                "SELECT start_fen, moves_uci_json FROM opening_trail_sections WHERE id = ? AND opening_id = ?",
+                (section_id, opening_id),
+            )
+        ).fetchone()
+        if sec_row is None:
+            raise LookupError(f"Seção {section_id} não encontrada.")
+
+    side: Literal["white", "black"] = "black" if str(op_row["side"]) == "black" else "white"
+    moves = [str(m).lower() for m in json.loads(str(sec_row["moves_uci_json"]))]
+    if step_index < 0 or step_index >= len(moves):
+        raise ValueError("step_index fora dos limites da seção.")
+
+    board = chess.Board(str(sec_row["start_fen"]))
+    for u in moves[:step_index]:
+        board.push(chess.Move.from_uci(u))
+
+    expected_uci = moves[step_index]
+    expected_mv = chess.Move.from_uci(expected_uci)
+    expected_san = board.san(expected_mv)
+    clean_played = played_uci.strip().lower()
+    try:
+        played_mv = chess.Move.from_uci(clean_played)
+    except ValueError as exc:
+        raise ValueError("Lance UCI inválido.") from exc
+    if played_mv not in board.legal_moves:
+        raise ValueError(f"Lance {clean_played} ilegal nesta posição.")
+    played_san = board.san(played_mv)
+
+    if clean_played == expected_uci:
+        return SectionMoveCheckResult(
+            exact_match=True,
+            accepted_as_alternative=False,
+            is_error=False,
+            played_uci=clean_played,
+            played_san=played_san,
+            expected_uci=expected_uci,
+            expected_san=expected_san,
+            cp_loss=0,
+            win_pct_loss=0.0,
+            feedback=f"Exato — {expected_san}!",
+        )
+
+    # Verifica equivalência no cache `positions` ou engine local
+    before_fk = normalize_fen_key(board)
+    board_after_exp = board.copy(stack=False)
+    board_after_exp.push(expected_mv)
+    exp_fk = normalize_fen_key(board_after_exp)
+    board_after_play = board.copy(stack=False)
+    board_after_play.push(played_mv)
+    play_fk = normalize_fen_key(board_after_play)
+
+    ev_exp_white: int | None = None
+    ev_play_white: int | None = None
+    async with get_db(db_path) as db:
+        for fk, target in ((exp_fk, "exp"), (play_fk, "play"), (before_fk, "bef")):
+            if target == "bef":
+                continue
+            r = await (
+                await db.execute("SELECT eval_cp FROM positions WHERE fen_key = ?", (fk,))
+            ).fetchone()
+            if r is not None and r["eval_cp"] is not None:
+                if target == "exp":
+                    ev_exp_white = int(r["eval_cp"])
+                else:
+                    ev_play_white = int(r["eval_cp"])
+
+    if engine is not None:
+        try:
+            if ev_exp_white is None:
+                ev_exp_white = (await engine.analyze(board_after_exp)).eval_cp
+            if ev_play_white is None:
+                ev_play_white = (await engine.analyze(board_after_play)).eval_cp
+        except (RuntimeError, OSError, ValueError):
+            pass
+
+    cp_loss: int | None = None
+    wp_loss: float | None = None
+    if ev_exp_white is not None and ev_play_white is not None:
+        cp_loss = compute_cp_loss(ev_exp_white, ev_play_white, board.turn)
+        eb_u = to_user_pov(ev_exp_white, side)
+        ea_u = to_user_pov(ev_play_white, side)
+        wp_loss = compute_win_pct_loss(eb_u, ea_u)
+
+    if cp_loss is not None and (cp_loss <= 15 or (wp_loss is not None and wp_loss <= 1.5 and cp_loss <= 25)):
+        return SectionMoveCheckResult(
+            exact_match=False,
+            accepted_as_alternative=True,
+            is_error=False,
+            played_uci=clean_played,
+            played_san=played_san,
+            expected_uci=expected_uci,
+            expected_san=expected_san,
+            cp_loss=cp_loss,
+            win_pct_loss=wp_loss,
+            feedback=(
+                f"Lance sólido ({played_san})! Mas neste capítulo padronizamos "
+                f"{expected_san} para manter o plano da linha — jogue {expected_san} "
+                f"no tabuleiro para fixar."
+            ),
+        )
+
+    return SectionMoveCheckResult(
+        exact_match=False,
+        accepted_as_alternative=False,
+        is_error=True,
+        played_uci=clean_played,
+        played_san=played_san,
+        expected_uci=expected_uci,
+        expected_san=expected_san,
+        cp_loss=cp_loss,
+        win_pct_loss=wp_loss,
+        feedback=(
+            f"{played_san} não é o lance da linha (e o ponto de primeira já era). "
+            "Observe a posição e tente de novo."
+        ),
+    )
+
+
+async def build_mixed_branch_test(
+    db_path: Path,
+    opening_id: int,
+    *,
+    limit: int = 6,
+    seed: int | None = None,
+) -> MixedBranchTestData:
+    """Sorteia bifurcações críticas misturadas dos capítulos sem revelar o nome da variante."""
+    async with get_db(db_path) as db:
+        op_row = await (
+            await db.execute(
+                "SELECT id, name, side, slug, eco FROM repertoire_openings WHERE id = ?",
+                (opening_id,),
+            )
+        ).fetchone()
+        if op_row is None:
+            raise LookupError(f"Abertura {opening_id} não encontrada.")
+
+        sec_rows = await (
+            await db.execute(
+                """
+                SELECT s.id, s.title, s.objective, s.layer, s.start_fen,
+                       s.moves_uci_json, s.step_notes_json, s.mastery_state,
+                       s.critical_ply_offset,
+                       COALESCE((
+                           SELECT t.needs_relearn FROM opening_section_tests t
+                           WHERE t.section_id = s.id
+                           ORDER BY t.created_at DESC, t.id DESC LIMIT 1
+                       ), 0) AS needs_relearn
+                FROM opening_trail_sections s
+                WHERE s.opening_id = ?
+                ORDER BY needs_relearn DESC,
+                         CASE WHEN s.mastery_state != 'unseen' THEN 0 ELSE 1 END ASC,
+                         s.order_index ASC
+                """,
+                (opening_id,),
+            )
+        ).fetchall()
+
+    side: Literal["white", "black"] = "black" if str(op_row["side"]) == "black" else "white"
+    user_color = chess.WHITE if side == "white" else chess.BLACK
+    opening_name = str(op_row["name"])
+    dossier = get_opening_strategic_dossier(
+        side,
+        str(op_row["slug"]),
+        opening_name=opening_name,
+        eco=str(op_row["eco"]) if op_row["eco"] else None,
+    )
+
+    prompts: list[MixedBranchPrompt] = []
+    for sr in sec_rows:
+        if len(prompts) >= max(1, limit):
+            break
+        start_fen = str(sr["start_fen"])
+        moves = [str(m).lower() for m in json.loads(str(sr["moves_uci_json"]))]
+        notes: dict[str, dict[str, str]] = json.loads(str(sr["step_notes_json"] or "{}"))
+        if not moves:
+            continue
+        offset = max(0, min(len(moves) - 1, int(sr["critical_ply_offset"] or 0)))
+
+        board = chess.Board(start_fen)
+        prefix_parts: list[str] = []
+        target_idx: int | None = None
+        for idx, uci in enumerate(moves):
+            mv = chess.Move.from_uci(uci)
+            if mv not in board.legal_moves:
+                break
+            if idx >= offset and board.turn == user_color:
+                target_idx = idx
+                break
+            san = board.san(mv)
+            if board.turn == chess.WHITE:
+                prefix_parts.append(f"{board.fullmove_number}.{san}")
+            else:
+                prefix_parts.append(f"{board.fullmove_number}…{san}" if not prefix_parts else san)
+            board.push(mv)
+
+        if target_idx is None:
+            continue
+
+        # Reconstrói posição antes do lance-gatilho do oponente (quando existir)
+        trig_fen_before = board.fen()
+        trig_uci: str | None = None
+        trig_san: str | None = None
+        if target_idx > 0:
+            tb = chess.Board(start_fen)
+            for u in moves[: target_idx - 1]:
+                tb.push(chess.Move.from_uci(u))
+            trig_fen_before = tb.fen()
+            tmv = chess.Move.from_uci(moves[target_idx - 1])
+            trig_uci = moves[target_idx - 1]
+            trig_san = tb.san(tmv)
+
+        prompt_fen = board.fen()
+        sim = board.copy(stack=False)
+        exp_ucis: list[str] = []
+        exp_sans: list[str] = []
+        exp_whys: list[str] = []
+        for idx in range(target_idx, min(len(moves), target_idx + 3)):
+            mv = chess.Move.from_uci(moves[idx])
+            if mv not in sim.legal_moves:
+                break
+            who_s: Literal["you", "opp"] = "you" if sim.turn == user_color else "opp"
+            san = sim.san(mv)
+            nd = notes.get(str(idx)) or {}
+            if nd.get("why"):
+                why_s = str(nd["why"])
+            else:
+                _, why_s = explain_opening_step(
+                    sim,
+                    mv,
+                    who=who_s,
+                    opening_name=opening_name,
+                    side=side,
+                    structure_name=dossier.structure_name,
+                    section_objective=str(sr["objective"]),
+                )
+            exp_ucis.append(moves[idx])
+            exp_sans.append(san)
+            exp_whys.append(why_s)
+            sim.push(mv)
+
+        if not exp_ucis:
+            continue
+        first_hint = _build_conceptual_hint(exp_whys[0], exp_sans[0], str(sr["objective"]))
+        prompts.append(
+            MixedBranchPrompt(
+                section_id=int(sr["id"]),
+                section_title=str(sr["title"]),
+                layer=str(sr["layer"] or "trunk"),
+                line_prefix_san=" ".join(prefix_parts) if prefix_parts else None,
+                trigger_fen_before=trig_fen_before,
+                trigger_move_uci=trig_uci,
+                trigger_move_san=trig_san,
+                prompt_fen=prompt_fen,
+                expected_moves_uci=exp_ucis,
+                expected_moves_san=exp_sans,
+                expected_whys=exp_whys,
+                conceptual_hint=first_hint,
+            )
+        )
+
+    rng = random.Random(seed) if seed is not None else random.Random()
+    rng.shuffle(prompts)
+    return MixedBranchTestData(
+        opening_id=opening_id,
+        opening_name=opening_name,
+        side=side,
+        total_prompts=len(prompts),
+        prompts=prompts,
+    )

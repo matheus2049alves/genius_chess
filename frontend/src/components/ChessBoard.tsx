@@ -8,7 +8,12 @@ import { MoveBadge } from "./MoveBadge";
 export interface BoardArrow {
   orig: Key;
   dest: Key;
-  kind: "err" | "best" | "opp";
+  kind: "err" | "best" | "opp" | "plan";
+}
+
+export interface BoardSquareHighlight {
+  square: Key;
+  kind: "strong" | "weak" | "target";
 }
 
 export interface BoardBadge {
@@ -26,6 +31,7 @@ interface ChessBoardProps {
   turnColor?: "white" | "black";
   dests?: Map<Key, Key[]>;
   arrows?: BoardArrow[];
+  squareHighlights?: BoardSquareHighlight[];
   hintSquare?: Key | null;
   lastMove?: [Key, Key] | null;
   badge?: BoardBadge | null;
@@ -57,6 +63,7 @@ export function ChessBoard({
   turnColor = "white",
   dests,
   arrows = [],
+  squareHighlights = [],
   hintSquare = null,
   lastMove = null,
   badge = null,
@@ -103,8 +110,22 @@ export function ChessBoard({
     const shapes: DrawShape[] = arrows.map((arrow) => ({
       orig: arrow.orig,
       dest: arrow.dest,
-      brush: arrow.kind === "best" ? "green" : arrow.kind === "opp" ? "yellow" : "red",
+      brush:
+        arrow.kind === "best"
+          ? "green"
+          : arrow.kind === "plan"
+            ? "blue"
+            : arrow.kind === "opp"
+              ? "yellow"
+              : "red",
     }));
+
+    for (const h of squareHighlights) {
+      shapes.push({
+        orig: h.square,
+        brush: h.kind === "strong" ? "green" : h.kind === "weak" ? "red" : "blue",
+      });
+    }
 
     if (hintSquare) {
       shapes.push({ orig: hintSquare, brush: "yellow" });
@@ -129,7 +150,7 @@ export function ChessBoard({
         autoShapes: shapes,
       },
     });
-  }, [fen, orientation, coordinates, interactive, turnColor, dests, arrows, hintSquare, lastMove]);
+  }, [fen, orientation, coordinates, interactive, turnColor, dests, arrows, squareHighlights, hintSquare, lastMove]);
 
   const activeJudgment = badge && !badge.loading && badge.judgment ? badge.judgment : undefined;
 

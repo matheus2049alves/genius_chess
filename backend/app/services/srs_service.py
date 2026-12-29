@@ -1050,8 +1050,8 @@ async def _resolve_review_item(
             await db.execute(
                 """
                 SELECT s.id, s.opening_id, s.order_index, s.title, s.objective,
-                       s.start_fen, s.moves_uci_json, o.name AS opening_name,
-                       o.side, o.eco
+                       s.start_fen, s.moves_uci_json, s.critical_ply_offset,
+                       o.name AS opening_name, o.side, o.eco
                 FROM opening_trail_sections s
                 JOIN repertoire_openings o ON o.id = s.opening_id
                 WHERE s.id = ?
@@ -1069,10 +1069,50 @@ async def _resolve_review_item(
             return None
         root_fen = str(s_row["start_fen"])
         side = str(s_row["side"])
-        sans = _line_uci_to_san(root_fen, moves)
         user_chess_color = chess.WHITE if side == "white" else chess.BLACK
-        first_target = moves[0] if chess.Board(root_fen).turn == user_chess_color else (
-            moves[1] if len(moves) > 1 else moves[0]
+
+        # Sprint 19: inicia revisão SRS a partir do critical_ply_offset (com prefixo visível!)
+        offset = int(s_row["critical_ply_offset"] or 0)
+        drill_fen = root_fen
+        drill_moves = moves
+        prefix_ucis: list[str] = []
+        prefix_sans_fmt: list[str] = []
+        prev_fen_val: str | None = None
+        opp_last_uci: str | None = None
+
+        if 0 < offset < len(moves):
+            sim = chess.Board(root_fen)
+            target_idx: int | None = None
+            for idx, u in enumerate(moves):
+                try:
+                    mv = chess.Move.from_uci(u)
+                except ValueError:
+                    break
+                if mv not in sim.legal_moves:
+                    break
+                if idx >= offset and sim.turn == user_chess_color:
+                    target_idx = idx
+                    break
+                prev_fen_val = sim.fen()
+                opp_last_uci = u
+                san = sim.san(mv)
+                if sim.turn == chess.WHITE:
+                    prefix_sans_fmt.append(f"{sim.fullmove_number}.{san}")
+                else:
+                    prefix_sans_fmt.append(
+                        f"{sim.fullmove_number}…{san}" if not prefix_sans_fmt else san
+                    )
+                prefix_ucis.append(u)
+                sim.push(mv)
+            if target_idx is not None and target_idx < len(moves):
+                drill_fen = sim.fen()
+                drill_moves = moves[target_idx:]
+
+        sans = _line_uci_to_san(drill_fen, drill_moves)
+        first_target = (
+            drill_moves[0]
+            if chess.Board(drill_fen).turn == user_chess_color
+            else (drill_moves[1] if len(drill_moves) > 1 else drill_moves[0])
         )
         last_t = await (
             await db.execute(
@@ -1102,18 +1142,18 @@ async def _resolve_review_item(
             extra_txt += "."
         context = (
             f"Vindo das aberturas · {s_row['opening_name']} — "
-            f"Seção {int(s_row['order_index']) + 1}: {s_row['title']}.{extra_txt}"
+            f"Capítulo {int(s_row['order_index']) + 1}: {s_row['title']}.{extra_txt}"
         )
         return ReviewDrillItem(
             id=item_id,
             kind=kind,
             ref_id=ref_id,
-            fen_before=root_fen,
+            fen_before=drill_fen,
             user_color=side,
             played_uci=None,
             played_san=None,
             best_uci=first_target,
-            best_san=_uci_to_san(root_fen, first_target),
+            best_san=_uci_to_san(drill_fen, first_target),
             cp_loss=None,
             eco=str(s_row["eco"]) if s_row["eco"] else None,
             opening_name=str(s_row["opening_name"]),
@@ -1124,8 +1164,12 @@ async def _resolve_review_item(
             interval_days=interval_days,
             streak=streak,
             due_at=due_at,
-            line_moves_uci=moves,
+            prev_fen=prev_fen_val,
+            opponent_last_move_uci=opp_last_uci,
+            line_moves_uci=drill_moves,
             line_moves_san=sans,
+            line_prefix_san=" ".join(prefix_sans_fmt) if prefix_sans_fmt else None,
+            line_prefix_uci=prefix_ucis,
         )
 
     if ref_id.startswith("rep_line:"):

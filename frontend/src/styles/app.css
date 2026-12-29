@@ -67,6 +67,12 @@ button {
   color: #e9e6da;
 }
 
+.brand-mark-svg {
+  width: 32px;
+  height: 32px;
+  display: block;
+}
+
 .brand h1 {
   font-family: var(--serif);
   font-weight: 500;

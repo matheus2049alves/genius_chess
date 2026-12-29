@@ -7,6 +7,7 @@ import type {
   ReviewDrillItem,
   ReviewKind,
 } from "./api/types";
+import { BrandLogo } from "./components/BrandLogo";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DrillsScreen } from "./screens/DrillsScreen";
 import { GamesScreen } from "./screens/GamesScreen";
@@ -181,7 +182,7 @@ export function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark" aria-hidden="true">
-            &#9822;
+            <BrandLogo className="brand-mark-svg" />
           </div>
           <div>
             <h1>Genius Chess</h1>

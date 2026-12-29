@@ -116,6 +116,7 @@ export function GamesScreen({
   const [error, setError] = useState<string | null>(null);
 
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
+  const movesScrollRef = useRef<HTMLDivElement | null>(null);
   const analysisAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -289,7 +290,24 @@ export function GamesScreen({
   }, [activeNode]);
 
   useEffect(() => {
-    activeMoveRef.current?.scrollIntoView({ block: "nearest" });
+    const container = movesScrollRef.current;
+    if (!container) return;
+    if (activeNodeId === "m-0") {
+      container.scrollTop = 0;
+      return;
+    }
+    const target = activeMoveRef.current;
+    if (!target) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const pad = 8;
+
+    if (targetRect.top < containerRect.top + pad) {
+      container.scrollTop -= containerRect.top + pad - targetRect.top;
+    } else if (targetRect.bottom > containerRect.bottom - pad) {
+      container.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    }
   }, [activeNodeId, detail]);
 
   const filteredGames = useMemo(() => {
@@ -474,6 +492,7 @@ export function GamesScreen({
                 {line.map((vn, idx) => (
                   <button
                     key={vn.id}
+                    ref={activeNodeId === vn.id ? activeMoveRef : null}
                     type="button"
                     className={`var-mv-btn${activeNodeId === vn.id ? " active" : ""}`}
                     onClick={() => goToNode(vn.id)}
@@ -947,7 +966,7 @@ export function GamesScreen({
                   )}
                 </div>
 
-                <div className="moves-scroll full">
+                <div ref={movesScrollRef} className="moves-scroll full">
                   <table className="moves-table">
                     <tbody>
                       {rootVariations.length > 0 && renderVariationStrip(tree.rootId)}

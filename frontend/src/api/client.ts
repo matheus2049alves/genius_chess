@@ -1,5 +1,7 @@
 import type {
   AnalysisStatusResponse,
+  CrushingGenerateResponse,
+  CrushingLineItem,
   DailySessionResponse,
   FocusDrillRequest,
   GameDetail,
@@ -118,17 +120,48 @@ export const api = {
     return requestJson<WeaknessReport>(`/api/analytics/weaknesses?${qs.toString()}`);
   },
 
-  getRecommendations: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
+  getRecommendations: (params: {
+    period: Period;
+    side: SideFilter;
+    timeClasses: string;
+    useExplorer?: boolean;
+  }) => {
     const qs = new URLSearchParams({
       period: params.period,
       side: params.side,
       time_classes: params.timeClasses,
       limit_per_level: "5",
     });
+    if (params.useExplorer) qs.set("use_explorer", "true");
     return requestJson<OpeningRecommendationsReport>(
       `/api/openings/recommendations?${qs.toString()}`,
     );
   },
+
+  listCrushingLines: (params?: { side?: SideFilter; eco?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.side && params.side !== "both") qs.set("side", params.side);
+    if (params?.eco) qs.set("eco", params.eco);
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ total: number; items: CrushingLineItem[] }>(
+      `/api/openings/crushing${suffix}`,
+    );
+  },
+
+  generateCrushingLines: (payload: {
+    side?: SideFilter;
+    time_classes?: string[];
+    use_explorer?: boolean;
+    limit?: number;
+  }) =>
+    requestJson<CrushingGenerateResponse>("/api/openings/crushing/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCrushingLine: (lineId: number) =>
+    requestJson<void>(`/api/openings/crushing/${lineId}`, { method: "DELETE" }),
 
   getRepertoire: () =>
     requestJson<{ total: number; items: RepertoireLine[] }>("/api/repertoire"),

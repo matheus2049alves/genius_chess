@@ -7,12 +7,21 @@ import chess
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.schemas.openings import (
+    CrushingGenerateRequest,
+    CrushingGenerateResponse,
+    CrushingLineResponse,
+    CrushingListResponse,
     OpeningCatalogItemResponse,
     OpeningCatalogListResponse,
     OpeningRecommendationsResponse,
     RepertoireCreateRequest,
     RepertoireLineResponse,
     RepertoireListResponse,
+)
+from app.services.crushing_lines import (
+    delete_crushing_line,
+    generate_crushing_lines,
+    list_crushing_lines,
 )
 from app.services.opening_catalog import (
     create_repertoire_from_catalog,
@@ -59,8 +68,15 @@ async def get_recommendations(
     time_classes: str = Query(default="rapid,blitz"),
     min_games_level3: int = Query(default=MIN_GAMES_LEVEL3, ge=1, le=100),
     limit_per_level: int = Query(default=5, ge=1, le=20),
+    use_explorer: bool = Query(default=False),
 ) -> OpeningRecommendationsResponse:
     settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if (use_explorer and getattr(request.app.state, "engine_ready_to_run", False))
+        else None
+    )
     report = await build_opening_recommendations(
         db_path=settings.database_path,
         period=period,
@@ -68,8 +84,62 @@ async def get_recommendations(
         time_classes=_parse_time_classes(time_classes),
         min_games_level3=min_games_level3,
         limit_per_level=limit_per_level,
+        explorer_client=explorer_client,
+        engine=engine,
+        allow_remote_explorer=use_explorer,
     )
     return OpeningRecommendationsResponse(**asdict(report))
+
+
+@openings_router.get("/crushing", response_model=CrushingListResponse)
+async def get_crushing_lines(
+    request: Request,
+    side: Literal["white", "black"] | None = Query(default=None),
+    eco: str | None = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+) -> CrushingListResponse:
+    settings = request.app.state.settings
+    rows = await list_crushing_lines(
+        db_path=settings.database_path,
+        side=side,
+        eco=eco,
+        limit=limit,
+    )
+    items = [CrushingLineResponse(**asdict(r)) for r in rows]
+    return CrushingListResponse(total=len(items), items=items)
+
+
+@openings_router.post("/crushing/generate", response_model=CrushingGenerateResponse)
+async def trigger_generate_crushing_lines(
+    payload: CrushingGenerateRequest,
+    request: Request,
+) -> CrushingGenerateResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    summary = await generate_crushing_lines(
+        db_path=settings.database_path,
+        side=payload.side,
+        time_classes=payload.time_classes,
+        explorer_client=explorer_client,
+        engine=engine,
+        allow_remote_explorer=payload.use_explorer,
+        limit=max(1, min(50, payload.limit)),
+    )
+    return CrushingGenerateResponse(**asdict(summary))
+
+
+@openings_router.delete("/crushing/{line_id}", status_code=204)
+async def remove_crushing_line(line_id: int, request: Request) -> Response:
+    settings = request.app.state.settings
+    deleted = await delete_crushing_line(settings.database_path, line_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Golpe {line_id} não encontrado.")
+    return Response(status_code=204)
 
 
 @repertoire_router.get("", response_model=RepertoireListResponse)

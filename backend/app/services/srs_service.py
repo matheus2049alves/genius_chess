@@ -488,6 +488,61 @@ async def _resolve_review_item(
             refutation_san=ref_san,
         )
 
+    if ref_id.startswith("crushing:"):
+        crushing_id = int(ref_id.split(":", 1)[1])
+        c_row = await (
+            await db.execute(
+                """
+                SELECT side, eco, opening_name, trigger_fen, opp_blunder_uci, opp_blunder_san,
+                       line_uci_json, line_san_json, eval_gain_cp, win_pct_gain, short_explanation
+                FROM crushing_lines WHERE id = ?
+                """,
+                (crushing_id,),
+            )
+        ).fetchone()
+        if c_row is None:
+            return None
+        try:
+            punish_uci = [str(m) for m in json.loads(str(c_row["line_uci_json"]))]
+            punish_san = [str(s) for s in json.loads(str(c_row["line_san_json"]))]
+        except (ValueError, TypeError):
+            return None
+        if not punish_uci:
+            return None
+        full_uci = [str(c_row["opp_blunder_uci"]), *punish_uci]
+        full_san = [str(c_row["opp_blunder_san"]), *punish_san]
+        eco_str = str(c_row["eco"]) if c_row["eco"] else None
+        op_name = str(c_row["opening_name"]) if c_row["opening_name"] else None
+        eco_lbl = f" ({eco_str})" if eco_str else ""
+        context = (
+            f"Golpe{eco_lbl}: oponente jogou {c_row['opp_blunder_san']}? — puna a linha! "
+            f"{c_row['short_explanation']}"
+        )
+        return ReviewDrillItem(
+            id=item_id,
+            kind=kind,
+            ref_id=ref_id,
+            fen_before=str(c_row["trigger_fen"]),
+            user_color=str(c_row["side"]),
+            played_uci=None,
+            played_san=None,
+            best_uci=punish_uci[0],
+            best_san=punish_san[0] if punish_san else _uci_to_san(str(c_row["trigger_fen"]), punish_uci[0]),
+            cp_loss=int(c_row["eval_gain_cp"]) if c_row["eval_gain_cp"] is not None else None,
+            eco=eco_str,
+            opening_name=op_name,
+            opponent=None,
+            played_at=None,
+            context_text=context,
+            ease=ease,
+            interval_days=interval_days,
+            streak=streak,
+            due_at=due_at,
+            win_pct_loss=float(c_row["win_pct_gain"]) if c_row["win_pct_gain"] is not None else None,
+            line_moves_uci=full_uci,
+            line_moves_san=full_san,
+        )
+
     if ref_id.startswith("rep_line:"):
         line_id = int(ref_id.split(":", 1)[1])
         rep = await (
@@ -677,7 +732,7 @@ async def get_daily_workout_session(
             selected_rows.append(r)
             selected_ids.add(int(r["id"]))
 
-        # 2) Linhas completas de repertório pendentes (quando filtro compatível)
+        # 2) Linhas completas de repertório e golpes (crushing lines) pendentes
         if len(selected_rows) < goal and (kind is None or kind == "opening_line"):
             rem = goal - len(selected_rows)
             rep_rows = await (
@@ -685,7 +740,8 @@ async def get_daily_workout_session(
                     """
                     SELECT id, kind, ref_id, ease, interval_days, due_at, streak
                     FROM review_items
-                    WHERE ref_id LIKE 'rep_line:%' AND streak = 0 AND due_at <= ?
+                    WHERE (ref_id LIKE 'rep_line:%' OR ref_id LIKE 'crushing:%')
+                      AND streak = 0 AND due_at <= ?
                     ORDER BY id ASC
                     LIMIT ?
                     """,
@@ -749,10 +805,36 @@ async def focus_or_create_drill(
     game_id: int | None = None,
     ply: int | None = None,
     repertoire_line_id: int | None = None,
+    crushing_line_id: int | None = None,
 ) -> ReviewDrillItem:
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     async with get_db(db_path) as db:
-        if repertoire_line_id is not None:
+        if crushing_line_id is not None:
+            cr = await (
+                await db.execute(
+                    "SELECT id FROM crushing_lines WHERE id = ?",
+                    (crushing_line_id,),
+                )
+            ).fetchone()
+            if cr is None:
+                raise LookupError(f"Golpe {crushing_line_id} não encontrado.")
+            ref_id = f"crushing:{crushing_line_id}"
+            await db.execute(
+                """
+                INSERT OR IGNORE INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+                VALUES ('opening_line', ?, 2.5, 1, ?, 0)
+                """,
+                (ref_id, now_iso),
+            )
+            await db.commit()
+            row = await (
+                await db.execute(
+                    "SELECT id, kind, ref_id, ease, interval_days, due_at, streak "
+                    "FROM review_items WHERE ref_id = ?",
+                    (ref_id,),
+                )
+            ).fetchone()
+        elif repertoire_line_id is not None:
             rep = await (
                 await db.execute(
                     "SELECT id FROM repertoire_lines WHERE id = ?",

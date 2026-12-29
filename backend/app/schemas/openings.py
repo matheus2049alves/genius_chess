@@ -47,6 +47,12 @@ class MoveAdjustmentResponse(BaseModel):
     primary_game_id: int | None = None
     primary_ply: int | None = None
     is_tactical_punishment: bool = False
+    practical_win_pct: float | None = None
+    practical_sample_count: int | None = None
+    practical_rating_band: str | None = None
+    practical_move_freq_pct: float | None = None
+    engine_best_san: str | None = None
+    used_practical_override: bool = False
 
 
 class SiblingVariantResponse(BaseModel):
@@ -61,6 +67,9 @@ class SiblingVariantResponse(BaseModel):
     suggested: OpeningCatalogItemResponse
     style_match_score: int
     rationale: str
+    practical_win_pct: float | None = None
+    practical_sample_count: int | None = None
+    practical_rating_band: str | None = None
 
 
 class NewOpeningResponse(BaseModel):
@@ -112,3 +121,56 @@ class RepertoireLineResponse(BaseModel):
 class RepertoireListResponse(BaseModel):
     total: int
     items: list[RepertoireLineResponse]
+
+
+class AltDefenseResponse(BaseModel):
+    opp_uci: str
+    opp_san: str
+    reply_uci: str
+    reply_san: str
+    freq_pct: float | None = None
+
+
+class CrushingLineResponse(BaseModel):
+    id: int
+    side: Literal["white", "black"]
+    eco: str | None = None
+    opening_name: str | None = None
+    trigger_fen_key: str
+    trigger_fen: str
+    opp_blunder_uci: str
+    opp_blunder_san: str
+    opp_freq_pct: float | None = None
+    opp_sample_count: int
+    source: Literal["user_games", "lichess_explorer", "hybrid"]
+    rating_band: str | None = None
+    line_uci: list[str]
+    line_san: list[str]
+    alt_defenses: list[AltDefenseResponse]
+    eval_gain_cp: int
+    win_pct_gain: float
+    practical_win_pct: float | None = None
+    short_explanation: str
+    sample_game_ids: list[int]
+    created_at: str
+    updated_at: str
+
+
+class CrushingListResponse(BaseModel):
+    total: int
+    items: list[CrushingLineResponse]
+
+
+class CrushingGenerateRequest(BaseModel):
+    side: Literal["white", "black", "both"] = "both"
+    time_classes: list[str] = ["rapid", "blitz"]
+    use_explorer: bool = False
+    limit: int = 20
+
+
+class CrushingGenerateResponse(BaseModel):
+    generated: int
+    updated: int
+    from_user_games: int
+    from_explorer: int
+    total_saved: int

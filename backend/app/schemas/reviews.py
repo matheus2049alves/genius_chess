@@ -59,6 +59,7 @@ class FocusDrillRequest(BaseModel):
     game_id: int | None = None
     ply: int | None = None
     repertoire_line_id: int | None = None
+    crushing_line_id: int | None = None
 
 
 class ReviewDueListResponse(BaseModel):

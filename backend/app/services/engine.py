@@ -33,10 +33,23 @@ class PositionEval:
     pv_uci: str | None = None
 
 
+@dataclass(frozen=True)
+class MultiPvCandidate:
+    """Candidato retornado por análise MultiPV (avaliação sob ótica das Brancas)."""
+
+    uci: str
+    eval_cp: int
+    mate_in: int | None
+    pv_uci: list[str]
+
+
 class ChessEngine(Protocol):
     async def start(self) -> None: ...
     async def stop(self) -> None: ...
     async def analyze(self, board: chess.Board) -> PositionEval: ...
+    async def analyze_multipv(
+        self, board: chess.Board, multipv: int = 4
+    ) -> list[MultiPvCandidate]: ...
 
 
 def score_to_white_eval(score: chess.engine.PovScore) -> tuple[int, int | None]:
@@ -167,6 +180,43 @@ class StockfishEngine:
             pv_uci=pv_uci,
         )
 
+    async def analyze_multipv(
+        self,
+        board: chess.Board,
+        multipv: int = 4,
+    ) -> list[MultiPvCandidate]:
+        terminal = evaluate_terminal_board(board)
+        if terminal is not None:
+            return []
+
+        limit = chess.engine.Limit(depth=self._depth, time=self._time_limit_sec)
+        async with self._lock:
+            engine = await self._ensure_started_unlocked()
+            raw_info = await engine.analyse(board, limit, multipv=max(1, multipv))
+
+        infos = raw_info if isinstance(raw_info, list) else [raw_info]
+        candidates: list[MultiPvCandidate] = []
+        seen_ucis: set[str] = set()
+        for info in infos:
+            score = info.get("score")
+            pv = info.get("pv") or []
+            if score is None or not pv:
+                continue
+            uci = pv[0].uci()
+            if uci in seen_ucis:
+                continue
+            seen_ucis.add(uci)
+            eval_cp, mate_in = score_to_white_eval(score)
+            candidates.append(
+                MultiPvCandidate(
+                    uci=uci,
+                    eval_cp=eval_cp,
+                    mate_in=mate_in,
+                    pv_uci=[m.uci() for m in pv[:6]],
+                )
+            )
+        return candidates
+
 
 class FakeEngine:
     """Engine determinística para testes automatizados sem depender do binário Stockfish."""
@@ -175,9 +225,11 @@ class FakeEngine:
         self,
         evals_by_fen_key: dict[str, PositionEval] | None = None,
         eval_fn: Callable[[chess.Board], PositionEval] | None = None,
+        multipv_by_fen_key: dict[str, list[MultiPvCandidate]] | None = None,
     ) -> None:
         self._evals_by_fen_key = evals_by_fen_key or {}
         self._eval_fn = eval_fn
+        self._multipv_by_fen_key = multipv_by_fen_key or {}
         self.call_count = 0
         self.started = False
         self.stopped = False
@@ -212,3 +264,56 @@ class FakeEngine:
             mate_in=None,
             best_move_uci=first_legal.uci() if first_legal else None,
         )
+
+    async def analyze_multipv(
+        self,
+        board: chess.Board,
+        multipv: int = 4,
+    ) -> list[MultiPvCandidate]:
+        terminal = evaluate_terminal_board(board)
+        if terminal is not None:
+            return []
+
+        self.call_count += 1
+        fen_key = normalize_fen_key(board)
+        if fen_key in self._multipv_by_fen_key:
+            return self._multipv_by_fen_key[fen_key][: max(1, multipv)]
+
+        base = await self.analyze(board)
+        candidates: list[MultiPvCandidate] = []
+        seen: set[str] = set()
+        if base.best_move_uci:
+            pv = base.pv_uci.split() if base.pv_uci else [base.best_move_uci]
+            candidates.append(
+                MultiPvCandidate(
+                    uci=base.best_move_uci,
+                    eval_cp=base.eval_cp,
+                    mate_in=base.mate_in,
+                    pv_uci=pv,
+                )
+            )
+            seen.add(base.best_move_uci)
+
+        for move in board.legal_moves:
+            if len(candidates) >= max(1, multipv):
+                break
+            uci = move.uci()
+            if uci in seen:
+                continue
+            seen.add(uci)
+            copy_b = board.copy(stack=False)
+            copy_b.push(move)
+            ev = await self.analyze(copy_b)
+            candidates.append(
+                MultiPvCandidate(
+                    uci=uci,
+                    eval_cp=ev.eval_cp,
+                    mate_in=ev.mate_in,
+                    pv_uci=[uci],
+                )
+            )
+        candidates.sort(
+            key=lambda c: c.eval_cp if board.turn == chess.WHITE else -c.eval_cp,
+            reverse=True,
+        )
+        return candidates[: max(1, multipv)]

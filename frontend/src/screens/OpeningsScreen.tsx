@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type {
+  CrushingLineItem,
   OpeningRecommendationsReport,
   Period,
   RepertoireLine,
@@ -24,10 +25,17 @@ interface OpeningsScreenProps {
   onGoToDrills: (kind?: "opening_line") => void;
   onFocusGameMove: (gameId: number, ply: number) => void;
   onFocusRepertoireLine: (lineId: number) => void;
+  onFocusCrushingLine: (crushingId: number) => void;
   onOpenGame: (gameId: number, ply?: number) => void;
 }
 
-type LevelKey = "1" | "2" | "3";
+type LevelKey = "1" | "2" | "3" | "crushing";
+
+const SOURCE_LABELS: Record<CrushingLineItem["source"], string> = {
+  user_games: "Suas partidas",
+  lichess_explorer: "Lichess Explorer",
+  hybrid: "Híbrido",
+};
 
 export function OpeningsScreen({
   timeClasses,
@@ -35,6 +43,7 @@ export function OpeningsScreen({
   onGoToDrills,
   onFocusGameMove,
   onFocusRepertoireLine,
+  onFocusCrushingLine,
   onOpenGame,
 }: OpeningsScreenProps) {
   const [side, setSide] = useState<SideFilter>("both");
@@ -42,6 +51,7 @@ export function OpeningsScreen({
   const [recs, setRecs] = useState<OpeningRecommendationsReport | null>(null);
   const [weaknesses, setWeaknesses] = useState<WeaknessReport | null>(null);
   const [repertoire, setRepertoire] = useState<RepertoireLine[]>([]);
+  const [crushingLines, setCrushingLines] = useState<CrushingLineItem[]>([]);
   const [level, setLevel] = useState<LevelKey>("1");
   const [itemIdx, setItemIdx] = useState(0);
   const [stepCount, setStepCount] = useState(0);
@@ -50,21 +60,26 @@ export function OpeningsScreen({
   const [previewStep, setPreviewStep] = useState(0);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [savedKeys, setSavedKeys] = useState<Record<string, boolean>>({});
+  const [applyingPractical, setApplyingPractical] = useState(false);
+  const [generatingCrushing, setGeneratingCrushing] = useState(false);
+  const [crushingMsg, setCrushingMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadAll = async () => {
+  const loadAll = async (useExplorer = false) => {
     setError(null);
     setLoading(true);
     try {
-      const [recData, wData, repData] = await Promise.all([
-        api.getRecommendations({ period, side, timeClasses }),
+      const [recData, wData, repData, crData] = await Promise.all([
+        api.getRecommendations({ period, side, timeClasses, useExplorer }),
         api.getWeaknesses({ period, side, timeClasses }),
         api.getRepertoire(),
+        api.listCrushingLines({ side, limit: 30 }),
       ]);
       setRecs(recData);
       setWeaknesses(wData);
       setRepertoire(repData.items);
+      setCrushingLines(crData.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao carregar recomendações.");
     } finally {
@@ -73,16 +88,70 @@ export function OpeningsScreen({
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeClasses, side, period, refreshTick]);
 
+  const handleApplyPracticalScore = async () => {
+    setApplyingPractical(true);
+    setError(null);
+    try {
+      const recData = await api.getRecommendations({
+        period,
+        side,
+        timeClasses,
+        useExplorer: true,
+      });
+      setRecs(recData);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao aplicar score prático.");
+    } finally {
+      setApplyingPractical(false);
+    }
+  };
+
+  const handleGenerateCrushing = async (useExplorer: boolean) => {
+    setGeneratingCrushing(true);
+    setCrushingMsg(null);
+    setError(null);
+    try {
+      const tcs = timeClasses === "rapid,blitz" ? ["rapid", "blitz"] : [timeClasses];
+      const summary = await api.generateCrushingLines({
+        side,
+        time_classes: tcs,
+        use_explorer: useExplorer,
+        limit: 20,
+      });
+      const crData = await api.listCrushingLines({ side, limit: 30 });
+      setCrushingLines(crData.items);
+      setItemIdx(0);
+      setCrushingMsg(
+        `${summary.generated} novo(s), ${summary.updated} atualizado(s) (${summary.from_user_games} das suas partidas, ${summary.from_explorer} do Explorer).`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao minerar golpes.");
+    } finally {
+      setGeneratingCrushing(false);
+    }
+  };
+
+  const handleDeleteCrushing = async (lineId: number) => {
+    try {
+      await api.deleteCrushingLine(lineId);
+      setCrushingLines((prev) => prev.filter((item) => item.id !== lineId));
+      setItemIdx(0);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao remover golpe.");
+    }
+  };
+
   const currentList = useMemo(() => {
+    if (level === "crushing") return crushingLines;
     if (!recs) return [];
     if (level === "1") return recs.level1_move_adjustments;
     if (level === "2") return recs.level2_sibling_variants;
     return recs.level3_new_openings;
-  }, [recs, level]);
+  }, [recs, level, crushingLines]);
 
   const safeIdx = currentList.length > 0 ? Math.min(itemIdx, currentList.length - 1) : 0;
 
@@ -96,10 +165,12 @@ export function OpeningsScreen({
       setStepCount(recs.level2_sibling_variants[safeIdx].suggested.root_moves_uci.split(" ").length);
     } else if (level === "3" && recs?.level3_new_openings[safeIdx]) {
       setStepCount(recs.level3_new_openings[safeIdx].suggested.root_moves_uci.split(" ").length);
+    } else if (level === "crushing" && crushingLines[safeIdx]) {
+      setStepCount(1);
     } else {
       setStepCount(0);
     }
-  }, [level, safeIdx, recs]);
+  }, [level, safeIdx, recs, crushingLines]);
 
   const handleSaveLevel1 = async () => {
     const item = recs?.level1_move_adjustments[safeIdx];
@@ -158,11 +229,24 @@ export function OpeningsScreen({
   const l1Item = level === "1" ? recs?.level1_move_adjustments[safeIdx] ?? null : null;
   const l2Item = level === "2" ? recs?.level2_sibling_variants[safeIdx] ?? null : null;
   const l3Item = level === "3" ? recs?.level3_new_openings[safeIdx] ?? null : null;
+  const crushingItem = level === "crushing" ? crushingLines[safeIdx] ?? null : null;
 
   const catalogMoves = (l2Item ?? l3Item)?.suggested.root_moves_uci.split(" ") ?? [];
   const replay = useMemo(
     () => replayUciMoves(catalogMoves, stepCount),
     [catalogMoves, stepCount],
+  );
+
+  const crushingFullMoves = useMemo(
+    () => (crushingItem ? [crushingItem.opp_blunder_uci, ...crushingItem.line_uci] : []),
+    [crushingItem],
+  );
+  const crushingReplay = useMemo(
+    () =>
+      crushingItem
+        ? replayUciMoves(crushingFullMoves, stepCount, crushingItem.trigger_fen)
+        : null,
+    [crushingItem, crushingFullMoves, stepCount],
   );
 
   const previewReplay = useMemo(
@@ -258,6 +342,15 @@ export function OpeningsScreen({
         >
           <span className="n">Nível 3 · {recs?.level3_new_openings.length ?? 0}</span>
           Nova abertura
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={level === "crushing"}
+          onClick={() => setLevel("crushing")}
+        >
+          <span className="n">Crushing · {crushingLines.length}</span>
+          Golpes
         </button>
       </div>
 
@@ -374,6 +467,41 @@ export function OpeningsScreen({
                     <span>substitui {it.replaced_eco}</span>
                   </button>
                 ))}
+              {level === "crushing" &&
+                crushingLines.map((it, idx) => (
+                  <button
+                    key={`cr-${it.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === safeIdx}
+                    className={`rec-chip${idx === safeIdx ? " active" : ""}`}
+                    onClick={() => setItemIdx(idx)}
+                  >
+                    <strong>
+                      {it.eco || "—"} · {it.opp_blunder_san}? → {it.line_san[0] || "—"}
+                    </strong>
+                    <span>
+                      +{formatPctDecimal(it.win_pct_gain)} Win
+                      {it.opp_freq_pct !== null ? ` · ${Math.round(it.opp_freq_pct)}%` : ""}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+
+          {level === "1" && (
+            <div className="crushing-toolbar">
+              <span className="muted-inline">
+                Desempate lances de avaliação equivalente (≤ 30 cp) pelo win rate real na sua faixa.
+              </span>
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={applyingPractical}
+                onClick={() => void handleApplyPracticalScore()}
+              >
+                {applyingPractical ? "Consultando Lichess…" : "Aplicar score prático (Lichess)"}
+              </button>
             </div>
           )}
 
@@ -405,6 +533,22 @@ export function OpeningsScreen({
                   {l1Item.is_tactical_punishment && (
                     <span className="pill-badge warn">Oportunidade tática perdida</span>
                   )}
+                  {l1Item.practical_win_pct !== null &&
+                    l1Item.practical_win_pct !== undefined &&
+                    l1Item.practical_sample_count && (
+                      <div className="practical-badge">
+                        <strong>
+                          Score prático: {formatPct(l1Item.practical_win_pct)}
+                        </strong>{" "}
+                        em {l1Item.practical_sample_count.toLocaleString("pt-BR")} partidas
+                        {l1Item.practical_rating_band
+                          ? ` [${l1Item.practical_rating_band.replaceAll(",", "–")}]`
+                          : ""}
+                        {l1Item.used_practical_override && l1Item.engine_best_san
+                          ? ` · desempate sobre ${l1Item.engine_best_san} (engine)`
+                          : ""}
+                      </div>
+                    )}
                   <h3>
                     {l1Item.eco ? `Em ${l1Item.eco}, ` : ""}troque {l1Item.played_san} por{" "}
                     {l1Item.best_san}
@@ -623,6 +767,174 @@ export function OpeningsScreen({
                 )}
               </div>
             ))}
+
+          {level === "crushing" && (
+            <>
+              <div className="crushing-toolbar">
+                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    disabled={generatingCrushing}
+                    onClick={() => void handleGenerateCrushing(false)}
+                  >
+                    {generatingCrushing ? "Minerando…" : "Minerar das minhas partidas"}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={generatingCrushing}
+                    onClick={() => void handleGenerateCrushing(true)}
+                  >
+                    {generatingCrushing ? "Consultando…" : "Minerar + Lichess Explorer"}
+                  </button>
+                </div>
+                {crushingMsg && <span className="muted-inline">{crushingMsg}</span>}
+              </div>
+
+              {crushingItem && crushingReplay ? (
+                <div className="rec-grid">
+                  <div>
+                    <ChessBoard
+                      fen={crushingReplay.fen}
+                      orientation={crushingItem.side}
+                      lastMove={crushingReplay.lastMove}
+                    />
+                    <div className="stepper">
+                      <button
+                        type="button"
+                        disabled={stepCount <= 0}
+                        onClick={() => setStepCount(0)}
+                      >
+                        «
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stepCount <= 0}
+                        onClick={() => setStepCount((s) => Math.max(0, s - 1))}
+                      >
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stepCount >= crushingFullMoves.length}
+                        onClick={() =>
+                          setStepCount((s) => Math.min(crushingFullMoves.length, s + 1))
+                        }
+                      >
+                        ›
+                      </button>
+                      <button
+                        type="button"
+                        disabled={stepCount >= crushingFullMoves.length}
+                        onClick={() => setStepCount(crushingFullMoves.length)}
+                      >
+                        »
+                      </button>
+                      <span className="step-info">
+                        lance {stepCount}/{crushingFullMoves.length}
+                      </span>
+                    </div>
+                    <p className="board-cap">
+                      <span>
+                        {uciLineToSanFormatted(
+                          crushingFullMoves.slice(0, stepCount),
+                          crushingItem.trigger_fen,
+                        ) || "Posição antes do erro do oponente"}
+                      </span>
+                    </p>
+                  </div>
+
+                  <div className="rec-copy">
+                    <span className="crushing-source-tag">
+                      {SOURCE_LABELS[crushingItem.source]}
+                      {crushingItem.rating_band
+                        ? ` · [${crushingItem.rating_band.replaceAll(",", "–")}]`
+                        : ""}
+                    </span>
+                    <h3>
+                      Quando jogarem {crushingItem.opp_blunder_san}?, puna com{" "}
+                      {crushingItem.line_san[0]}
+                    </h3>
+                    <p className="eco-line">
+                      {crushingItem.eco || "—"} · {crushingItem.opening_name || "Abertura"} · de{" "}
+                      {crushingItem.side === "white" ? "brancas" : "pretas"}
+                    </p>
+                    <p>{crushingItem.short_explanation}</p>
+
+                    <div className="rec-stats">
+                      <div>
+                        <span>Ganho esperado</span>
+                        <strong className="eval-pos">
+                          +{formatPctDecimal(crushingItem.win_pct_gain)} Win
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Vantagem (eval)</span>
+                        <strong>+{(crushingItem.eval_gain_cp / 100).toFixed(1).replace(".", ",")}</strong>
+                      </div>
+                      <div>
+                        <span>Frequência</span>
+                        <strong>
+                          {crushingItem.opp_freq_pct !== null
+                            ? `${Math.round(crushingItem.opp_freq_pct)}%`
+                            : "—"}{" "}
+                          ({crushingItem.opp_sample_count}×)
+                        </strong>
+                      </div>
+                    </div>
+
+                    {crushingItem.alt_defenses.length > 0 && (
+                      <div className="alt-defenses-box">
+                        <span>Outras defesas possíveis:</span>
+                        <ul>
+                          {crushingItem.alt_defenses.map((alt) => (
+                            <li key={alt.opp_uci}>
+                              Se <strong>{alt.opp_san}</strong>
+                              {alt.freq_pct !== null ? ` (${Math.round(alt.freq_pct)}%)` : ""} →
+                              responda <strong>{alt.reply_san}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => onFocusCrushingLine(crushingItem.id)}
+                      >
+                        Treinar golpe
+                      </button>
+                      {crushingItem.sample_game_ids[0] && (
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => onOpenGame(crushingItem.sample_game_ids[0])}
+                        >
+                          Ver partida
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="link-btn danger"
+                        onClick={() => void handleDeleteCrushing(crushingItem.id)}
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="notice-inline">
+                  Nenhum golpe salvo neste filtro ainda. Clique em{" "}
+                  <strong>Minerar das minhas partidas</strong> para extrair imediatamente as
+                  linhas punitivas dos erros mais frequentes dos seus adversários.
+                </div>
+              )}
+            </>
+          )}
         </>
       )}
 

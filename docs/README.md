@@ -24,7 +24,8 @@ docs/
 │   ├── 0008-game-review-drawer-and-clock-analytics.md
 │   ├── 0009-curated-daily-workout-and-line-trainer.md
 │   ├── 0010-dedicated-games-review-screen.md
-│   └── 0011-position-opening-classification-statistics-and-lichess-explorer.md
+│   ├── 0011-position-opening-classification-statistics-and-lichess-explorer.md
+│   └── 0012-practical-score-multipv-and-crushing-lines.md
 └── sprints/                                   # Relatórios de entrega e evidências por sprint
     ├── sprint-00-01-report.md
     ├── sprint-02-report.md
@@ -34,7 +35,8 @@ docs/
     ├── sprint-06-report.md
     ├── sprint-07-report.md
     ├── sprint-08-report.md
-    └── sprint-09-report.md
+    ├── sprint-09-report.md
+    └── sprint-10-report.md
 ```
 
 ## Fluxo de Engenharia

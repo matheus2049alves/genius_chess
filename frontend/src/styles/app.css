@@ -2657,3 +2657,63 @@ td.num {
   padding: 1px 6px;
   border-radius: 2px;
 }
+
+/* ---------- Sprint 10: Practical Score & Crushing Lines ---------- */
+.practical-badge {
+  display: inline-block;
+  margin-bottom: 10px;
+  padding: 5px 10px;
+  border: 1px solid rgba(46, 90, 68, 0.28);
+  background: rgba(46, 90, 68, 0.08);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  border-radius: 2px;
+}
+
+.crushing-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding: 10px 0 4px;
+}
+
+.crushing-source-tag {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--green);
+  background: rgba(46, 90, 68, 0.1);
+  padding: 2px 8px;
+  border-radius: 2px;
+  margin-bottom: 8px;
+}
+
+.alt-defenses-box {
+  margin: 0 0 18px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.35);
+  font-size: 13px;
+}
+
+.alt-defenses-box span {
+  display: block;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.alt-defenses-box ul {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--ink-2);
+}

@@ -99,6 +99,7 @@ async def focus_drill(
             game_id=payload.game_id,
             ply=payload.ply,
             repertoire_line_id=payload.repertoire_line_id,
+            crushing_line_id=payload.crushing_line_id,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

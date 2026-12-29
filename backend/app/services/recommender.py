@@ -11,13 +11,19 @@ import chess
 import chess.pgn
 
 from app.db.database import get_db
-from app.services.engine import compute_win_pct_loss
+from app.services.engine import ChessEngine, compute_win_pct_loss
+from app.services.lichess_explorer import (
+    LichessExplorerClient,
+    rating_band_for_elo,
+    speeds_for_time_class,
+)
 from app.services.opening_catalog import (
     OpeningCatalogItem,
     list_opening_catalog,
     seed_opening_catalog,
 )
 from app.services.pgn_parser import normalize_fen_key
+from app.services.practical_score import choose_practical_move, smoothed_user_win_pct
 from app.services.weakness_report import (
     DEFAULT_TIME_CLASSES,
     Period,
@@ -58,6 +64,12 @@ class MoveAdjustmentRecommendation:
     primary_game_id: int | None = None
     primary_ply: int | None = None
     is_tactical_punishment: bool = False
+    practical_win_pct: float | None = None
+    practical_sample_count: int | None = None
+    practical_rating_band: str | None = None
+    practical_move_freq_pct: float | None = None
+    engine_best_san: str | None = None
+    used_practical_override: bool = False
 
 
 @dataclass(frozen=True)
@@ -73,6 +85,9 @@ class SiblingVariantRecommendation:
     suggested: OpeningCatalogItem
     style_match_score: int
     rationale: str
+    practical_win_pct: float | None = None
+    practical_sample_count: int | None = None
+    practical_rating_band: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,6 +202,9 @@ async def build_opening_recommendations(
     time_classes: Sequence[str] = DEFAULT_TIME_CLASSES,
     min_games_level3: int = MIN_GAMES_LEVEL3,
     limit_per_level: int = 5,
+    explorer_client: LichessExplorerClient | None = None,
+    engine: ChessEngine | None = None,
+    allow_remote_explorer: bool = False,
 ) -> OpeningRecommendationsReport:
     report = await build_weakness_report(
         db_path=db_path,
@@ -194,6 +212,8 @@ async def build_opening_recommendations(
         side=side,
         time_classes=time_classes,
     )
+    rating_band = rating_band_for_elo(report.ratings.rapid or report.ratings.latest_rating)
+    speeds = speeds_for_time_class(report.time_classes[0] if report.time_classes else "rapid")
 
     catalog = await list_opening_catalog(db_path)
     if not catalog:
@@ -379,6 +399,65 @@ async def build_opening_recommendations(
                 if r.primary_game_id is not None and r.primary_ply is not None
                 else None
             )
+            chosen_best_uci = r.best_uci
+            chosen_best_san = r.best_san
+            rationale = r.rationale
+            practical_win_pct: float | None = None
+            practical_sample_count: int | None = None
+            practical_rating_band: str | None = None
+            practical_move_freq_pct: float | None = None
+            engine_best_san: str | None = None
+            used_practical_override = False
+
+            if explorer_client is not None:
+                exp_data = await explorer_client.get_position(
+                    db_path=db_path,
+                    fen_key=r.fen_key,
+                    rating_band=rating_band,
+                    speeds=speeds,
+                    source="lichess",
+                    allow_remote=allow_remote_explorer,
+                )
+                if exp_data is not None:
+                    if engine is not None:
+                        try:
+                            board_obj = chess.Board(r.fen_before)
+                            cands = await engine.analyze_multipv(board_obj, multipv=4)
+                            choice = choose_practical_move(
+                                board=board_obj,
+                                candidates=cands,
+                                explorer_data=exp_data,
+                                mover_color=r.user_color,
+                                profile_style=report.profile.style,
+                            )
+                        except (ValueError, RuntimeError):
+                            choice = None
+                        if choice is not None:
+                            practical_win_pct = choice.practical_win_pct
+                            practical_sample_count = choice.sample_count
+                            practical_rating_band = choice.rating_band
+                            practical_move_freq_pct = choice.freq_pct
+                            if choice.used_practical_override:
+                                chosen_best_uci = choice.uci
+                                chosen_best_san = choice.san
+                                engine_best_san = choice.engine_best_san
+                                used_practical_override = True
+                                rationale += (
+                                    f" Score prático: {choice.practical_win_pct:.1f}% em "
+                                    f"{choice.sample_count} partidas [{choice.rating_band}], "
+                                    f"equivalente em avaliação a {choice.engine_best_san}."
+                                )
+                    else:
+                        stat = next(
+                            (m for m in exp_data.moves if m.uci == chosen_best_uci.lower()),
+                            None,
+                        )
+                        if stat is not None and stat.total >= 10:
+                            practical_win_pct = smoothed_user_win_pct(stat, r.user_color)
+                            practical_sample_count = stat.total
+                            practical_rating_band = exp_data.rating_band
+                            practical_move_freq_pct = stat.freq_pct
+
             level1.append(
                 MoveAdjustmentRecommendation(
                     eco=r.eco,
@@ -388,13 +467,13 @@ async def build_opening_recommendations(
                     fen_key=r.fen_key,
                     played_uci=r.played_uci,
                     played_san=r.played_san,
-                    best_uci=r.best_uci,
-                    best_san=r.best_san,
+                    best_uci=chosen_best_uci,
+                    best_san=chosen_best_san,
                     occurrences=r.occurrences,
                     avg_cp_loss=r.avg_cp_loss,
                     max_cp_loss=r.max_cp_loss,
                     sample_game_ids=r.sample_game_ids,
-                    rationale=r.rationale,
+                    rationale=rationale,
                     move_number=r.move_number,
                     line_prefix_san=prefix_san,
                     refutation_uci=ref_uci,
@@ -403,6 +482,12 @@ async def build_opening_recommendations(
                     primary_game_id=r.primary_game_id,
                     primary_ply=r.primary_ply,
                     is_tactical_punishment=r.is_tactical_punishment,
+                    practical_win_pct=practical_win_pct,
+                    practical_sample_count=practical_sample_count,
+                    practical_rating_band=practical_rating_band,
+                    practical_move_freq_pct=practical_move_freq_pct,
+                    engine_best_san=engine_best_san,
+                    used_practical_override=used_practical_override,
                 )
             )
 
@@ -482,7 +567,49 @@ async def build_opening_recommendations(
             )
 
     l2_candidates.sort(key=lambda x: (-x[0][0], -x[0][1], -x[0][2]))
-    level2 = [rec for _, rec in l2_candidates[:limit_per_level]]
+    level2_raw = [rec for _, rec in l2_candidates[:limit_per_level]]
+    level2: list[SiblingVariantRecommendation] = []
+    for rec in level2_raw:
+        p_win: float | None = None
+        p_cnt: int | None = None
+        p_band: str | None = None
+        if explorer_client is not None:
+            exp_l2 = await explorer_client.get_position(
+                db_path=db_path,
+                fen_key=rec.suggested.fen_key,
+                rating_band=rating_band,
+                speeds=speeds,
+                source="lichess",
+                allow_remote=allow_remote_explorer,
+            )
+            if exp_l2 is not None and exp_l2.total_games >= 10:
+                wins_sum = sum(
+                    m.white if rec.side == "white" else m.black for m in exp_l2.moves
+                )
+                draws_sum = sum(m.draws for m in exp_l2.moves)
+                tot_sum = sum(m.total for m in exp_l2.moves)
+                if tot_sum >= 10:
+                    p_win = round(((wins_sum + 0.5 * draws_sum + 2.0) / (tot_sum + 4.0)) * 100.0, 1)
+                    p_cnt = tot_sum
+                    p_band = exp_l2.rating_band
+        level2.append(
+            SiblingVariantRecommendation(
+                current_eco=rec.current_eco,
+                current_opening_name=rec.current_opening_name,
+                side=rec.side,
+                current_games=rec.current_games,
+                current_score_pct=rec.current_score_pct,
+                current_avg_exit_eval_cp=rec.current_avg_exit_eval_cp,
+                shared_prefix_uci=rec.shared_prefix_uci,
+                shared_prefix_san=rec.shared_prefix_san,
+                suggested=rec.suggested,
+                style_match_score=rec.style_match_score,
+                rationale=rec.rationale,
+                practical_win_pct=p_win,
+                practical_sample_count=p_cnt,
+                practical_rating_band=p_band,
+            )
+        )
 
     # ── Nível 3: Nova abertura compatível com o perfil (guarda de amostra >= 10) ──
     eligible_for_l3 = [

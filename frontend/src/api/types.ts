@@ -398,6 +398,12 @@ export interface MoveAdjustment {
   primary_game_id: number | null;
   primary_ply: number | null;
   is_tactical_punishment: boolean;
+  practical_win_pct?: number | null;
+  practical_sample_count?: number | null;
+  practical_rating_band?: string | null;
+  practical_move_freq_pct?: number | null;
+  engine_best_san?: string | null;
+  used_practical_override?: boolean;
 }
 
 export interface SiblingVariant {
@@ -412,6 +418,9 @@ export interface SiblingVariant {
   suggested: OpeningCatalogItem;
   style_match_score: number;
   rationale: string;
+  practical_win_pct?: number | null;
+  practical_sample_count?: number | null;
+  practical_rating_band?: string | null;
 }
 
 export interface NewOpeningRec {
@@ -489,10 +498,52 @@ export interface DailySessionResponse {
   items: ReviewDrillItem[];
 }
 
+export interface AltDefenseItem {
+  opp_uci: string;
+  opp_san: string;
+  reply_uci: string;
+  reply_san: string;
+  freq_pct: number | null;
+}
+
+export interface CrushingLineItem {
+  id: number;
+  side: "white" | "black";
+  eco: string | null;
+  opening_name: string | null;
+  trigger_fen_key: string;
+  trigger_fen: string;
+  opp_blunder_uci: string;
+  opp_blunder_san: string;
+  opp_freq_pct: number | null;
+  opp_sample_count: number;
+  source: "user_games" | "lichess_explorer" | "hybrid";
+  rating_band: string | null;
+  line_uci: string[];
+  line_san: string[];
+  alt_defenses: AltDefenseItem[];
+  eval_gain_cp: number;
+  win_pct_gain: number;
+  practical_win_pct: number | null;
+  short_explanation: string;
+  sample_game_ids: number[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrushingGenerateResponse {
+  generated: number;
+  updated: number;
+  from_user_games: number;
+  from_explorer: number;
+  total_saved: number;
+}
+
 export interface FocusDrillRequest {
   game_id?: number;
   ply?: number;
   repertoire_line_id?: number;
+  crushing_line_id?: number;
 }
 
 export interface ReviewGenerateResponse {

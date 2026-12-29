@@ -133,3 +133,32 @@ CREATE TABLE IF NOT EXISTS game_opening_deviations (
     top_book_moves_json     TEXT,
     computed_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
+
+-- Sprint 10: Crushing lines ("golpes") a partir de erros frequentes dos oponentes
+CREATE TABLE IF NOT EXISTS crushing_lines (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    side                 TEXT NOT NULL CHECK (side IN ('white', 'black')),
+    eco                  TEXT,
+    opening_name         TEXT,
+    trigger_fen_key      TEXT NOT NULL,
+    trigger_fen          TEXT NOT NULL,
+    opp_blunder_uci      TEXT NOT NULL,
+    opp_blunder_san      TEXT NOT NULL,
+    opp_freq_pct         REAL,
+    opp_sample_count     INTEGER NOT NULL DEFAULT 1,
+    source               TEXT NOT NULL CHECK (source IN ('user_games', 'lichess_explorer', 'hybrid')),
+    rating_band          TEXT,
+    line_uci_json        TEXT NOT NULL,
+    line_san_json        TEXT NOT NULL,
+    alt_defenses_json    TEXT NOT NULL DEFAULT '[]',
+    eval_gain_cp         INTEGER NOT NULL,
+    win_pct_gain         REAL NOT NULL,
+    practical_win_pct    REAL,
+    short_explanation    TEXT NOT NULL,
+    sample_game_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    UNIQUE (side, trigger_fen_key, opp_blunder_uci)
+);
+
+CREATE INDEX IF NOT EXISTS idx_crushing_lines_side_gain ON crushing_lines (side, win_pct_gain DESC);

@@ -348,6 +348,9 @@ export function App() {
               onFocusRepertoireLine={(lineId) =>
                 void handleFocusDrill({ repertoire_line_id: lineId })
               }
+              onFocusCrushingLine={(crushingId) =>
+                void handleFocusDrill({ crushing_line_id: crushingId })
+              }
               onOpenGame={openGameFromScreen}
             />
           )}

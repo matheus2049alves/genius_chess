@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import asdict
 from typing import Literal
 
 import chess
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.db.database import get_db
-from app.schemas.games import GameDetail, GameMoveItem, GamesListResponse, GameSummary
+from app.schemas.games import (
+    GameDetail,
+    GameMoveItem,
+    GamesListResponse,
+    GameSummary,
+    TheoryDeviationResponse,
+)
 from app.services.analysis_worker import _load_known_opening_fens
 from app.services.engine import compute_win_pct_loss, cp_to_win_pct, move_accuracy_pct
 from app.services.move_judgment import JUDGMENT_ORDER, classify_game_move
@@ -16,6 +23,7 @@ from app.services.pgn_parser import (
     extract_user_outcome,
     normalize_fen_key,
 )
+from app.services.theory_deviation import compute_game_theory_deviation
 from app.services.weakness_report import to_user_pov, uci_to_san
 
 router = APIRouter(prefix="/api/games", tags=["games"])
@@ -265,6 +273,26 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
     user_elo = pgn_meta.white_elo if uc == "white" else pgn_meta.black_elo
     opp_elo = pgn_meta.black_elo if uc == "white" else pgn_meta.white_elo
 
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    theory_dev_res = await compute_game_theory_deviation(
+        db_path=settings.database_path,
+        game_id=game_id,
+        explorer_client=explorer_client,
+        allow_remote=False,
+    )
+    lichess_book_cutoff_ply: int | None = None
+    if theory_dev_res.book_source == "lichess":
+        u_p = theory_dev_res.user_deviation_ply
+        o_p = theory_dev_res.opp_deviation_ply
+        if u_p is not None and o_p is not None:
+            lichess_book_cutoff_ply = min(u_p, o_p)
+        elif u_p is not None:
+            lichess_book_cutoff_ply = u_p
+        elif o_p is not None:
+            lichess_book_cutoff_ply = o_p
+        else:
+            lichess_book_cutoff_ply = 21
+
     moves: list[GameMoveItem] = []
     key_moments: list[int] = []
     user_accs: list[float] = []
@@ -298,7 +326,10 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
         wp_loss = compute_win_pct_loss(eb_mover, ea_mover) if has_eval else 0.0
         wp_user = round(cp_to_win_pct(ea_user), 1) if ea_user is not None else None
 
-        is_known_book = phase == "opening" and after_key is not None and after_key in known_opening_fens
+        is_known_book = phase == "opening" and (
+            (after_key is not None and after_key in known_opening_fens)
+            or (lichess_book_cutoff_ply is not None and ply < lichess_book_cutoff_ply)
+        )
         judgment: str | None = None
         if has_eval:
             judgment = classify_game_move(
@@ -400,4 +431,26 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
         moves=moves,
         key_moments=key_moments,
         judgment_counts=ordered_counts,
+        theory_deviation=TheoryDeviationResponse(**asdict(theory_dev_res)),
     )
+
+
+@router.post("/{game_id}/theory-deviation", response_model=TheoryDeviationResponse)
+async def refresh_game_theory_deviation(
+    game_id: int,
+    request: Request,
+    refresh: bool = Query(default=True),
+) -> TheoryDeviationResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    try:
+        res = await compute_game_theory_deviation(
+            db_path=settings.database_path,
+            game_id=game_id,
+            explorer_client=explorer_client,
+            allow_remote=True,
+            force_refresh=refresh,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return TheoryDeviationResponse(**asdict(res))

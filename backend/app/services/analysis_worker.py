@@ -17,6 +17,7 @@ import chess.pgn
 
 from app.db.database import get_db
 from app.services.engine import ChessEngine, PositionEval, compute_cp_loss
+from app.services.opening_classifier import get_static_opening_book_fens
 from app.services.pgn_parser import normalize_fen_key
 from app.services.phase_classifier import classify_game_phases
 from app.services.srs_service import generate_review_items_for_game
@@ -75,7 +76,7 @@ def _add_line_intermediate_fens(
 
 
 async def _load_known_opening_fens(db: aiosqlite.Connection) -> set[str]:
-    known: set[str] = set()
+    known: set[str] = set(get_static_opening_book_fens())
     cursor = await db.execute("SELECT fen_key, root_moves_uci FROM opening_catalog")
     for row in await cursor.fetchall():
         known.add(str(row["fen_key"]))

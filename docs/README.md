@@ -10,7 +10,8 @@ docs/
 ├── plans/                                     # Planos aprovados e escopos detalhados
 │   ├── 00-master-sprint-plan.md               # Plano mestre completo (Sprints 0 a 5)
 │   ├── 01-sprint-05-frontend-plan.md          # Replanejamento da Sprint 5 (Genius Chess UI)
-│   └── 02-evolution-sprints-06-08-plan.md     # Plano de evolução (Sprints 6 a 8)
+│   ├── 02-evolution-sprints-06-08-plan.md     # Plano de evolução (Sprints 6 a 8)
+│   └── 03-evolution-sprints-09-11-plan.md     # Plano de evolução (Sprints 9 a 11)
 ├── adr/                                       # Architecture Decision Records
 │   ├── 0000-template.md                       # Template padrão para novos ADRs
 │   ├── 0001-local-stack-and-database-schema.md
@@ -22,7 +23,8 @@ docs/
 │   ├── 0007-win-probability-accuracy-and-refutation-pv.md
 │   ├── 0008-game-review-drawer-and-clock-analytics.md
 │   ├── 0009-curated-daily-workout-and-line-trainer.md
-│   └── 0010-dedicated-games-review-screen.md
+│   ├── 0010-dedicated-games-review-screen.md
+│   └── 0011-position-opening-classification-statistics-and-lichess-explorer.md
 └── sprints/                                   # Relatórios de entrega e evidências por sprint
     ├── sprint-00-01-report.md
     ├── sprint-02-report.md
@@ -31,7 +33,8 @@ docs/
     ├── sprint-05-report.md
     ├── sprint-06-report.md
     ├── sprint-07-report.md
-    └── sprint-08-report.md
+    ├── sprint-08-report.md
+    └── sprint-09-report.md
 ```
 
 ## Fluxo de Engenharia

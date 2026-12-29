@@ -20,6 +20,7 @@ from app.routers import sync as sync_router
 from app.schemas.games import HealthResponse
 from app.services.analysis_worker import AnalysisQueueWorker
 from app.services.engine import ChessEngine, StockfishEngine
+from app.services.lichess_explorer import LichessExplorerClient
 from app.services.opening_catalog import seed_opening_catalog
 from app.services.srs_service import prune_noisy_untouched_reviews
 
@@ -90,6 +91,13 @@ def create_app(
 
         app.state.settings = resolved_settings
         app.state.http_client = client
+        app.state.explorer_client = LichessExplorerClient(
+            http_client=client,
+            token=resolved_settings.lichess_api_token,
+            base_url=resolved_settings.lichess_explorer_base_url,
+            enabled=resolved_settings.lichess_explorer_enabled,
+            cache_ttl_days=resolved_settings.lichess_explorer_cache_ttl_days,
+        )
         app.state.analysis_worker = worker
         app.state.interactive_engine = interactive_engine
         app.state.engine_ready_to_run = engine_ready
@@ -122,12 +130,17 @@ def create_app(
         async with get_db(cfg.database_path) as db:
             cursor = await db.execute("SELECT COUNT(*) AS cnt FROM games")
             games_count = int((await cursor.fetchone())["cnt"])
+            exp_cursor = await db.execute("SELECT COUNT(*) AS cnt FROM explorer_cache")
+            explorer_cache_count = int((await exp_cursor.fetchone())["cnt"])
+        explorer_client: LichessExplorerClient = request.app.state.explorer_client
         return HealthResponse(
             status="ok",
             database_path=str(cfg.database_path),
             games_count=games_count,
             stockfish_path=cfg.stockfish_path,
             stockfish_available=_is_stockfish_available(cfg.stockfish_path),
+            lichess_explorer_configured=explorer_client.configured,
+            explorer_cache_count=explorer_cache_count,
         )
 
     app.include_router(sync_router.router)

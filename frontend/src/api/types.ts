@@ -8,6 +8,8 @@ export interface HealthResponse {
   games_count: number;
   stockfish_path: string;
   stockfish_available: boolean;
+  lichess_explorer_configured?: boolean;
+  explorer_cache_count?: number;
 }
 
 export interface SyncResponse {
@@ -65,6 +67,82 @@ export interface OpeningEcoStat {
   early_mistakes_per_game: number;
   avg_exit_eval_cp: number | null;
   sample_moves_san: string | null;
+  family?: string | null;
+  score_ci_low?: number | null;
+  score_ci_high?: number | null;
+  shrunk_score_pct?: number | null;
+  expected_score_pct?: number | null;
+  elo_score_delta?: number | null;
+  focus_priority_score?: number;
+  classified_by_position?: boolean;
+}
+
+export interface OpeningFocusItem {
+  eco: string;
+  family: string;
+  opening_name: string | null;
+  user_color: "white" | "black";
+  games_count: number;
+  score_pct: number;
+  expected_score_pct: number | null;
+  elo_score_delta: number | null;
+  score_ci_low: number | null;
+  score_ci_high: number | null;
+  early_mistakes_per_game: number;
+  avg_exit_eval_cp: number | null;
+  priority_score: number;
+  reason: string;
+}
+
+export interface RepeatedPositionMistake {
+  user_color: "white" | "black";
+  fen_key: string;
+  fen_before: string;
+  eco: string | null;
+  opening_name: string | null;
+  move_number: number;
+  occurrences: number;
+  distinct_played_sans: string[];
+  most_common_played_uci: string;
+  most_common_played_san: string;
+  best_uci: string;
+  best_san: string;
+  avg_cp_loss: number;
+  avg_win_pct_loss: number;
+  last_played_at: string;
+  impact_score: number;
+  sample_game_ids: number[];
+  primary_game_id: number;
+  primary_ply: number;
+  line_prefix_san: string | null;
+  refutation_san: string | null;
+}
+
+export interface BookMoveOption {
+  uci: string;
+  san: string;
+  freq_pct: number;
+  win_pct_user: number;
+  total_games: number;
+}
+
+export interface TheoryDeviation {
+  game_id: number;
+  user_deviation_ply: number | null;
+  user_deviation_move_number: number | null;
+  user_deviation_fen_key: string | null;
+  user_deviation_uci: string | null;
+  user_deviation_san: string | null;
+  user_deviation_is_error: boolean;
+  user_deviation_win_pct_loss: number | null;
+  opp_deviation_ply: number | null;
+  opp_deviation_move_number: number | null;
+  opp_deviation_fen_key: string | null;
+  opp_deviation_uci: string | null;
+  opp_deviation_san: string | null;
+  book_source: "lichess" | "local" | string;
+  rating_band: string | null;
+  top_book_moves: BookMoveOption[];
 }
 
 export interface MoveRangeBucket {
@@ -161,6 +239,7 @@ export interface GameDetail extends GameSummary {
   moves: GameMoveItem[];
   key_moments: number[];
   judgment_counts?: Record<string, number>;
+  theory_deviation?: TheoryDeviation | null;
 }
 
 export interface GamesListResponse {
@@ -280,6 +359,8 @@ export interface WeaknessReport {
   move_buckets: MoveRangeBucket[];
   trend_30d: TrendComparison | null;
   time_management: TimeManagementSummary | null;
+  opening_focus?: OpeningFocusItem[];
+  repeated_opening_mistakes?: RepeatedPositionMistake[];
 }
 
 export interface OpeningCatalogItem {

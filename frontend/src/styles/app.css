@@ -2480,3 +2480,180 @@ td.num {
     gap: 6px;
   }
 }
+
+/* ---------- Sprint 9: Opening Focus, Elo Delta, CI & Theory Strip ---------- */
+.focus-openings-block {
+  margin-bottom: 12px;
+}
+
+.focus-openings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.focus-opening-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.focus-opening-card:hover {
+  border-color: var(--green);
+  background: rgba(46, 90, 68, 0.05);
+}
+
+.focus-opening-top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-opening-color {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.focus-opening-card strong {
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.focus-opening-metrics {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.focus-opening-card small {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.elo-delta-pos {
+  color: var(--green);
+}
+
+.elo-delta-neg {
+  color: var(--red);
+}
+
+.ci-sub {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.theory-strip {
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.4);
+  border-radius: 3px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theory-strip-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theory-strip-top > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.theory-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.theory-jump-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  cursor: pointer;
+}
+
+.theory-jump-btn:hover {
+  color: var(--green);
+}
+
+.theory-ok {
+  font-size: 12px;
+  color: var(--green);
+}
+
+.theory-tag {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 2px;
+}
+
+.theory-tag.err {
+  background: rgba(168, 68, 42, 0.14);
+  color: var(--red);
+}
+
+.theory-tag.ok {
+  background: rgba(46, 90, 68, 0.12);
+  color: var(--green);
+}
+
+.theory-moves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.theory-move-chip {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  background: rgba(30, 34, 30, 0.05);
+  padding: 1px 6px;
+  border-radius: 2px;
+}

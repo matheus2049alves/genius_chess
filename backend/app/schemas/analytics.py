@@ -19,6 +19,55 @@ class OpeningEcoStatResponse(BaseModel):
     early_mistakes_per_game: float
     avg_exit_eval_cp: float | None = None
     sample_moves_san: str | None = None
+    family: str | None = None
+    score_ci_low: float | None = None
+    score_ci_high: float | None = None
+    shrunk_score_pct: float | None = None
+    expected_score_pct: float | None = None
+    elo_score_delta: float | None = None
+    focus_priority_score: float = 0.0
+    classified_by_position: bool = False
+
+
+class OpeningFocusItemResponse(BaseModel):
+    eco: str
+    family: str
+    opening_name: str | None = None
+    user_color: str
+    games_count: int
+    score_pct: float
+    expected_score_pct: float | None = None
+    elo_score_delta: float | None = None
+    score_ci_low: float | None = None
+    score_ci_high: float | None = None
+    early_mistakes_per_game: float
+    avg_exit_eval_cp: float | None = None
+    priority_score: float
+    reason: str
+
+
+class RepeatedPositionMistakeResponse(BaseModel):
+    user_color: str
+    fen_key: str
+    fen_before: str
+    eco: str | None = None
+    opening_name: str | None = None
+    move_number: int
+    occurrences: int
+    distinct_played_sans: list[str] = Field(default_factory=list)
+    most_common_played_uci: str
+    most_common_played_san: str
+    best_uci: str
+    best_san: str
+    avg_cp_loss: float
+    avg_win_pct_loss: float
+    last_played_at: str
+    impact_score: float
+    sample_game_ids: list[int] = Field(default_factory=list)
+    primary_game_id: int
+    primary_ply: int
+    line_prefix_san: str | None = None
+    refutation_san: str | None = None
 
 
 class EvalCurvePointResponse(BaseModel):
@@ -158,6 +207,8 @@ class WeaknessReportResponse(BaseModel):
     move_buckets: list[MoveRangeBucketResponse] = Field(default_factory=list)
     trend_30d: TrendComparisonResponse | None = None
     time_management: TimeManagementSummaryResponse | None = None
+    opening_focus: list[OpeningFocusItemResponse] = Field(default_factory=list)
+    repeated_opening_mistakes: list[RepeatedPositionMistakeResponse] = Field(default_factory=list)
 
 
 class SnapshotCreateRequest(BaseModel):

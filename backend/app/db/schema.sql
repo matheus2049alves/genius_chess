@@ -102,3 +102,34 @@ CREATE INDEX IF NOT EXISTS idx_game_moves_game_phase ON game_moves (game_id, pha
 CREATE INDEX IF NOT EXISTS idx_game_moves_fen_before ON game_moves (fen_before);
 CREATE INDEX IF NOT EXISTS idx_review_items_due_at ON review_items (due_at);
 CREATE INDEX IF NOT EXISTS idx_opening_catalog_fen_key ON opening_catalog (fen_key);
+
+-- Sprint 9: Cache local do Lichess Opening Explorer e detecção de desvio de teoria
+CREATE TABLE IF NOT EXISTS explorer_cache (
+    fen_key      TEXT NOT NULL,
+    source       TEXT NOT NULL DEFAULT 'lichess',
+    rating_band  TEXT NOT NULL,
+    speeds       TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    PRIMARY KEY (fen_key, source, rating_band, speeds)
+);
+
+CREATE INDEX IF NOT EXISTS idx_explorer_cache_fetched_at ON explorer_cache (fetched_at);
+
+CREATE TABLE IF NOT EXISTS game_opening_deviations (
+    game_id                 INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    user_deviation_ply      INTEGER,
+    user_deviation_fen_key  TEXT,
+    user_deviation_uci      TEXT,
+    user_deviation_san      TEXT,
+    user_deviation_is_error INTEGER NOT NULL DEFAULT 0 CHECK (user_deviation_is_error IN (0, 1)),
+    user_deviation_wp_loss  REAL,
+    opp_deviation_ply       INTEGER,
+    opp_deviation_fen_key   TEXT,
+    opp_deviation_uci       TEXT,
+    opp_deviation_san       TEXT,
+    book_source             TEXT NOT NULL DEFAULT 'local',
+    rating_band             TEXT,
+    top_book_moves_json     TEXT,
+    computed_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);

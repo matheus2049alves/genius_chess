@@ -11,6 +11,8 @@ class HealthResponse(BaseModel):
     games_count: int
     stockfish_path: str
     stockfish_available: bool
+    lichess_explorer_configured: bool = False
+    explorer_cache_count: int = 0
 
 
 class SyncRequest(BaseModel):
@@ -83,11 +85,39 @@ class GameMoveItem(BaseModel):
     time_spent_sec: float | None = None
 
 
+class BookMoveOptionResponse(BaseModel):
+    uci: str
+    san: str
+    freq_pct: float
+    win_pct_user: float
+    total_games: int
+
+
+class TheoryDeviationResponse(BaseModel):
+    game_id: int
+    user_deviation_ply: int | None = None
+    user_deviation_move_number: int | None = None
+    user_deviation_fen_key: str | None = None
+    user_deviation_uci: str | None = None
+    user_deviation_san: str | None = None
+    user_deviation_is_error: bool = False
+    user_deviation_win_pct_loss: float | None = None
+    opp_deviation_ply: int | None = None
+    opp_deviation_move_number: int | None = None
+    opp_deviation_fen_key: str | None = None
+    opp_deviation_uci: str | None = None
+    opp_deviation_san: str | None = None
+    book_source: str = "local"
+    rating_band: str | None = None
+    top_book_moves: list[BookMoveOptionResponse] = Field(default_factory=list)
+
+
 class GameDetail(GameSummary):
     pgn_raw: str
     moves: list[GameMoveItem] = Field(default_factory=list)
     key_moments: list[int] = Field(default_factory=list)
     judgment_counts: dict[str, int] = Field(default_factory=dict)
+    theory_deviation: TheoryDeviationResponse | None = None
 
 
 class GamesListResponse(BaseModel):

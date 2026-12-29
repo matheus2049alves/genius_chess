@@ -28,7 +28,7 @@ interface DashboardScreenProps {
   onOpenEcoGames: (eco: string) => void;
 }
 
-type SortKey = "games" | "score" | "exit_eval";
+type SortKey = "games" | "score" | "elo_delta" | "exit_eval";
 const GOAL_STORAGE_KEY = "genius_chess_rating_goal";
 
 function getPhaseVerdicts(report: WeaknessReport): {
@@ -160,6 +160,12 @@ export function DashboardScreen({
     const rows = [...(report?.opening.by_eco ?? [])];
     if (sortKey === "score") {
       rows.sort((a, b) => a.score_pct - b.score_pct || b.games_count - a.games_count);
+    } else if (sortKey === "elo_delta") {
+      rows.sort(
+        (a, b) =>
+          (a.elo_score_delta ?? 9999) - (b.elo_score_delta ?? 9999) ||
+          b.games_count - a.games_count,
+      );
     } else if (sortKey === "exit_eval") {
       rows.sort(
         (a, b) =>
@@ -196,6 +202,8 @@ export function DashboardScreen({
   const gap = activeRating.value !== null ? Math.max(0, goal - activeRating.value) : null;
 
   const level1Errors = recs?.level1_move_adjustments ?? [];
+  const repeatedMistakes = report?.repeated_opening_mistakes ?? [];
+  const openingFocus = report?.opening_focus ?? [];
   const topBlunders = report?.top_blunders.slice(0, 4) ?? [];
   const trend = report?.trend_30d;
 
@@ -525,9 +533,53 @@ export function DashboardScreen({
             </div>
 
             <hr className="rule" />
-            <h3 className="section">Aberturas, por resultado</h3>
+            {openingFocus.length > 0 && (
+              <div className="focus-openings-block">
+                <h3 className="section">Foco de abertura</h3>
+                <p className="section-note">
+                  Priorizado por frequência, déficit contra o score esperado pelo Elo e erros precoces (com ajuste para amostras pequenas).
+                </p>
+                <div className="focus-openings-grid">
+                  {openingFocus.map((item) => (
+                    <button
+                      key={`${item.eco}-${item.family}-${item.user_color}`}
+                      type="button"
+                      className="focus-opening-card"
+                      onClick={() => {
+                        if (item.eco !== "N/A") onOpenEcoGames(item.eco);
+                      }}
+                    >
+                      <div className="focus-opening-top">
+                        <span className="eco">{item.eco}</span>
+                        <span className="focus-opening-color">
+                          <span
+                            className={`side-dot${item.user_color === "black" ? " black" : ""}`}
+                          />
+                          {item.user_color === "white" ? "Brancas" : "Pretas"} · {item.games_count} jogos
+                        </span>
+                      </div>
+                      <strong>{item.opening_name || item.family || item.eco}</strong>
+                      <div className="focus-opening-metrics">
+                        <span>{formatPct(item.score_pct)}</span>
+                        {item.elo_score_delta !== null && (
+                          <span className={item.elo_score_delta >= 0 ? "elo-delta-pos" : "elo-delta-neg"}>
+                            {item.elo_score_delta >= 0 ? "+" : "−"}
+                            {formatDecimalPt(Math.abs(item.elo_score_delta))} pp Elo
+                          </span>
+                        )}
+                      </div>
+                      <small>{item.reason}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <h3 className="section" style={openingFocus.length > 0 ? { marginTop: 28 } : undefined}>
+              Aberturas, por resultado
+            </h3>
             <p className="section-note">
-              Aberturas agrupadas por família real dentro de cada código ECO. Clique no cabeçalho para ordenar.
+              Classificadas por posição (resolve transposições) e agrupadas por família. Clique no cabeçalho para ordenar.
             </p>
             {sortedEcos.length === 0 ? (
               <div className="notice-inline">
@@ -558,6 +610,15 @@ export function DashboardScreen({
                         Score
                       </button>
                     </th>
+                    <th className="hide-sm">
+                      <button
+                        type="button"
+                        className={`sort-th${sortKey === "elo_delta" ? " active" : ""}`}
+                        onClick={() => setSortKey("elo_delta")}
+                      >
+                        Δ Elo
+                      </button>
+                    </th>
                     <th>
                       <button
                         type="button"
@@ -576,9 +637,10 @@ export function DashboardScreen({
                     const dPct = Math.round((row.draws / total) * 100);
                     const lPct = Math.max(0, 100 - wPct - dPct);
                     const evalVal = row.avg_exit_eval_cp;
+                    const eloDelta = row.elo_score_delta ?? null;
                     return (
                       <tr
-                        key={`${row.eco}-${row.opening_name}-${row.user_color}`}
+                        key={`${row.eco}-${row.family ?? row.opening_name}-${row.user_color}`}
                         className="eco-row-btn"
                         onClick={() => {
                           if (row.eco !== "N/A") onOpenEcoGames(row.eco);
@@ -590,7 +652,7 @@ export function DashboardScreen({
                             className={`side-dot${row.user_color === "black" ? " black" : ""}`}
                             aria-label={row.user_color === "black" ? "de pretas" : "de brancas"}
                           />
-                          <span className="opening">{row.opening_name || row.eco}</span>
+                          <span className="opening">{row.family || row.opening_name || row.eco}</span>
                           {row.sample_moves_san && (
                             <span className="line-moves">{row.sample_moves_san}</span>
                           )}
@@ -606,7 +668,33 @@ export function DashboardScreen({
                             {row.wins}V · {row.draws}E · {row.losses}D
                           </div>
                         </td>
-                        <td className="num">{formatPct(row.score_pct)}</td>
+                        <td
+                          className="num"
+                          title={
+                            row.score_ci_low !== null && row.score_ci_low !== undefined
+                              ? `IC 95%: ${row.score_ci_low}%–${row.score_ci_high}%`
+                              : undefined
+                          }
+                        >
+                          {formatPct(row.score_pct)}
+                          {row.score_ci_low !== null &&
+                            row.score_ci_low !== undefined &&
+                            row.score_ci_high !== null &&
+                            row.score_ci_high !== undefined && (
+                              <span className="ci-sub">
+                                {Math.round(row.score_ci_low)}–{Math.round(row.score_ci_high)}%
+                              </span>
+                            )}
+                        </td>
+                        <td
+                          className={`num hide-sm${
+                            eloDelta !== null ? (eloDelta >= 0 ? " elo-delta-pos" : " elo-delta-neg") : ""
+                          }`}
+                        >
+                          {eloDelta !== null
+                            ? `${eloDelta >= 0 ? "+" : "−"}${formatDecimalPt(Math.abs(eloDelta))}`
+                            : "—"}
+                        </td>
                         <td
                           className={`num${
                             evalVal !== null ? (evalVal >= 0 ? " eval-pos" : " eval-neg") : ""
@@ -624,49 +712,81 @@ export function DashboardScreen({
             <hr className="rule" />
             <h3 className="section">Erros que mais custaram pontos</h3>
             <p className="section-note">
-              Ajustes recorrentes na abertura e momentos de maior queda na chance de vitória.
+              Erros de abertura agrupados por posição normalizada (FEN) e momentos de maior queda na chance de vitória.
             </p>
-            {level1Errors.length === 0 && topBlunders.length === 0 ? (
+            {repeatedMistakes.length === 0 && level1Errors.length === 0 && topBlunders.length === 0 ? (
               <div className="notice-inline">Nenhum erro crítico registrado neste filtro.</div>
             ) : (
               <div>
-                {level1Errors.slice(0, 3).map((item) => (
-                  <div className="repeat" key={`${item.user_color}-${item.fen_key}-${item.played_uci}`}>
-                    <div className="moves">
-                      {item.eco || "Abertura"} · lance {item.move_number}: {item.played_san}
-                      <small>
-                        melhor: <strong>{item.best_san}</strong>
-                        {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
-                      </small>
-                    </div>
-                    <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
-                    <span className="times">
-                      {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
-                    </span>
-                    {item.primary_game_id && (
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => onOpenGame(item.primary_game_id!, item.primary_ply ?? undefined)}
-                      >
-                        Ver partida
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => {
-                        if (item.primary_game_id && item.primary_ply) {
-                          onFocusGameMove(item.primary_game_id, item.primary_ply);
-                        } else {
-                          onGoToDrills("opening_line");
-                        }
-                      }}
-                    >
-                      Treinar
-                    </button>
-                  </div>
-                ))}
+                {repeatedMistakes.length > 0
+                  ? repeatedMistakes.slice(0, 4).map((item) => (
+                      <div className="repeat" key={`rep-${item.user_color}-${item.fen_key}`}>
+                        <div className="moves">
+                          {item.eco || "Abertura"} · lance {item.move_number}:{" "}
+                          {item.distinct_played_sans.join(", ")}
+                          <small>
+                            melhor: <strong>{item.best_san}</strong>
+                            {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
+                            {item.line_prefix_san ? ` · ${item.line_prefix_san}` : ""}
+                          </small>
+                        </div>
+                        <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
+                        <span className="times">
+                          {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
+                        </span>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => onOpenGame(item.primary_game_id, item.primary_ply)}
+                        >
+                          Ver partida
+                        </button>
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => onFocusGameMove(item.primary_game_id, item.primary_ply)}
+                        >
+                          Treinar
+                        </button>
+                      </div>
+                    ))
+                  : level1Errors.slice(0, 3).map((item) => (
+                      <div className="repeat" key={`${item.user_color}-${item.fen_key}-${item.played_uci}`}>
+                        <div className="moves">
+                          {item.eco || "Abertura"} · lance {item.move_number}: {item.played_san}
+                          <small>
+                            melhor: <strong>{item.best_san}</strong>
+                            {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
+                          </small>
+                        </div>
+                        <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
+                        <span className="times">
+                          {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
+                        </span>
+                        {item.primary_game_id && (
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => onOpenGame(item.primary_game_id!, item.primary_ply ?? undefined)}
+                          >
+                            Ver partida
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="link-btn"
+                          onClick={() => {
+                            if (item.primary_game_id && item.primary_ply) {
+                              onFocusGameMove(item.primary_game_id, item.primary_ply);
+                            } else {
+                              onGoToDrills("opening_line");
+                            }
+                          }}
+                        >
+                          Treinar
+                        </button>
+                      </div>
+                    ))}
                 {topBlunders.map((b) => {
                   const playedSan = b.played_san || uciToSanSafe(b.fen_before, b.played_uci);
                   const bestSan = b.best_san || uciToSanSafe(b.fen_before, b.best_uci);

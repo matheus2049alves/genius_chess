@@ -16,6 +16,7 @@ import type {
   ReviewStats,
   SideFilter,
   SyncResponse,
+  TheoryDeviation,
   WeaknessReport,
 } from "./types";
 
@@ -101,6 +102,11 @@ export const api = {
   },
 
   getGameDetail: (gameId: number) => requestJson<GameDetail>(`/api/games/${gameId}`),
+
+  computeGameTheoryDeviation: (gameId: number, refresh = true) =>
+    requestJson<TheoryDeviation>(`/api/games/${gameId}/theory-deviation?refresh=${refresh}`, {
+      method: "POST",
+    }),
 
   getWeaknesses: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
     const qs = new URLSearchParams({

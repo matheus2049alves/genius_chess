@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     stockfish_workers: int = 2
     auto_analyze_on_startup: bool = True
     auto_analyze_after_sync: bool = True
+    lichess_api_token: str | None = None
+    lichess_explorer_enabled: bool = True
+    lichess_explorer_cache_ttl_days: int = 30
+    lichess_explorer_base_url: str = "https://explorer.lichess.ovh"
     cors_origins: list[str] = ["http://localhost:8080", "http://127.0.0.1:8080"]
 
     @field_validator("database_path", mode="before")

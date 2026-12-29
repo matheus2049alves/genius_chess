@@ -112,6 +112,7 @@ export function GamesScreen({
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [checkingTheory, setCheckingTheory] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
@@ -200,6 +201,22 @@ export function GamesScreen({
     setPendingPromo(null);
     setActiveNodeId(nodeId);
   }, []);
+
+  const handleCheckLichessTheory = async () => {
+    if (!detail) return;
+    setCheckingTheory(true);
+    setError(null);
+    try {
+      await api.computeGameTheoryDeviation(detail.id, true);
+      const updated = await api.getGameDetail(detail.id);
+      setDetail(updated);
+      setTree(buildVariationTree(updated));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao consultar Lichess Explorer.");
+    } finally {
+      setCheckingTheory(false);
+    }
+  };
 
   // Atalhos de teclado: ← / → / Home / End / Esc
   useEffect(() => {
@@ -718,6 +735,63 @@ export function GamesScreen({
               </div>
 
               <div className="game-review-side">
+                {detail.theory_deviation && (
+                  <div className="theory-strip">
+                    <div className="theory-strip-top">
+                      <div>
+                        <span className="theory-label">
+                          Livro ({detail.theory_deviation.book_source === "lichess" ? `Lichess ${detail.theory_deviation.rating_band ?? ""}`.trim() : "Base local"})
+                        </span>
+                        {detail.theory_deviation.user_deviation_ply ? (
+                          <button
+                            type="button"
+                            className="theory-jump-btn"
+                            onClick={() =>
+                              tree.nodes[`m-${detail.theory_deviation!.user_deviation_ply}`] &&
+                              goToNode(`m-${detail.theory_deviation!.user_deviation_ply}`)
+                            }
+                          >
+                            Saiu no lance {detail.theory_deviation.user_deviation_move_number} (
+                            {detail.theory_deviation.user_deviation_san})
+                          </button>
+                        ) : (
+                          <span className="theory-ok">Dentro da teoria até o fim da abertura</span>
+                        )}
+                        {detail.theory_deviation.user_deviation_ply && (
+                          <span
+                            className={`theory-tag${detail.theory_deviation.user_deviation_is_error ? " err" : " ok"}`}
+                          >
+                            {detail.theory_deviation.user_deviation_is_error
+                              ? "Erro teórico"
+                              : "Novidade"}
+                          </span>
+                        )}
+                      </div>
+                      {detail.theory_deviation.book_source !== "lichess" && (
+                        <button
+                          type="button"
+                          className="action-chip ghost"
+                          disabled={checkingTheory}
+                          onClick={() => void handleCheckLichessTheory()}
+                        >
+                          {checkingTheory ? "Consultando…" : "Checar no Lichess"}
+                        </button>
+                      )}
+                    </div>
+                    {detail.theory_deviation.top_book_moves.length > 0 && (
+                      <div className="theory-moves">
+                        <span>Teoria comum:</span>
+                        {detail.theory_deviation.top_book_moves.map((opt) => (
+                          <span key={opt.uci} className="theory-move-chip">
+                            <strong>{opt.san}</strong> {Math.round(opt.freq_pct)}% ·{" "}
+                            {Math.round(opt.win_pct_user)}% pts
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {judgmentSummary.length > 0 && (
                   <div className="judgment-summary-strip" aria-label="Resumo de lances">
                     {judgmentSummary.map((j) => (

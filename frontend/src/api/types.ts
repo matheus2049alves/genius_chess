@@ -117,21 +117,38 @@ export interface GameSummary {
   termination: string | null;
 }
 
+export interface PositionAnalysisResponse {
+  fen: string;
+  eval_cp: number;
+  mate_in: number | null;
+  best_uci: string | null;
+  best_san: string | null;
+  pv_uci: string[];
+  pv_san: string | null;
+  cached: boolean;
+}
+
 export interface GameMoveItem {
   id: number;
   ply: number;
   phase: "opening" | "middlegame" | "endgame";
   fen_before: string;
+  fen_after?: string | null;
   played_uci: string;
   best_uci: string | null;
   eval_before_cp: number | null;
   eval_after_cp: number | null;
+  mate_before?: number | null;
+  mate_after?: number | null;
   cp_loss: number | null;
   is_user_move: boolean;
   move_number: number;
   san: string | null;
   best_san: string | null;
+  best_pv_uci?: string[] | null;
+  best_pv_san?: string | null;
   refutation_san: string | null;
+  refutation_pv_uci?: string[] | null;
   win_pct_user: number | null;
   win_pct_loss: number | null;
   judgment: string | null;
@@ -143,6 +160,7 @@ export interface GameDetail extends GameSummary {
   pgn_raw: string;
   moves: GameMoveItem[];
   key_moments: number[];
+  judgment_counts?: Record<string, number>;
 }
 
 export interface GamesListResponse {

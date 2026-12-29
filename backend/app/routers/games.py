@@ -3,27 +3,65 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Literal
 
+import chess
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.db.database import get_db
 from app.schemas.games import GameDetail, GameMoveItem, GamesListResponse, GameSummary
+from app.services.analysis_worker import _load_known_opening_fens
 from app.services.engine import compute_win_pct_loss, cp_to_win_pct, move_accuracy_pct
-from app.services.pgn_parser import extract_pgn_clocks_and_meta, extract_user_outcome
-from app.services.weakness_report import lookup_refutations_batch, to_user_pov, uci_to_san
+from app.services.move_judgment import JUDGMENT_ORDER, classify_game_move
+from app.services.pgn_parser import (
+    extract_pgn_clocks_and_meta,
+    extract_user_outcome,
+    normalize_fen_key,
+)
+from app.services.weakness_report import to_user_pov, uci_to_san
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 
+_NEGATIVE_JUDGMENTS = frozenset({"inaccuracy", "mistake", "miss", "blunder"})
 
-def _judge_move(played_uci: str, best_uci: str | None, win_pct_loss: float) -> str:
-    if best_uci and played_uci == best_uci:
-        return "best"
-    if win_pct_loss >= 15.0:
-        return "blunder"
-    if win_pct_loss >= 10.0:
-        return "mistake"
-    if win_pct_loss >= 5.0:
-        return "inaccuracy"
-    return "good"
+
+def _extract_pv_uci(
+    pv_raw: str | None,
+    fallback_best_uci: str | None,
+    max_plies: int = 5,
+) -> list[str]:
+    if pv_raw:
+        tokens = [tok for tok in pv_raw.split() if tok][:max_plies]
+        if tokens:
+            return tokens
+    if fallback_best_uci:
+        return [fallback_best_uci]
+    return []
+
+
+def _format_pv_san(
+    board: chess.Board | None,
+    uci_seq: list[str],
+    max_plies: int = 3,
+) -> str | None:
+    if board is None or not uci_seq:
+        return None
+    sim = board.copy(stack=False)
+    sans: list[str] = []
+    for uci in uci_seq[:max_plies]:
+        try:
+            move = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if move not in sim.legal_moves:
+            break
+        sans.append(sim.san(move))
+        sim.push(move)
+    return " ".join(sans) if sans else None
+
+
+def _mate_to_pov(mate_white: int | None, color: str) -> int | None:
+    if mate_white is None:
+        return None
+    return mate_white if color == "white" else -mate_white
 
 
 @router.get("", response_model=GamesListResponse)
@@ -173,12 +211,51 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
         )
         move_rows = await moves_cursor.fetchall()
 
-        ref_pairs = [
-            (str(m["fen_before"]), str(m["played_uci"]))
-            for m in move_rows
-            if m["is_user_move"] and m["played_uci"] != m["best_uci"]
-        ]
-        ref_map = await lookup_refutations_batch(db, ref_pairs)
+        known_opening_fens = await _load_known_opening_fens(db)
+
+        parsed_moves: list[tuple[chess.Board | None, chess.Board | None, str | None, str | None, str | None]] = []
+        unique_fen_keys: set[str] = set()
+        for m in move_rows:
+            fen_before = str(m["fen_before"])
+            played_uci = str(m["played_uci"])
+            board_before: chess.Board | None = None
+            board_after: chess.Board | None = None
+            fen_after: str | None = None
+            before_key: str | None = None
+            after_key: str | None = None
+            try:
+                board_before = chess.Board(fen_before)
+                before_key = normalize_fen_key(board_before)
+                unique_fen_keys.add(before_key)
+                move = chess.Move.from_uci(played_uci)
+                if move in board_before.legal_moves:
+                    board_after = board_before.copy(stack=False)
+                    board_after.push(move)
+                    fen_after = board_after.fen()
+                    after_key = normalize_fen_key(board_after)
+                    unique_fen_keys.add(after_key)
+            except ValueError:
+                pass
+            parsed_moves.append((board_before, board_after, fen_after, before_key, after_key))
+
+        pos_cache: dict[str, tuple[int | None, str | None, str | None]] = {}
+        if unique_fen_keys:
+            keys_list = list(unique_fen_keys)
+            for idx in range(0, len(keys_list), 450):
+                chunk = keys_list[idx : idx + 450]
+                ph = ",".join("?" for _ in chunk)
+                pos_rows = await (
+                    await db.execute(
+                        f"SELECT fen_key, mate_in, best_move_uci, pv_uci FROM positions WHERE fen_key IN ({ph})",
+                        chunk,
+                    )
+                ).fetchall()
+                for pr in pos_rows:
+                    pos_cache[str(pr["fen_key"])] = (
+                        int(pr["mate_in"]) if pr["mate_in"] is not None else None,
+                        str(pr["best_move_uci"]) if pr["best_move_uci"] else None,
+                        str(pr["pv_uci"]) if pr["pv_uci"] else None,
+                    )
 
     uc = str(row["user_color"])
     opponent = str(row["black"]) if uc == "white" else str(row["white"])
@@ -192,46 +269,97 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
     key_moments: list[int] = []
     user_accs: list[float] = []
     blunders_count = 0
+    judgment_counts_raw: dict[str, int] = defaultdict(int)
+    prev_win_pct_loss = 0.0
 
-    for m in move_rows:
+    for m, (board_before, board_after, fen_after, before_key, after_key) in zip(
+        move_rows, parsed_moves, strict=True
+    ):
         ply = int(m["ply"])
         is_user = bool(m["is_user_move"])
         fen_before = str(m["fen_before"])
         played_uci = str(m["played_uci"])
         best_uci = str(m["best_uci"]) if m["best_uci"] else None
+        phase = str(m["phase"])
+
+        before_pos = pos_cache.get(before_key, (None, None, None)) if before_key else (None, None, None)
+        after_pos = pos_cache.get(after_key, (None, None, None)) if after_key else (None, None, None)
+        mate_before_white, _, before_pv_raw = before_pos
+        mate_after_white, after_best_uci, after_pv_raw = after_pos
 
         mover_color = "white" if ply % 2 == 1 else "black"
         eb_mover = to_user_pov(m["eval_before_cp"], mover_color)
         ea_mover = to_user_pov(m["eval_after_cp"], mover_color)
         ea_user = to_user_pov(m["eval_after_cp"], uc)
-        wp_loss = compute_win_pct_loss(eb_mover, ea_mover) if (eb_mover is not None and ea_mover is not None) else 0.0
-        wp_user = round(cp_to_win_pct(ea_user), 1) if ea_user is not None else None
-        judgment = _judge_move(played_uci, best_uci, wp_loss) if (eb_mover is not None and ea_mover is not None) else None
 
-        if is_user and eb_mover is not None and ea_mover is not None:
+        has_eval = eb_mover is not None and ea_mover is not None
+        wp_before = cp_to_win_pct(eb_mover) if has_eval else 50.0
+        wp_after = cp_to_win_pct(ea_mover) if has_eval else 50.0
+        wp_loss = compute_win_pct_loss(eb_mover, ea_mover) if has_eval else 0.0
+        wp_user = round(cp_to_win_pct(ea_user), 1) if ea_user is not None else None
+
+        is_known_book = phase == "opening" and after_key is not None and after_key in known_opening_fens
+        judgment: str | None = None
+        if has_eval:
+            judgment = classify_game_move(
+                phase=phase,
+                fen_before=fen_before,
+                fen_after=fen_after,
+                played_uci=played_uci,
+                best_uci=best_uci,
+                eval_before_mover_cp=eb_mover,
+                eval_after_mover_cp=ea_mover,
+                mate_before_mover=_mate_to_pov(mate_before_white, mover_color),
+                mate_after_mover=_mate_to_pov(mate_after_white, mover_color),
+                win_pct_before=wp_before,
+                win_pct_after=wp_after,
+                win_pct_loss=wp_loss,
+                prev_win_pct_loss=prev_win_pct_loss,
+                is_known_book=is_known_book,
+            )
+
+        if is_user and has_eval:
             user_accs.append(move_accuracy_pct(wp_loss))
             if wp_loss >= 15.0:
                 blunders_count += 1
             if wp_loss >= 12.0:
                 key_moments.append(ply)
+            if judgment:
+                judgment_counts_raw[judgment] += 1
 
-        _, ref_san = ref_map.get((fen_before, played_uci), (None, None)) if is_user else (None, None)
+        best_pv_uci = _extract_pv_uci(before_pv_raw, best_uci, max_plies=5)
+        best_pv_san = _format_pv_san(board_before, best_pv_uci, max_plies=4) if best_pv_uci else None
+
+        ref_pv_uci: list[str] | None = None
+        ref_san: str | None = None
+        if judgment in _NEGATIVE_JUDGMENTS:
+            extracted_ref = _extract_pv_uci(after_pv_raw, after_best_uci, max_plies=5)
+            if extracted_ref:
+                ref_pv_uci = extracted_ref
+                ref_san = _format_pv_san(board_after, extracted_ref, max_plies=3)
+
         moves.append(
             GameMoveItem(
                 id=int(m["id"]),
                 ply=ply,
                 phase=m["phase"],
                 fen_before=fen_before,
+                fen_after=fen_after,
                 played_uci=played_uci,
                 best_uci=best_uci,
                 eval_before_cp=m["eval_before_cp"],
                 eval_after_cp=m["eval_after_cp"],
+                mate_before=mate_before_white,
+                mate_after=mate_after_white,
                 cp_loss=m["cp_loss"],
                 is_user_move=is_user,
                 move_number=(ply + 1) // 2,
                 san=uci_to_san(fen_before, played_uci),
                 best_san=uci_to_san(fen_before, best_uci),
-                refutation_san=ref_san if (judgment in {"inaccuracy", "mistake", "blunder"}) else None,
+                best_pv_uci=best_pv_uci or None,
+                best_pv_san=best_pv_san,
+                refutation_san=ref_san,
+                refutation_pv_uci=ref_pv_uci,
                 win_pct_user=wp_user,
                 win_pct_loss=wp_loss,
                 judgment=judgment,
@@ -239,7 +367,13 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
                 time_spent_sec=pgn_meta.time_spent_by_ply.get(ply),
             )
         )
+        prev_win_pct_loss = wp_loss
 
+    ordered_counts = {
+        key: judgment_counts_raw[key]
+        for key in JUDGMENT_ORDER
+        if judgment_counts_raw.get(key, 0) > 0
+    }
     acc_pct = round(sum(user_accs) / len(user_accs), 1) if user_accs else None
     return GameDetail(
         id=int(row["id"]),
@@ -265,4 +399,5 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
         termination=pgn_meta.termination,
         moves=moves,
         key_moments=key_moments,
+        judgment_counts=ordered_counts,
     )

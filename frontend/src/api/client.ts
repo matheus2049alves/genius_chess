@@ -7,6 +7,7 @@ import type {
   HealthResponse,
   OpeningRecommendationsReport,
   Period,
+  PositionAnalysisResponse,
   RepertoireLine,
   ReviewAnswerResponse,
   ReviewDrillItem,
@@ -73,6 +74,13 @@ export const api = {
     }),
 
   getAnalysisStatus: () => requestJson<AnalysisStatusResponse>("/api/analysis/status"),
+
+  analyzePosition: (fen: string, signal?: AbortSignal) =>
+    requestJson<PositionAnalysisResponse>("/api/analysis/position", {
+      method: "POST",
+      body: JSON.stringify({ fen }),
+      signal,
+    }),
 
   listGames: (params: {
     time_class?: string;

@@ -59,6 +59,8 @@ def create_app(
                 engine=engine,
                 concurrency=1,
             )
+            interactive_engine: ChessEngine = engine
+            owns_interactive_engine = False
         else:
             def _make_engine() -> ChessEngine:
                 return StockfishEngine(
@@ -74,6 +76,14 @@ def create_app(
                 engine_factory=_make_engine,
                 concurrency=max(1, resolved_settings.stockfish_workers),
             )
+            interactive_engine = StockfishEngine(
+                path=resolved_settings.stockfish_path,
+                depth=resolved_settings.stockfish_depth,
+                time_limit_sec=resolved_settings.stockfish_time_limit_sec,
+                threads=1,
+                hash_mb=64,
+            )
+            owns_interactive_engine = True
         await worker.start()
         if resolved_settings.auto_analyze_on_startup and engine_ready:
             await worker.enqueue_games(limit=None)
@@ -81,11 +91,14 @@ def create_app(
         app.state.settings = resolved_settings
         app.state.http_client = client
         app.state.analysis_worker = worker
+        app.state.interactive_engine = interactive_engine
         app.state.engine_ready_to_run = engine_ready
         try:
             yield
         finally:
             await worker.stop()
+            if owns_interactive_engine:
+                await interactive_engine.stop()
             if owns_client:
                 await client.aclose()
 

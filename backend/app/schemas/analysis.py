@@ -42,3 +42,18 @@ class AnalysisStatusResponse(BaseModel):
     last_error: str | None
     counts: AnalysisCounts
     by_time_class: dict[str, TimeClassCounts]
+
+
+class PositionAnalysisRequest(BaseModel):
+    fen: str = Field(..., min_length=10, max_length=200)
+
+
+class PositionAnalysisResponse(BaseModel):
+    fen: str
+    eval_cp: int
+    mate_in: int | None = None
+    best_uci: str | None = None
+    best_san: str | None = None
+    pv_uci: list[str] = Field(default_factory=list)
+    pv_san: str | None = None
+    cached: bool = False

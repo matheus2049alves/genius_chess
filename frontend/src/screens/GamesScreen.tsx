@@ -1,9 +1,30 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Key } from "chessground/types";
 import { api } from "../api/client";
 import type { GameDetail, GameMoveItem, GameSummary } from "../api/types";
 import type { GlobalTimeClass } from "../App";
-import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
-import { formatClockSec, formatPctDecimal, splitUci } from "../utils/chessHelpers";
+import { ChessBoard, type BoardArrow, type BoardBadge } from "../components/ChessBoard";
+import { EvalBar } from "../components/EvalBar";
+import { JUDGMENT_ORDER, MoveBadge } from "../components/MoveBadge";
+import {
+  formatClockSec,
+  formatPctDecimal,
+  getLegalDests,
+  getTurnColor,
+  isPromotionMove,
+  splitUci,
+} from "../utils/chessHelpers";
+import {
+  buildVariationTree,
+  getMainlineAncestor,
+  getVariationLinesForParent,
+  hasVariations,
+  patchNodeEval,
+  playMoveInTree,
+  playUciLineInTree,
+  type VariationNode,
+  type VariationTree,
+} from "../utils/variationTree";
 
 interface GamesScreenProps {
   timeClasses: GlobalTimeClass;
@@ -29,21 +50,41 @@ const TERMINATION_LABELS: Record<string, string> = {
   other: "—",
 };
 
-const JUDGMENT_LABELS: Record<string, string> = {
-  best: "Melhor lance",
-  good: "Bom lance",
-  inaccuracy: "Imprecisão",
-  mistake: "Erro",
-  blunder: "Erro grave",
-};
-
 const RHYTHM_LABELS: Record<GlobalTimeClass, string> = {
   rapid: "Rapid",
   blitz: "Blitz",
   "rapid,blitz": "Rapid + Blitz",
 };
 
+const INLINE_BADGE_JUDGMENTS = new Set([
+  "brilliant",
+  "great",
+  "book",
+  "inaccuracy",
+  "mistake",
+  "miss",
+  "blunder",
+]);
+
+const NEGATIVE_JUDGMENTS = new Set(["inaccuracy", "mistake", "miss", "blunder"]);
+
 const PAGE_SIZE = 30;
+
+function formatShortEval(evalCp: number | null, mateIn: number | null): string {
+  if (mateIn !== null) {
+    if (mateIn === 0) return "#";
+    return mateIn > 0 ? `+M${mateIn}` : `−M${Math.abs(mateIn)}`;
+  }
+  if (evalCp === null) return "—";
+  const pawns = evalCp / 100;
+  if (Math.abs(pawns) < 0.05) return "0,0";
+  const formatted = Math.abs(pawns) >= 10 ? Math.abs(pawns).toFixed(0) : Math.abs(pawns).toFixed(1).replace(".", ",");
+  return pawns > 0 ? `+${formatted}` : `−${formatted}`;
+}
+
+function formatMoveLabel(moveNumber: number, color: "white" | "black", san: string | null): string {
+  return `${moveNumber}${color === "white" ? "." : "..."}${san ?? ""}`;
+}
 
 export function GamesScreen({
   timeClasses,
@@ -63,18 +104,22 @@ export function GamesScreen({
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
   const [selectedGameId, setSelectedGameId] = useState<number | null>(initialGameId);
   const [detail, setDetail] = useState<GameDetail | null>(null);
-  const [currentPly, setCurrentPly] = useState<number>(initialPly ?? 1);
+  const [tree, setTree] = useState<VariationTree | null>(null);
+  const [activeNodeId, setActiveNodeId] = useState<string>("m-0");
+  const [boardOrientation, setBoardOrientation] = useState<"white" | "black">("white");
+  const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
+  const [analyzingPos, setAnalyzingPos] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setEcoFilter(initialEco);
     setSelectedGameId(initialGameId);
-    setCurrentPly(initialPly ?? 1);
   }, [navTick, initialGameId, initialPly, initialEco]);
 
   const fetchGamesPage = async (offset: number, append: boolean) => {
@@ -108,6 +153,9 @@ export function GamesScreen({
   useEffect(() => {
     if (selectedGameId === null) {
       setDetail(null);
+      setTree(null);
+      setActiveNodeId("m-0");
+      setPendingPromo(null);
       return undefined;
     }
     let active = true;
@@ -117,13 +165,19 @@ export function GamesScreen({
       .getGameDetail(selectedGameId)
       .then((data) => {
         if (!active) return;
+        const nextTree = buildVariationTree(data);
         setDetail(data);
-        if (initialGameId === selectedGameId && initialPly) {
-          setCurrentPly(initialPly);
-        } else if (data.key_moments.length > 0) {
-          setCurrentPly(data.key_moments[0]);
+        setTree(nextTree);
+        setBoardOrientation(data.user_color);
+        setPendingPromo(null);
+        if (initialGameId === selectedGameId && initialPly && nextTree.nodes[`m-${initialPly}`]) {
+          setActiveNodeId(`m-${initialPly}`);
+        } else if (data.key_moments.length > 0 && nextTree.nodes[`m-${data.key_moments[0]}`]) {
+          setActiveNodeId(`m-${data.key_moments[0]}`);
+        } else if (data.moves.length > 0) {
+          setActiveNodeId("m-1");
         } else {
-          setCurrentPly(1);
+          setActiveNodeId("m-0");
         }
       })
       .catch((err) => {
@@ -137,36 +191,94 @@ export function GamesScreen({
     };
   }, [selectedGameId, initialGameId, initialPly]);
 
+  const activeNode: VariationNode | null = useMemo(() => {
+    if (!tree) return null;
+    return tree.nodes[activeNodeId] ?? tree.nodes[tree.rootId] ?? null;
+  }, [tree, activeNodeId]);
+
+  const goToNode = useCallback((nodeId: string) => {
+    setPendingPromo(null);
+    setActiveNodeId(nodeId);
+  }, []);
+
+  // Atalhos de teclado: ← / → / Home / End / Esc
   useEffect(() => {
-    if (!detail) return undefined;
+    if (!tree || !activeNode) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setCurrentPly((p) => Math.max(1, p - 1));
+        if (activeNode.parentId) goToNode(activeNode.parentId);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setCurrentPly((p) => Math.min(detail.moves.length, p + 1));
+        if (activeNode.childrenIds.length > 0) {
+          // Prefere filho da linha principal se existir
+          const mainChild = activeNode.childrenIds.find((cid) => tree.nodes[cid]?.isMainline);
+          goToNode(mainChild ?? activeNode.childrenIds[0]);
+        }
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        goToNode(tree.rootId);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        const lastMain = tree.mainlineIds[tree.mainlineIds.length - 1];
+        if (lastMain) goToNode(lastMain);
+      } else if (e.key === "Escape" && !activeNode.isMainline) {
+        e.preventDefault();
+        goToNode(getMainlineAncestor(tree, activeNode.id).id);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [detail]);
+  }, [tree, activeNode, goToNode]);
+
+  // Avaliação ao vivo via Stockfish sob demanda para nós de variante ainda não avaliados
+  useEffect(() => {
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+
+    if (!activeNode || activeNode.isMainline || activeNode.evalCp !== null) {
+      setAnalyzingPos(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+    const targetNodeId = activeNode.id;
+    const targetFen = activeNode.fen;
+
+    const timer = window.setTimeout(() => {
+      setAnalyzingPos(true);
+      api
+        .analyzePosition(targetFen, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setTree((prev) => (prev ? patchNodeEval(prev, targetNodeId, res) : prev));
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          // Mantém exploração fluida mesmo se engine estiver ocupada/indisponível
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setAnalyzingPos(false);
+        });
+    }, 80);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeNode]);
 
   useEffect(() => {
     activeMoveRef.current?.scrollIntoView({ block: "nearest" });
-  }, [currentPly, detail]);
+  }, [activeNodeId, detail]);
 
   const filteredGames = useMemo(() => {
     if (outcomeFilter === "all") return games;
     return games.filter((g) => g.user_outcome === outcomeFilter);
   }, [games, outcomeFilter]);
-
-  const currentMove: GameMoveItem | null = useMemo(() => {
-    if (!detail || detail.moves.length === 0) return null;
-    return detail.moves.find((m) => m.ply === currentPly) ?? detail.moves[0];
-  }, [detail, currentPly]);
 
   const movePairs = useMemo(() => {
     if (!detail) return [];
@@ -183,33 +295,109 @@ export function GamesScreen({
     return pairs;
   }, [detail]);
 
+  const legalDests = useMemo(
+    () => (activeNode ? getLegalDests(activeNode.fen) : new Map<Key, Key[]>()),
+    [activeNode],
+  );
+
+  const handleBoardMove = useCallback(
+    (orig: Key, dest: Key, promotion?: string) => {
+      if (!tree || !activeNode) return;
+      if (!promotion && isPromotionMove(activeNode.fen, orig, dest)) {
+        setPendingPromo({ orig, dest });
+        return;
+      }
+      const res = playMoveInTree(tree, activeNode.id, orig, dest, promotion);
+      if (!res) return;
+      setPendingPromo(null);
+      setTree(res.tree);
+      setActiveNodeId(res.nextNodeId);
+    },
+    [tree, activeNode],
+  );
+
+  const handlePlayLine = useCallback(
+    (fromNodeId: string, uciMoves: string[]) => {
+      if (!tree || uciMoves.length === 0) return;
+      const res = playUciLineInTree(tree, fromNodeId, uciMoves);
+      if (!res.firstStepNodeId) return;
+      setPendingPromo(null);
+      setTree(res.tree);
+      setActiveNodeId(res.firstStepNodeId);
+    },
+    [tree],
+  );
+
+  const handleClearVariations = useCallback(() => {
+    if (!detail) return;
+    const anchorPly = tree && activeNode ? getMainlineAncestor(tree, activeNode.id).ply : 0;
+    const fresh = buildVariationTree(detail);
+    setTree(fresh);
+    setPendingPromo(null);
+    setActiveNodeId(fresh.nodes[`m-${anchorPly}`] ? `m-${anchorPly}` : fresh.rootId);
+  }, [detail, tree, activeNode]);
+
   const handleBackToList = () => {
+    analysisAbortRef.current?.abort();
     setSelectedGameId(null);
     setDetail(null);
+    setTree(null);
     onClearSelection();
   };
 
   // ---------------- Review Mode ----------------
   if (selectedGameId !== null) {
+    const activeMove = activeNode?.isMainline ? activeNode.moveData : null;
+    const keyMoments = detail?.key_moments ?? [];
+    const currentMainPly = tree && activeNode ? getMainlineAncestor(tree, activeNode.id).ply : 0;
+    const keyIdx = keyMoments.indexOf(currentMainPly);
+    const nextKeyMoment = () => {
+      if (!tree || keyMoments.length === 0) return;
+      const after = keyMoments.find((p) => p > currentMainPly);
+      const target = after ?? keyMoments[0];
+      if (tree.nodes[`m-${target}`]) goToNode(`m-${target}`);
+    };
+
+    // Apenas 1 seta verde discreta para o melhor lance (sem seta vermelha redundante)
     const arrows: BoardArrow[] = [];
     if (
-      currentMove &&
-      currentMove.judgment &&
-      ["inaccuracy", "mistake", "blunder"].includes(currentMove.judgment)
+      activeMove &&
+      activeMove.judgment &&
+      NEGATIVE_JUDGMENTS.has(activeMove.judgment) &&
+      activeMove.best_uci &&
+      activeMove.best_uci !== activeMove.played_uci
     ) {
-      const err = splitUci(currentMove.played_uci);
-      const best = splitUci(currentMove.best_uci);
-      if (err) arrows.push({ orig: err[0], dest: err[1], kind: "err" });
+      const best = splitUci(activeMove.best_uci);
+      if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+    } else if (activeNode && !activeNode.isMainline && activeNode.bestUci) {
+      const best = splitUci(activeNode.bestUci);
       if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
     }
 
-    const keyMoments = detail?.key_moments ?? [];
-    const keyIdx = keyMoments.indexOf(currentPly);
-    const nextKeyMoment = () => {
-      if (keyMoments.length === 0) return;
-      const after = keyMoments.find((p) => p > currentPly);
-      setCurrentPly(after ?? keyMoments[0]);
-    };
+    const lastMovePair = activeNode?.uci ? splitUci(activeNode.uci) : null;
+    let boardBadge: BoardBadge | null = null;
+    if (activeNode && lastMovePair) {
+      if (activeMove?.judgment) {
+        boardBadge = {
+          square: lastMovePair[1],
+          judgment: activeMove.judgment,
+          evalLabel: formatShortEval(activeNode.evalCp, activeNode.mateIn),
+        };
+      } else if (!activeNode.isMainline) {
+        if (activeNode.judgment) {
+          boardBadge = {
+            square: lastMovePair[1],
+            judgment: activeNode.judgment,
+            evalLabel: formatShortEval(activeNode.evalCp, activeNode.mateIn),
+          };
+        } else if (analyzingPos) {
+          boardBadge = {
+            square: lastMovePair[1],
+            loading: true,
+          };
+        }
+      }
+    }
 
     const winPoints = detail
       ? detail.moves
@@ -223,6 +411,76 @@ export function GamesScreen({
 
     const outcome = detail?.user_outcome || "draw";
     const outcomeText = outcome === "win" ? "Vitória" : outcome === "loss" ? "Derrota" : "Empate";
+
+    const judgmentSummary = JUDGMENT_ORDER.filter((j) => (detail?.judgment_counts?.[j] ?? 0) > 0);
+    const prevNode = tree && activeNode?.parentId ? tree.nodes[activeNode.parentId] : null;
+    const canGoForward = Boolean(activeNode && activeNode.childrenIds.length > 0);
+    const canGoBack = Boolean(activeNode?.parentId);
+
+    const renderMainMoveBtn = (mv: GameMoveItem) => {
+      const nodeId = `m-${mv.ply}`;
+      const isActive = activeNodeId === nodeId;
+      const showInlineBadge = mv.judgment && INLINE_BADGE_JUDGMENTS.has(mv.judgment);
+      return (
+        <button
+          ref={isActive ? activeMoveRef : null}
+          type="button"
+          className={`mv-btn${isActive ? " active" : ""}${
+            mv.is_user_move && mv.judgment === "blunder"
+              ? " blunder"
+              : mv.is_user_move && (mv.judgment === "mistake" || mv.judgment === "miss")
+                ? " mistake"
+                : ""
+          }`}
+          onClick={() => goToNode(nodeId)}
+        >
+          <span className="mv-btn-main">
+            <span>{mv.san}</span>
+            {showInlineBadge && <MoveBadge judgment={mv.judgment} variant="inline" />}
+          </span>
+          {mv.clock_left_sec !== null && (
+            <span className="mv-clk">{formatClockSec(mv.clock_left_sec)}</span>
+          )}
+        </button>
+      );
+    };
+
+    const renderVariationStrip = (parentMainId: string) => {
+      if (!tree) return null;
+      const lines = getVariationLinesForParent(tree, parentMainId);
+      if (lines.length === 0) return null;
+      return (
+        <tr key={`var-${parentMainId}`} className="var-row">
+          <td colSpan={3}>
+            {lines.map((line) => (
+              <div key={line[0].id} className="var-line">
+                {line.map((vn, idx) => (
+                  <button
+                    key={vn.id}
+                    type="button"
+                    className={`var-mv-btn${activeNodeId === vn.id ? " active" : ""}`}
+                    onClick={() => goToNode(vn.id)}
+                  >
+                    <span className="mv-btn-main">
+                      <span>
+                        {idx === 0 || vn.color === "white"
+                          ? formatMoveLabel(vn.moveNumber, vn.color, vn.san)
+                          : vn.san}
+                      </span>
+                      {vn.judgment && INLINE_BADGE_JUDGMENTS.has(vn.judgment) && (
+                        <MoveBadge judgment={vn.judgment} variant="inline" />
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </td>
+        </tr>
+      );
+    };
+
+    const rootVariations = tree ? getVariationLinesForParent(tree, tree.rootId) : [];
 
     return (
       <section aria-label="Análise da partida">
@@ -252,7 +510,7 @@ export function GamesScreen({
 
         {error && <div className="alert-inline">{error}</div>}
 
-        {loadingDetail || !detail ? (
+        {loadingDetail || !detail || !tree || !activeNode ? (
           <div className="notice-inline">Carregando lances e avaliações da partida…</div>
         ) : (
           <>
@@ -281,7 +539,11 @@ export function GamesScreen({
               <div className="game-review-badges">
                 <div className="game-stat-chip">
                   <span>Resultado</span>
-                  <strong className={outcome === "win" ? "eval-pos" : outcome === "loss" ? "eval-neg" : ""}>
+                  <strong
+                    className={
+                      outcome === "win" ? "eval-pos" : outcome === "loss" ? "eval-neg" : ""
+                    }
+                  >
                     {outcomeText} ({detail.result})
                   </strong>
                 </div>
@@ -292,7 +554,7 @@ export function GamesScreen({
                   </strong>
                 </div>
                 <div className="game-stat-chip">
-                  <span>Erros graves</span>
+                  <span>Capivaradas</span>
                   <strong className={detail.blunders_count > 0 ? "eval-neg" : ""}>
                     {detail.blunders_count}
                   </strong>
@@ -308,48 +570,105 @@ export function GamesScreen({
 
             <div className="game-review-grid">
               <div>
-                {currentMove && (
-                  <ChessBoard
-                    fen={currentMove.fen_before}
-                    orientation={detail.user_color}
-                    arrows={arrows}
-                    lastMove={splitUci(currentMove.played_uci)}
+                <div className="game-board-stage">
+                  <EvalBar
+                    evalCp={activeNode.evalCp}
+                    mateIn={activeNode.mateIn}
+                    orientation={boardOrientation}
+                    loading={analyzingPos}
                   />
+                  <ChessBoard
+                    fen={activeNode.fen}
+                    orientation={boardOrientation}
+                    interactive
+                    turnColor={getTurnColor(activeNode.fen)}
+                    dests={legalDests}
+                    arrows={arrows}
+                    lastMove={lastMovePair}
+                    badge={boardBadge}
+                    onMove={(orig, dest) => handleBoardMove(orig, dest)}
+                  />
+                </div>
+
+                {pendingPromo && (
+                  <div className="promo-bar" role="group" aria-label="Escolha a peça de promoção">
+                    <span>Promover para:</span>
+                    {(
+                      [
+                        ["q", "Dama"],
+                        ["r", "Torre"],
+                        ["b", "Bispo"],
+                        ["n", "Cavalo"],
+                      ] as const
+                    ).map(([code, label]) => (
+                      <button
+                        key={code}
+                        type="button"
+                        className="btn ghost"
+                        onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setPendingPromo(null)}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
                 )}
 
                 <div className="stepper" style={{ justifyContent: "space-between", marginTop: 14 }}>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button
                       type="button"
-                      disabled={currentPly <= 1}
-                      onClick={() => setCurrentPly(1)}
-                      aria-label="Primeiro lance"
+                      disabled={!canGoBack}
+                      onClick={() => goToNode(tree.rootId)}
+                      aria-label="Posição inicial"
                     >
                       «
                     </button>
                     <button
                       type="button"
-                      disabled={currentPly <= 1}
-                      onClick={() => setCurrentPly((p) => Math.max(1, p - 1))}
+                      disabled={!canGoBack}
+                      onClick={() => activeNode.parentId && goToNode(activeNode.parentId)}
                       aria-label="Lance anterior"
                     >
                       ‹
                     </button>
                     <button
                       type="button"
-                      disabled={currentPly >= detail.moves.length}
-                      onClick={() => setCurrentPly((p) => Math.min(detail.moves.length, p + 1))}
+                      disabled={!canGoForward}
+                      onClick={() => {
+                        const mainChild = activeNode.childrenIds.find(
+                          (cid) => tree.nodes[cid]?.isMainline,
+                        );
+                        const nextId = mainChild ?? activeNode.childrenIds[0];
+                        if (nextId) goToNode(nextId);
+                      }}
                       aria-label="Próximo lance"
                     >
                       ›
                     </button>
                     <button
                       type="button"
-                      disabled={currentPly >= detail.moves.length}
-                      onClick={() => setCurrentPly(detail.moves.length)}
+                      disabled={activeNodeId === tree.mainlineIds[tree.mainlineIds.length - 1]}
+                      onClick={() => goToNode(tree.mainlineIds[tree.mainlineIds.length - 1])}
                       aria-label="Último lance"
                     >
                       »
+                    </button>
+                    <button
+                      type="button"
+                      title="Inverter tabuleiro"
+                      aria-label="Inverter tabuleiro"
+                      onClick={() =>
+                        setBoardOrientation((o) => (o === "white" ? "black" : "white"))
+                      }
+                    >
+                      ⇅
                     </button>
                   </div>
                   {keyMoments.length > 0 && (
@@ -362,7 +681,7 @@ export function GamesScreen({
                 {winPoints.length > 1 && (
                   <div className="game-graph-wrap">
                     <div className="game-graph-label">
-                      <span>Chance de vitória (%) ao longo da partida</span>
+                      <span>Chance de vitória (%)</span>
                       <span>Clique para ir ao lance</span>
                     </div>
                     <svg
@@ -382,15 +701,15 @@ export function GamesScreen({
                           key={p.ply}
                           cx={p.x}
                           cy={p.y}
-                          r={p.ply === currentPly ? 5 : p.isKey ? 3.5 : 3}
+                          r={p.ply === currentMainPly ? 5 : p.isKey ? 3.5 : 3}
                           fill={
-                            p.ply === currentPly
+                            p.ply === currentMainPly
                               ? "#1e221e"
                               : p.isKey
                                 ? "#a8442a"
                                 : "transparent"
                           }
-                          onClick={() => setCurrentPly(p.ply)}
+                          onClick={() => tree.nodes[`m-${p.ply}`] && goToNode(`m-${p.ply}`)}
                         />
                       ))}
                     </svg>
@@ -399,118 +718,183 @@ export function GamesScreen({
               </div>
 
               <div className="game-review-side">
-                {currentMove && (
-                  <div className="move-callout full">
+                {judgmentSummary.length > 0 && (
+                  <div className="judgment-summary-strip" aria-label="Resumo de lances">
+                    {judgmentSummary.map((j) => (
+                      <MoveBadge
+                        key={j}
+                        judgment={j}
+                        variant="summary"
+                        count={detail.judgment_counts?.[j] ?? 0}
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {activeNode.isMainline && activeNode.ply === 0 && (
+                  <div className="move-callout compact">
+                    <span className="muted-inline">
+                      Posição inicial · arraste uma peça para explorar ou avance com →
+                    </span>
+                  </div>
+                )}
+
+                {activeNode.isMainline && activeMove && (
+                  <div className="move-callout compact">
                     <div className="move-callout-top">
                       <div>
-                        <strong>
-                          Lance {currentMove.move_number}
-                          {currentMove.ply % 2 === 1 ? "." : "..."}
-                          {currentMove.san}
+                        <MoveBadge judgment={activeMove.judgment} variant="pill" />
+                        <strong className="mv-callout-san">
+                          {formatMoveLabel(
+                            activeMove.move_number,
+                            activeMove.ply % 2 === 1 ? "white" : "black",
+                            activeMove.san,
+                          )}
                         </strong>
-                        {currentMove.judgment && (
-                          <span className={`judgment-pill ${currentMove.judgment}`}>
-                            {JUDGMENT_LABELS[currentMove.judgment] ?? currentMove.judgment}
+                        {prevNode && (
+                          <span className="mv-eval-delta">
+                            {formatShortEval(prevNode.evalCp, prevNode.mateIn)} →{" "}
+                            {formatShortEval(activeNode.evalCp, activeNode.mateIn)}
                           </span>
                         )}
                       </div>
-                      <span className="move-callout-clock">
-                        {currentMove.clock_left_sec !== null
-                          ? `Relógio ${formatClockSec(currentMove.clock_left_sec)}`
-                          : ""}
-                        {currentMove.time_spent_sec !== null
-                          ? ` · gastou ${currentMove.time_spent_sec.toFixed(1).replace(".", ",")}s`
-                          : ""}
-                      </span>
+                      {(activeMove.clock_left_sec !== null ||
+                        activeMove.time_spent_sec !== null) && (
+                        <span className="move-callout-clock">
+                          {activeMove.clock_left_sec !== null
+                            ? formatClockSec(activeMove.clock_left_sec)
+                            : ""}
+                          {activeMove.time_spent_sec !== null
+                            ? ` · ${activeMove.time_spent_sec.toFixed(1).replace(".", ",")}s`
+                            : ""}
+                        </span>
+                      )}
                     </div>
 
-                    <p style={{ margin: "8px 0 0", color: "var(--ink-2)" }}>
-                      {currentMove.win_pct_loss !== null && currentMove.win_pct_loss >= 5
-                        ? `Perda de ${formatPctDecimal(currentMove.win_pct_loss)} de chance de vitória.`
-                        : currentMove.is_user_move
-                          ? "Lance preciso — manteve a avaliação da posição."
-                          : "Lance do adversário."}
-                      {currentMove.best_san && currentMove.played_uci !== currentMove.best_uci
-                        ? ` Melhor opção: ${currentMove.best_san}.`
-                        : ""}
-                    </p>
+                    <div className="move-action-chips">
+                      {activeMove.best_uci &&
+                        activeMove.best_san &&
+                        activeMove.played_uci !== activeMove.best_uci &&
+                        activeNode.parentId && (
+                          <button
+                            type="button"
+                            className="action-chip best"
+                            onClick={() =>
+                              handlePlayLine(
+                                activeNode.parentId!,
+                                activeMove.best_pv_uci?.length
+                                  ? activeMove.best_pv_uci
+                                  : [activeMove.best_uci!],
+                              )
+                            }
+                          >
+                            ▶ Melhor: {activeMove.best_pv_san || activeMove.best_san}
+                          </button>
+                        )}
 
-                    {currentMove.refutation_san && (
-                      <p className="refutation-note" style={{ marginTop: 10, marginBottom: 0 }}>
-                        Após <strong>{currentMove.san}</strong>, o adversário pune com{" "}
-                        <strong>{currentMove.refutation_san}</strong>.
-                      </p>
-                    )}
-
-                    {currentMove.is_user_move &&
-                      currentMove.best_uci &&
-                      currentMove.played_uci !== currentMove.best_uci && (
+                      {activeMove.refutation_san && (
                         <button
                           type="button"
-                          className="btn"
-                          style={{ marginTop: 12 }}
-                          onClick={() => onTrainPosition(detail.id, currentMove.ply)}
+                          className="action-chip punish"
+                          onClick={() =>
+                            handlePlayLine(
+                              activeNode.id,
+                              activeMove.refutation_pv_uci ?? [],
+                            )
+                          }
                         >
-                          Treinar esta posição →
+                          ▶ Punição: {activeMove.refutation_san}
                         </button>
                       )}
+
+                      {activeMove.is_user_move &&
+                        activeMove.best_uci &&
+                        activeMove.played_uci !== activeMove.best_uci &&
+                        activeMove.judgment &&
+                        NEGATIVE_JUDGMENTS.has(activeMove.judgment) && (
+                          <button
+                            type="button"
+                            className="action-chip train"
+                            onClick={() => onTrainPosition(detail.id, activeMove.ply)}
+                          >
+                            Treinar →
+                          </button>
+                        )}
+                    </div>
                   </div>
                 )}
+
+                {!activeNode.isMainline && (
+                  <div className="move-callout compact variation">
+                    <div className="move-callout-top">
+                      <div>
+                        <span className="var-mode-tag">Variante</span>
+                        {activeNode.judgment && (
+                          <MoveBadge judgment={activeNode.judgment} variant="pill" />
+                        )}
+                        <strong className="mv-callout-san">
+                          {formatMoveLabel(activeNode.moveNumber, activeNode.color, activeNode.san)}
+                        </strong>
+                        <span className="mv-eval-delta">
+                          {analyzingPos
+                            ? "Avaliando…"
+                            : formatShortEval(activeNode.evalCp, activeNode.mateIn)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="action-chip ghost"
+                        onClick={() => goToNode(getMainlineAncestor(tree, activeNode.id).id)}
+                      >
+                        ↩ Partida (Esc)
+                      </button>
+                    </div>
+
+                    {activeNode.pvUci.length > 0 && activeNode.pvSan && (
+                      <div className="move-action-chips">
+                        <button
+                          type="button"
+                          className="action-chip best"
+                          onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
+                        >
+                          ▶ Linha: {activeNode.pvSan}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="moves-header-bar">
+                  <span>Lances · arraste no tabuleiro para abrir variantes</span>
+                  {hasVariations(tree) && (
+                    <button type="button" className="link-btn" onClick={handleClearVariations}>
+                      Limpar variantes
+                    </button>
+                  )}
+                </div>
 
                 <div className="moves-scroll full">
                   <table className="moves-table">
                     <tbody>
-                      {movePairs.map((pair) => (
-                        <tr key={pair.moveNumber}>
-                          <td style={{ width: 34, color: "var(--muted)" }}>{pair.moveNumber}.</td>
-                          <td>
-                            {pair.white && (
-                              <button
-                                ref={pair.white.ply === currentPly ? activeMoveRef : null}
-                                type="button"
-                                className={`mv-btn${pair.white.ply === currentPly ? " active" : ""}${
-                                  pair.white.is_user_move && pair.white.judgment === "blunder"
-                                    ? " blunder"
-                                    : pair.white.is_user_move && pair.white.judgment === "mistake"
-                                      ? " mistake"
-                                      : ""
-                                }`}
-                                onClick={() => setCurrentPly(pair.white!.ply)}
-                              >
-                                <span>{pair.white.san}</span>
-                                {pair.white.clock_left_sec !== null && (
-                                  <span className="mv-clk">
-                                    {formatClockSec(pair.white.clock_left_sec)}
-                                  </span>
-                                )}
-                              </button>
-                            )}
-                          </td>
-                          <td>
-                            {pair.black && (
-                              <button
-                                ref={pair.black.ply === currentPly ? activeMoveRef : null}
-                                type="button"
-                                className={`mv-btn${pair.black.ply === currentPly ? " active" : ""}${
-                                  pair.black.is_user_move && pair.black.judgment === "blunder"
-                                    ? " blunder"
-                                    : pair.black.is_user_move && pair.black.judgment === "mistake"
-                                      ? " mistake"
-                                      : ""
-                                }`}
-                                onClick={() => setCurrentPly(pair.black!.ply)}
-                              >
-                                <span>{pair.black.san}</span>
-                                {pair.black.clock_left_sec !== null && (
-                                  <span className="mv-clk">
-                                    {formatClockSec(pair.black.clock_left_sec)}
-                                  </span>
-                                )}
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {rootVariations.length > 0 && renderVariationStrip(tree.rootId)}
+                      {movePairs.flatMap((pair) => {
+                        const rows = [
+                          <tr key={pair.moveNumber}>
+                            <td style={{ width: 34, color: "var(--muted)" }}>{pair.moveNumber}.</td>
+                            <td>{pair.white && renderMainMoveBtn(pair.white)}</td>
+                            <td>{pair.black && renderMainMoveBtn(pair.black)}</td>
+                          </tr>,
+                        ];
+                        if (pair.white) {
+                          const wVar = renderVariationStrip(`m-${pair.white.ply}`);
+                          if (wVar) rows.push(wVar);
+                        }
+                        if (pair.black) {
+                          const bVar = renderVariationStrip(`m-${pair.black.ply}`);
+                          if (bVar) rows.push(bVar);
+                        }
+                        return rows;
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -534,7 +918,7 @@ export function GamesScreen({
           <h2 className="title">Suas partidas</h2>
           <p className="lede">
             {total} partida(s) analisada(s). Clique em qualquer linha para revisar lance a lance com
-            tabuleiro grande, gráfico e tempos de relógio.
+            barra de avaliação, símbolos e exploração livre de variantes.
           </p>
 
           <div className="filters inline-top">
@@ -602,7 +986,7 @@ export function GamesScreen({
                 <th>Adversário</th>
                 <th>Abertura</th>
                 <th>Precisão</th>
-                <th>Erros graves</th>
+                <th>Capivaradas</th>
                 <th className="hide-sm">Término</th>
                 <th className="hide-sm">Data</th>
               </tr>
@@ -618,7 +1002,6 @@ export function GamesScreen({
                     className="eco-row-btn"
                     onClick={() => {
                       setSelectedGameId(g.id);
-                      setCurrentPly(1);
                     }}
                   >
                     <td style={{ width: 52 }}>

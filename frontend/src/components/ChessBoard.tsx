@@ -3,11 +3,19 @@ import { Chessground } from "chessground";
 import type { Api } from "chessground/api";
 import type { DrawShape } from "chessground/draw";
 import type { Key } from "chessground/types";
+import { MoveBadge } from "./MoveBadge";
 
 export interface BoardArrow {
   orig: Key;
   dest: Key;
   kind: "err" | "best";
+}
+
+export interface BoardBadge {
+  square: Key;
+  judgment?: string | null;
+  evalLabel?: string | null;
+  loading?: boolean;
 }
 
 interface ChessBoardProps {
@@ -19,7 +27,25 @@ interface ChessBoardProps {
   arrows?: BoardArrow[];
   hintSquare?: Key | null;
   lastMove?: [Key, Key] | null;
+  badge?: BoardBadge | null;
   onMove?: (orig: Key, dest: Key) => void;
+}
+
+function getBadgeAnchorStyle(square: Key, orientation: "white" | "black") {
+  const fileIdx = square.charCodeAt(0) - 97;
+  const rankIdx = Number(square[1]) - 1;
+  const col = orientation === "white" ? fileIdx : 7 - fileIdx;
+  const row = orientation === "white" ? 7 - rankIdx : rankIdx;
+  const leftPct = (col + 1) * 12.5;
+  const topPct = row * 12.5;
+  // Posiciona o selo sobre o canto superior direito da peça movida (estilo Chess.com)
+  const shiftX = col === 7 ? "-92%" : "-76%";
+  const shiftY = row === 0 ? "6%" : "-18%";
+  return {
+    left: `${leftPct}%`,
+    top: `${topPct}%`,
+    transform: `translate(${shiftX}, ${shiftY})`,
+  };
 }
 
 export function ChessBoard({
@@ -31,6 +57,7 @@ export function ChessBoard({
   arrows = [],
   hintSquare = null,
   lastMove = null,
+  badge = null,
   onMove,
 }: ChessBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -101,9 +128,25 @@ export function ChessBoard({
     });
   }, [fen, orientation, interactive, turnColor, dests, arrows, hintSquare, lastMove]);
 
+  const activeJudgment = badge && !badge.loading && badge.judgment ? badge.judgment : undefined;
+
   return (
-    <div className="cg-board-shell">
+    <div className="cg-board-shell" data-judgment={activeJudgment}>
       <div ref={containerRef} className="cg-wrap" />
+      {badge && (badge.loading || badge.judgment) && (
+        <div
+          key={`${badge.square}-${badge.loading ? "loading" : badge.judgment}`}
+          className="cg-move-badge-anchor"
+          style={getBadgeAnchorStyle(badge.square, orientation)}
+        >
+          <MoveBadge
+            judgment={badge.judgment}
+            variant="board"
+            evalLabel={badge.evalLabel}
+            loading={badge.loading}
+          />
+        </div>
+      )}
     </div>
   );
 }

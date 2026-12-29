@@ -51,6 +51,44 @@
   background-color: rgba(154, 122, 46, 0.28);
 }
 
+/* Destaque da casa do último lance colorido pela classificação (estilo Chess.com) */
+.cg-board-shell[data-judgment="blunder"] cg-board square.last-move {
+  background-color: rgba(168, 68, 42, 0.42);
+}
+
+.cg-board-shell[data-judgment="miss"] cg-board square.last-move {
+  background-color: rgba(158, 59, 75, 0.36);
+}
+
+.cg-board-shell[data-judgment="mistake"] cg-board square.last-move {
+  background-color: rgba(192, 103, 34, 0.36);
+}
+
+.cg-board-shell[data-judgment="inaccuracy"] cg-board square.last-move {
+  background-color: rgba(154, 122, 46, 0.36);
+}
+
+.cg-board-shell[data-judgment="brilliant"] cg-board square.last-move {
+  background-color: rgba(31, 111, 120, 0.36);
+}
+
+.cg-board-shell[data-judgment="great"] cg-board square.last-move {
+  background-color: rgba(47, 85, 127, 0.34);
+}
+
+.cg-board-shell[data-judgment="best"] cg-board square.last-move,
+.cg-board-shell[data-judgment="excellent"] cg-board square.last-move {
+  background-color: rgba(46, 90, 68, 0.32);
+}
+
+.cg-board-shell[data-judgment="book"] cg-board square.last-move {
+  background-color: rgba(123, 94, 59, 0.32);
+}
+
+.cg-board-shell[data-judgment="good"] cg-board square.last-move {
+  background-color: rgba(99, 120, 100, 0.28);
+}
+
 .cg-board-shell cg-board square.move-dest {
   background: radial-gradient(
     rgba(30, 42, 34, 0.36) 21%,
@@ -68,4 +106,28 @@
 
 .cg-board-shell cg-board square.move-dest:hover {
   background: rgba(46, 90, 68, 0.34);
+}
+
+/* Badge de classificação sobre o canto superior direito da peça movida */
+.cg-move-badge-anchor {
+  position: absolute;
+  z-index: 14;
+  pointer-events: none;
+  animation: mv-badge-pop 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cg-move-badge-anchor .mv-badge-board {
+  pointer-events: auto;
+  cursor: default;
+}
+
+@keyframes mv-badge-pop {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
 }

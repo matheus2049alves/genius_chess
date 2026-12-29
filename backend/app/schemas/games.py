@@ -60,16 +60,22 @@ class GameMoveItem(BaseModel):
     ply: int
     phase: Literal["opening", "middlegame", "endgame"]
     fen_before: str
+    fen_after: str | None = None
     played_uci: str
     best_uci: str | None = None
     eval_before_cp: int | None = None
     eval_after_cp: int | None = None
+    mate_before: int | None = None
+    mate_after: int | None = None
     cp_loss: int | None = None
     is_user_move: bool
     move_number: int = 1
     san: str | None = None
     best_san: str | None = None
+    best_pv_uci: list[str] | None = None
+    best_pv_san: str | None = None
     refutation_san: str | None = None
+    refutation_pv_uci: list[str] | None = None
     win_pct_user: float | None = None
     win_pct_loss: float | None = None
     judgment: str | None = None
@@ -81,6 +87,7 @@ class GameDetail(GameSummary):
     pgn_raw: str
     moves: list[GameMoveItem] = Field(default_factory=list)
     key_moments: list[int] = Field(default_factory=list)
+    judgment_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class GamesListResponse(BaseModel):

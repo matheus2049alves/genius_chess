@@ -65,6 +65,9 @@ export function OpeningsScreen({
   const [loadingSection, setLoadingSection] = useState(false);
   const [refreshingExplorer, setRefreshingExplorer] = useState(false);
   const [expandingUci, setExpandingUci] = useState<string | null>(null);
+  const [extendingSection, setExtendingSection] = useState(false);
+  const [savingContinuation, setSavingContinuation] = useState(false);
+  const [learnFeedback, setLearnFeedback] = useState<string | null>(null);
   const [generatingGolpes, setGeneratingGolpes] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,6 +152,7 @@ export function OpeningsScreen({
 
   const handleSelectSection = (sec: TrailSectionSummary) => {
     setSelectedSectionId(sec.id);
+    setLearnFeedback(null);
     if (detail) {
       setTestMode(false);
       setMixedTestMode(false);
@@ -160,6 +164,7 @@ export function OpeningsScreen({
   const handleSelectSectionById = (sectionId: number) => {
     if (!detail) return;
     setSelectedSectionId(sectionId);
+    setLearnFeedback(null);
     setTestMode(false);
     setMixedTestMode(false);
     setSubtab("aprender");
@@ -219,11 +224,67 @@ export function OpeningsScreen({
       setSelectedSectionId(res.section_id);
       setTestMode(false);
       setSubtab("aprender");
+      setLearnFeedback(res.created ? `Novo capítulo criado: ${res.title}.` : `Abrindo capítulo existente: ${res.title}.`);
       await loadSection(detail.id, res.section_id, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao expandir variante.");
     } finally {
       setExpandingUci(null);
+    }
+  };
+
+  const handleExtendSection = async (sectionId: number) => {
+    if (!detail) return;
+    setExtendingSection(true);
+    setError(null);
+    setLearnFeedback(null);
+    try {
+      const tcs = timeClasses === "rapid,blitz" ? ["rapid", "blitz"] : [timeClasses];
+      const res = await api.extendOpeningSection(detail.id, sectionId, {
+        additional_full_moves: 2,
+        use_explorer: true,
+        time_classes: tcs,
+      });
+      const updated = await api.getOpeningDetail(detail.id, { period, timeClasses });
+      setDetail(updated);
+      await loadSection(detail.id, sectionId, false);
+      setLearnFeedback(
+        `Capítulo aprofundado com +${res.added_plies} lance(s) · total agora: ${res.total_plies} lances.`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao aprofundar capítulo.");
+    } finally {
+      setExtendingSection(false);
+    }
+  };
+
+  const handleSaveContinuation = async (
+    sectionId: number,
+    fromStepIndex: number,
+    movesUci: string[],
+  ) => {
+    if (!detail || movesUci.length === 0) return;
+    setSavingContinuation(true);
+    setError(null);
+    setLearnFeedback(null);
+    try {
+      const res = await api.saveSectionContinuation(detail.id, sectionId, {
+        from_step_index: fromStepIndex,
+        moves_uci: movesUci,
+      });
+      const updated = await api.getOpeningDetail(detail.id, { period, timeClasses });
+      setDetail(updated);
+      if (res.created_new_section) {
+        setSelectedSectionId(res.section_id);
+        setLearnFeedback(`Nova variante salva: ${res.title}.`);
+      } else {
+        setLearnFeedback(`Continuação salva no capítulo (+${res.added_plies} lance(s)).`);
+      }
+      await loadSection(detail.id, res.section_id, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao salvar continuação.");
+    } finally {
+      setSavingContinuation(false);
     }
   };
 
@@ -456,6 +517,9 @@ export function OpeningsScreen({
                   loading={loadingSection}
                   refreshingExplorer={refreshingExplorer}
                   expandingUci={expandingUci}
+                  extendingSection={extendingSection}
+                  savingContinuation={savingContinuation}
+                  feedbackBanner={learnFeedback}
                   onRefreshExplorer={() => {
                     if (detail && selectedSectionId !== null) {
                       void loadSection(detail.id, selectedSectionId, true);
@@ -464,6 +528,10 @@ export function OpeningsScreen({
                   onStartTest={() => void handleStartTest()}
                   onSelectSectionId={handleSelectSectionById}
                   onExpandBranch={(fen, oppUci) => void handleExpandBranch(fen, oppUci)}
+                  onExtendSection={(sid) => void handleExtendSection(sid)}
+                  onSaveContinuation={(sid, fromIdx, ucis) =>
+                    void handleSaveContinuation(sid, fromIdx, ucis)
+                  }
                   onMarkStudied={(sid) => void handleMarkStudied(sid)}
                 />
               ))}

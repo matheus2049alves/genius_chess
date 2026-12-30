@@ -6,7 +6,7 @@ import random
 import re
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -21,13 +21,14 @@ from app.services.crushing_lines import (
     list_crushing_lines,
     load_crushing_position_keys,
 )
-from app.services.engine import ChessEngine, compute_cp_loss, compute_win_pct_loss
+from app.services.engine import ChessEngine, compute_cp_loss, compute_win_pct_loss, cp_to_win_pct
 from app.services.lichess_explorer import (
     LichessExplorerClient,
     rating_band_for_elo,
     speeds_for_time_class,
 )
 from app.services.move_explainer import explain_drill_position
+from app.services.move_judgment import classify_game_move
 from app.services.opening_explainer import explain_opening_step
 from app.services.opening_structures import (
     OpeningStrategicDossier,
@@ -274,6 +275,20 @@ class SectionStepItem:
     test_options_san: list[str]
     personal_stats: StepPersonalStats | None = None
     conceptual_hint: str = ""
+    eval_before_cp: int | None = None
+    eval_after_cp: int | None = None
+    mate_before: int | None = None
+    mate_after: int | None = None
+    best_uci: str | None = None
+    best_san: str | None = None
+    pv_uci: list[str] = field(default_factory=list)
+    pv_san: str | None = None
+    after_best_uci: str | None = None
+    after_best_san: str | None = None
+    after_pv_uci: list[str] = field(default_factory=list)
+    after_pv_san: str | None = None
+    judgment: str | None = None
+    is_book_move: bool = False
 
 
 @dataclass(frozen=True)
@@ -1592,6 +1607,47 @@ def _build_test_options_san(board: chess.Board, correct_move: chess.Move, seed: 
     return opts[rot:] + opts[:rot]
 
 
+def _format_pv_san(
+    board: chess.Board, pv_tokens: Sequence[str], max_plies: int = 5
+) -> tuple[str | None, str | None]:
+    if not pv_tokens:
+        return None, None
+    sim = board.copy(stack=False)
+    best_san: str | None = None
+    parts: list[str] = []
+    for idx, uci in enumerate(pv_tokens[:max_plies]):
+        try:
+            mv = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if mv not in sim.legal_moves:
+            break
+        is_white = sim.turn == chess.WHITE
+        move_no = sim.fullmove_number
+        san = sim.san(mv)
+        if idx == 0:
+            best_san = san
+        if is_white:
+            parts.append(f"{move_no}.{san}")
+        elif idx == 0:
+            parts.append(f"{move_no}...{san}")
+        else:
+            parts.append(san)
+        sim.push(mv)
+    return best_san, (" ".join(parts) if parts else None)
+
+
+def _extract_pos_pv(row: dict[str, Any] | None) -> tuple[str | None, list[str]]:
+    if row is None:
+        return None, []
+    best_uci = str(row["best_move_uci"]) if row.get("best_move_uci") else None
+    pv_raw = str(row["pv_uci"]) if row.get("pv_uci") else ""
+    pv_uci = [tok for tok in pv_raw.split() if tok][:5]
+    if not pv_uci and best_uci:
+        pv_uci = [best_uci]
+    return best_uci, pv_uci
+
+
 async def get_section_learn_data(
     db_path: Path,
     opening_id: int,
@@ -1679,8 +1735,58 @@ async def get_section_learn_data(
         except (ValueError, TypeError):
             continue
 
+    # Pré-coleta chaves FEN para carregar avaliações cacheadas em 1 consulta SQL
+    chapter_source = str(sec_row["chapter_source"] or "curated")
+    preview_board = chess.Board(start_fen)
+    fen_keys_to_load: set[str] = {normalize_fen_key(preview_board)}
+    for uci in moves_uci:
+        try:
+            mv_p = chess.Move.from_uci(uci)
+        except ValueError:
+            break
+        if mv_p not in preview_board.legal_moves:
+            break
+        preview_board.push(mv_p)
+        fen_keys_to_load.add(normalize_fen_key(preview_board))
+
+    pos_by_fk: dict[str, dict[str, Any]] = {}
+    if fen_keys_to_load:
+        fk_list = list(fen_keys_to_load)
+        placeholders = ",".join("?" for _ in fk_list)
+        async with get_db(db_path) as db:
+            pos_rows = await (
+                await db.execute(
+                    f"""
+                    SELECT fen_key, eval_cp, mate_in, best_move_uci, pv_uci
+                    FROM positions
+                    WHERE fen_key IN ({placeholders})
+                    """,
+                    fk_list,
+                )
+            ).fetchall()
+        for pr in pos_rows:
+            pos_by_fk[str(pr["fen_key"])] = {
+                "eval_cp": int(pr["eval_cp"]) if pr["eval_cp"] is not None else None,
+                "mate_in": int(pr["mate_in"]) if pr["mate_in"] is not None else None,
+                "best_move_uci": str(pr["best_move_uci"]) if pr["best_move_uci"] else None,
+                "pv_uci": str(pr["pv_uci"]) if pr["pv_uci"] else None,
+            }
+
     board = chess.Board(start_fen)
     steps: list[SectionStepItem] = []
+    exp_by_fk: dict[str, Any] = {}
+    if explorer_client is not None:
+        start_fk = normalize_fen_key(board)
+        exp_by_fk[start_fk] = await explorer_client.get_position(
+            db_path=db_path,
+            fen_key=start_fk,
+            rating_band=rating_band,
+            speeds=speeds,
+            source="lichess",
+            allow_remote=False,
+        )
+
+    prev_wp_loss = 0.0
 
     for idx, uci in enumerate(moves_uci):
         try:
@@ -1689,10 +1795,13 @@ async def get_section_learn_data(
             break
         if mv not in board.legal_moves:
             break
-        fen_before = board.fen()
-        who: Literal["you", "opp"] = "you" if board.turn == user_color else "opp"
-        move_number = board.fullmove_number
-        san = board.san(mv)
+        board_before = board.copy(stack=False)
+        before_fk = normalize_fen_key(board_before)
+        fen_before = board_before.fen()
+        is_white_mover = board_before.turn == chess.WHITE
+        who: Literal["you", "opp"] = "you" if board_before.turn == user_color else "opp"
+        move_number = board_before.fullmove_number
+        san = board_before.san(mv)
         from_sq = chess.square_name(mv.from_square)
         to_sq = chess.square_name(mv.to_square)
         test_opts: list[str] = []
@@ -1703,7 +1812,7 @@ async def get_section_learn_data(
             why = str(note_dict["why"])
         else:
             auto_title, auto_why = explain_opening_step(
-                board,
+                board_before,
                 mv,
                 who=who,
                 opening_name=str(op_row["name"]),
@@ -1719,9 +1828,73 @@ async def get_section_learn_data(
             else ""
         )
 
+        # Determina se o lance pertence à teoria / livro
+        exp_before = exp_by_fk.get(before_fk)
+        is_book_move = False
+        if exp_before is not None and getattr(exp_before, "moves", None):
+            clean_u = uci.lower()
+            is_book_move = any(
+                str(opt.uci).lower() == clean_u and int(getattr(opt, "total", 0)) >= 5
+                for opt in exp_before.moves
+            )
+        if not is_book_move and chapter_source == "curated" and move_number <= 8:
+            is_book_move = True
+
         board.push(mv)
         fen_after = board.fen()
         after_fk = normalize_fen_key(board)
+
+        pos_before = pos_by_fk.get(before_fk)
+        pos_after = pos_by_fk.get(after_fk)
+        eval_before_cp = pos_before["eval_cp"] if pos_before else None
+        eval_after_cp = pos_after["eval_cp"] if pos_after else None
+        mate_before = pos_before["mate_in"] if pos_before else None
+        mate_after = pos_after["mate_in"] if pos_after else None
+
+        best_uci_before, pv_uci_before = _extract_pos_pv(pos_before)
+        best_san_before, pv_san_before = _format_pv_san(board_before, pv_uci_before)
+        after_best_uci, after_pv_uci = _extract_pos_pv(pos_after)
+        after_best_san, after_pv_san = _format_pv_san(board, after_pv_uci)
+
+        judgment: str | None = None
+        if eval_before_cp is not None and eval_after_cp is not None:
+            eb_mover = eval_before_cp if is_white_mover else -eval_before_cp
+            ea_mover = eval_after_cp if is_white_mover else -eval_after_cp
+            mb_mover = (
+                (mate_before if is_white_mover else -mate_before)
+                if mate_before is not None
+                else None
+            )
+            ma_mover = (
+                (mate_after if is_white_mover else -mate_after)
+                if mate_after is not None
+                else None
+            )
+            wp_before = cp_to_win_pct(eb_mover)
+            wp_after = cp_to_win_pct(ea_mover)
+            wp_loss = max(0.0, wp_before - wp_after)
+            judgment = classify_game_move(
+                phase="opening",
+                fen_before=fen_before,
+                fen_after=fen_after,
+                played_uci=uci,
+                best_uci=best_uci_before,
+                eval_before_mover_cp=eb_mover,
+                eval_after_mover_cp=ea_mover,
+                mate_before_mover=mb_mover,
+                mate_after_mover=ma_mover,
+                win_pct_before=wp_before,
+                win_pct_after=wp_after,
+                win_pct_loss=wp_loss,
+                prev_win_pct_loss=prev_wp_loss,
+                is_known_book=is_book_move,
+            )
+            prev_wp_loss = wp_loss
+        elif is_book_move:
+            judgment = "book"
+            prev_wp_loss = 0.0
+        else:
+            prev_wp_loss = 0.0
 
         likely_replies: list[LikelyReplyItem] = []
         if explorer_client is not None:
@@ -1733,6 +1906,7 @@ async def get_section_learn_data(
                 source="lichess",
                 allow_remote=allow_remote_explorer,
             )
+            exp_by_fk[after_fk] = exp_data
             if exp_data is not None and exp_data.moves:
                 next_uci_in_line = moves_uci[idx + 1] if idx + 1 < len(moves_uci) else None
                 for opt in exp_data.moves[:4]:
@@ -1774,10 +1948,24 @@ async def get_section_learn_data(
                 likely_replies=likely_replies,
                 test_options_san=test_opts,
                 conceptual_hint=hint_text,
+                eval_before_cp=eval_before_cp,
+                eval_after_cp=eval_after_cp,
+                mate_before=mate_before,
+                mate_after=mate_after,
+                best_uci=best_uci_before,
+                best_san=best_san_before,
+                pv_uci=pv_uci_before,
+                pv_san=pv_san_before,
+                after_best_uci=after_best_uci,
+                after_best_san=after_best_san,
+                after_pv_uci=after_pv_uci,
+                after_pv_san=after_pv_san,
+                judgment=judgment,
+                is_book_move=is_book_move,
             )
         )
 
-    # Anexa estatísticas pessoais do usuário em cada posição da seção
+    # Anexa estatísticas pessoais do usuário em cada posição da seção (usando replace para preservar campos)
     personal_map = await compute_section_step_personal_stats(
         db_path,
         opening_id,
@@ -1785,34 +1973,12 @@ async def get_section_learn_data(
         time_classes=allowed_tc,
     )
     if personal_map:
-        enriched_steps: list[SectionStepItem] = []
-        for s in steps:
-            fk = " ".join(s.fen_before.split(" ")[:4])
-            pstat = personal_map.get(fk)
-            if pstat is not None:
-                enriched_steps.append(
-                    SectionStepItem(
-                        step_index=s.step_index,
-                        ply_in_section=s.ply_in_section,
-                        move_number=s.move_number,
-                        who=s.who,
-                        uci=s.uci,
-                        san=s.san,
-                        from_sq=s.from_sq,
-                        to_sq=s.to_sq,
-                        fen_before=s.fen_before,
-                        fen_after=s.fen_after,
-                        title=s.title,
-                        why=s.why,
-                        likely_replies=s.likely_replies,
-                        test_options_san=s.test_options_san,
-                        personal_stats=pstat,
-                        conceptual_hint=s.conceptual_hint,
-                    )
-                )
-            else:
-                enriched_steps.append(s)
-        steps = enriched_steps
+        steps = [
+            replace(s, personal_stats=personal_map[" ".join(s.fen_before.split(" ")[:4])])
+            if " ".join(s.fen_before.split(" ")[:4]) in personal_map
+            else s
+            for s in steps
+        ]
 
     raw_contrast = json.loads(str(sec_row["contrast_note_json"] or "{}"))
     contrast_obj = (

@@ -888,6 +888,20 @@ export interface SectionStepItem {
   test_options_san: string[];
   personal_stats?: StepPersonalStats | null;
   conceptual_hint?: string;
+  eval_before_cp?: number | null;
+  eval_after_cp?: number | null;
+  mate_before?: number | null;
+  mate_after?: number | null;
+  best_uci?: string | null;
+  best_san?: string | null;
+  pv_uci?: string[];
+  pv_san?: string | null;
+  after_best_uci?: string | null;
+  after_best_san?: string | null;
+  after_pv_uci?: string[];
+  after_pv_san?: string | null;
+  judgment?: string | null;
+  is_book_move?: boolean;
 }
 
 export interface SectionLearnResponse {
@@ -918,6 +932,17 @@ export interface ExpandBranchResponse {
   section_id: number;
   title: string;
   created: boolean;
+}
+
+export interface SectionMutationResponse {
+  opening_id: number;
+  section_id: number;
+  title: string;
+  created_new_section: boolean;
+  added_plies: number;
+  total_plies: number;
+  total_user_moves: number;
+  line_san: string;
 }
 
 export interface SectionMoveCheckResponse {

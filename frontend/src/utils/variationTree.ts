@@ -1,5 +1,10 @@
 import { Chess } from "chess.js";
-import type { GameDetail, GameMoveItem, PositionAnalysisResponse } from "../api/types";
+import type {
+  GameDetail,
+  GameMoveItem,
+  PositionAnalysisResponse,
+  SectionLearnResponse,
+} from "../api/types";
 
 const STARTING_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -22,6 +27,8 @@ export interface VariationNode {
   pvUci: string[];
   pvSan: string | null;
   judgment: string | null;
+  stepIndex?: number | null;
+  isBook?: boolean;
 }
 
 function cpToWinPct(cp: number): number {
@@ -52,6 +59,9 @@ function classifyVariationMove(
 
   if (ma !== null && ma < 0 && (mb === null || mb >= 0) && wpLoss >= 10) {
     return "blunder";
+  }
+  if (node.isBook && wpLoss < 5) {
+    return "book";
   }
   if (wpLoss >= 15) return "blunder";
   if (wpLoss >= 10) return "mistake";
@@ -151,6 +161,88 @@ export function buildVariationTree(detail: GameDetail): VariationTree {
       pvUci: bestPvUci,
       pvSan: nextMv?.best_pv_san ?? mv.refutation_san ?? null,
       judgment: mv.judgment ?? null,
+    };
+
+    nodes[prevId] = {
+      ...nodes[prevId],
+      childrenIds: [...nodes[prevId].childrenIds, nodeId],
+    };
+    mainlineIds.push(nodeId);
+    prevId = nodeId;
+  }
+
+  return {
+    rootId,
+    nodes,
+    mainlineIds,
+    nextVarSeq: 1,
+  };
+}
+
+export function buildSectionVariationTree(section: SectionLearnResponse): VariationTree {
+  const nodes: Record<string, VariationNode> = {};
+  const mainlineIds: string[] = [];
+  const firstStep = section.steps[0] ?? null;
+  const fenParts = section.start_fen.split(" ");
+  const fullmove = Number.parseInt(fenParts[5] ?? "1", 10) || 1;
+  const isBlackToMove = fenParts[1] === "b";
+  const rootPly = Math.max(0, (fullmove - 1) * 2 + (isBlackToMove ? 1 : 0));
+
+  const rootId = "m-0";
+  nodes[rootId] = {
+    id: rootId,
+    parentId: null,
+    ply: rootPly,
+    moveNumber: fullmove,
+    color: isBlackToMove ? "white" : "black",
+    fen: section.start_fen,
+    uci: null,
+    san: null,
+    isMainline: true,
+    childrenIds: [],
+    moveData: null,
+    evalCp: firstStep?.eval_before_cp ?? null,
+    mateIn: firstStep?.mate_before ?? null,
+    bestUci: firstStep?.best_uci ?? null,
+    bestSan: firstStep?.best_san ?? null,
+    pvUci: firstStep?.pv_uci ?? [],
+    pvSan: firstStep?.pv_san ?? null,
+    judgment: null,
+    stepIndex: -1,
+    isBook: false,
+  };
+  mainlineIds.push(rootId);
+
+  let prevId = rootId;
+  for (let i = 0; i < section.steps.length; i++) {
+    const s = section.steps[i];
+    const nextStep = section.steps[i + 1] ?? null;
+    const nodeId = `m-${i + 1}`;
+    const color: "white" | "black" = s.fen_before.includes(" b ") ? "black" : "white";
+    const afterPvUci =
+      s.after_pv_uci && s.after_pv_uci.length > 0 ? s.after_pv_uci : (nextStep?.pv_uci ?? []);
+
+    nodes[nodeId] = {
+      id: nodeId,
+      parentId: prevId,
+      ply: rootPly + i + 1,
+      moveNumber: s.move_number,
+      color,
+      fen: s.fen_after,
+      uci: s.uci,
+      san: s.san,
+      isMainline: true,
+      childrenIds: [],
+      moveData: null,
+      evalCp: s.eval_after_cp ?? null,
+      mateIn: s.mate_after ?? null,
+      bestUci: s.after_best_uci ?? nextStep?.best_uci ?? null,
+      bestSan: s.after_best_san ?? nextStep?.best_san ?? null,
+      pvUci: afterPvUci,
+      pvSan: s.after_pv_san ?? nextStep?.pv_san ?? null,
+      judgment: s.judgment ?? null,
+      stepIndex: i,
+      isBook: Boolean(s.is_book_move),
     };
 
     nodes[prevId] = {
@@ -298,8 +390,11 @@ export function patchNodeEval(
     pvSan: analysis.pv_san,
     judgment: existing.judgment,
   };
-  if (!existing.isMainline) {
-    updatedNode.judgment = classifyVariationMove(parentNode, updatedNode);
+  const shouldReclassify = (node: VariationNode): boolean =>
+    !node.isMainline || node.judgment === null || (Boolean(node.isBook) && node.judgment === "book");
+
+  if (existing.parentId && shouldReclassify(existing)) {
+    updatedNode.judgment = classifyVariationMove(parentNode, updatedNode) ?? existing.judgment;
   }
 
   const nextNodes: Record<string, VariationNode> = {
@@ -309,10 +404,10 @@ export function patchNodeEval(
 
   for (const childId of updatedNode.childrenIds) {
     const child = nextNodes[childId];
-    if (child && !child.isMainline && child.evalCp !== null) {
+    if (child && shouldReclassify(child) && child.evalCp !== null) {
       nextNodes[childId] = {
         ...child,
-        judgment: classifyVariationMove(updatedNode, child),
+        judgment: classifyVariationMove(updatedNode, child) ?? child.judgment,
       };
     }
   }
@@ -361,4 +456,39 @@ export function getVariationLinesForParent(
 
 export function hasVariations(tree: VariationTree): boolean {
   return tree.nextVarSeq > 1;
+}
+
+export function getPathFromMainlineAnchor(
+  tree: VariationTree,
+  nodeId: string,
+): { anchorNode: VariationNode; uciMoves: string[] } {
+  const reversedUci: string[] = [];
+  let cursor = tree.nodes[nodeId] ?? tree.nodes[tree.rootId];
+  while (cursor && !cursor.isMainline && cursor.parentId) {
+    if (cursor.uci) reversedUci.push(cursor.uci);
+    const parent = tree.nodes[cursor.parentId];
+    if (!parent) break;
+    cursor = parent;
+  }
+  reversedUci.reverse();
+  return { anchorNode: cursor, uciMoves: reversedUci };
+}
+
+export function markNodeBook(tree: VariationTree, nodeId: string): VariationTree {
+  const existing = tree.nodes[nodeId];
+  if (!existing) return tree;
+  const parentNode = existing.parentId ? tree.nodes[existing.parentId] : undefined;
+  const updated: VariationNode = { ...existing, isBook: true };
+  if (parentNode && parentNode.evalCp !== null && existing.evalCp !== null) {
+    updated.judgment = classifyVariationMove(parentNode, updated) ?? "book";
+  } else if (updated.judgment === null) {
+    updated.judgment = "book";
+  }
+  return {
+    ...tree,
+    nodes: {
+      ...tree.nodes,
+      [nodeId]: updated,
+    },
+  };
 }

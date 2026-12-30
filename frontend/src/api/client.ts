@@ -25,6 +25,7 @@ import type {
   ReviewStats,
   SectionLearnResponse,
   SectionMoveCheckResponse,
+  SectionMutationResponse,
   SectionTestSubmitRequest,
   SectionTestSubmitResponse,
   SideFilter,
@@ -255,6 +256,39 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  extendOpeningSection: (
+    openingId: number,
+    sectionId: number,
+    payload?: {
+      additional_full_moves?: number;
+      use_explorer?: boolean;
+      time_classes?: string[];
+    },
+  ) =>
+    requestJson<SectionMutationResponse>(
+      `/api/openings/${openingId}/sections/${sectionId}/extend`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+
+  saveSectionContinuation: (
+    openingId: number,
+    sectionId: number,
+    payload: {
+      from_step_index: number;
+      moves_uci: string[];
+    },
+  ) =>
+    requestJson<SectionMutationResponse>(
+      `/api/openings/${openingId}/sections/${sectionId}/save-continuation`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   checkOpeningSectionMove: (
     openingId: number,

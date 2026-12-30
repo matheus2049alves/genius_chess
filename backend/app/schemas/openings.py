@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.schemas.analytics import PlayerProfileResponse
 
@@ -455,6 +455,20 @@ class SectionStepResponse(BaseModel):
     test_options_san: list[str]
     personal_stats: StepPersonalStatsResponse | None = None
     conceptual_hint: str = ""
+    eval_before_cp: int | None = None
+    eval_after_cp: int | None = None
+    mate_before: int | None = None
+    mate_after: int | None = None
+    best_uci: str | None = None
+    best_san: str | None = None
+    pv_uci: list[str] = Field(default_factory=list)
+    pv_san: str | None = None
+    after_best_uci: str | None = None
+    after_best_san: str | None = None
+    after_pv_uci: list[str] = Field(default_factory=list)
+    after_pv_san: str | None = None
+    judgment: str | None = None
+    is_book_move: bool = False
 
 
 class SectionLearnResponse(BaseModel):
@@ -555,6 +569,28 @@ class ExpandBranchResponse(BaseModel):
     section_id: int
     title: str
     created: bool
+
+
+class ExtendSectionRequest(BaseModel):
+    additional_full_moves: int = Field(default=2, ge=1, le=4)
+    use_explorer: bool = True
+    time_classes: list[str] = Field(default_factory=lambda: ["rapid", "blitz"])
+
+
+class SaveSectionContinuationRequest(BaseModel):
+    from_step_index: int = Field(ge=-1)
+    moves_uci: list[str] = Field(min_length=1, max_length=20)
+
+
+class SectionMutationResponse(BaseModel):
+    opening_id: int
+    section_id: int
+    title: str
+    created_new_section: bool = False
+    added_plies: int
+    total_plies: int
+    total_user_moves: int
+    line_san: str
 
 
 class SectionMoveCheckRequest(BaseModel):

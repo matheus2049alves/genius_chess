@@ -1,18 +1,68 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "chessground/types";
-import type { SectionLearnResponse } from "../../api/types";
-import { ChessBoard, type BoardArrow } from "../ChessBoard";
+import { api } from "../../api/client";
+import type { LikelyReplyItem, SectionLearnResponse } from "../../api/types";
+import {
+  getLegalDests,
+  getTurnColor,
+  isPromotionMove,
+  splitUci,
+} from "../../utils/chessHelpers";
+import {
+  buildSectionVariationTree,
+  getMainlineAncestor,
+  getPathFromMainlineAnchor,
+  getVariationLinesForParent,
+  hasVariations,
+  markNodeBook,
+  patchNodeEval,
+  playMoveInTree,
+  playUciLineInTree,
+  type VariationNode,
+  type VariationTree,
+} from "../../utils/variationTree";
+import { ChessBoard, type BoardArrow, type BoardBadge } from "../ChessBoard";
+import { EvalBar } from "../EvalBar";
+import { MoveBadge } from "../MoveBadge";
 
 interface OpeningLearnPanelProps {
   section: SectionLearnResponse | null;
   loading: boolean;
   refreshingExplorer: boolean;
   expandingUci: string | null;
+  extendingSection: boolean;
+  savingContinuation: boolean;
+  feedbackBanner: string | null;
   onRefreshExplorer: () => void;
   onStartTest: () => void;
   onSelectSectionId: (sectionId: number) => void;
   onExpandBranch: (startFen: string, oppMoveUci: string) => void;
+  onExtendSection: (sectionId: number) => void;
+  onSaveContinuation: (sectionId: number, fromStepIndex: number, movesUci: string[]) => void;
   onMarkStudied: (sectionId: number) => void;
+}
+
+function formatShortEval(evalCp: number | null, mateIn: number | null): string {
+  if (mateIn !== null) {
+    if (mateIn === 0) return "#";
+    return mateIn > 0 ? `+M${mateIn}` : `−M${Math.abs(mateIn)}`;
+  }
+  if (evalCp === null) return "—";
+  const pawns = evalCp / 100;
+  if (Math.abs(pawns) < 0.05) return "0,0";
+  const formatted =
+    Math.abs(pawns) >= 10
+      ? Math.abs(pawns).toFixed(0)
+      : Math.abs(pawns).toFixed(1).replace(".", ",");
+  return pawns > 0 ? `+${formatted}` : `−${formatted}`;
+}
+
+function formatMoveLabel(
+  moveNumber: number,
+  color: "white" | "black",
+  san: string | null,
+): string {
+  return `${moveNumber}${color === "white" ? "." : "…"}${san ?? ""}`;
 }
 
 export function OpeningLearnPanel({
@@ -20,66 +70,318 @@ export function OpeningLearnPanel({
   loading,
   refreshingExplorer,
   expandingUci,
+  extendingSection,
+  savingContinuation,
+  feedbackBanner,
   onRefreshExplorer,
   onStartTest,
   onSelectSectionId,
   onExpandBranch,
+  onExtendSection,
+  onSaveContinuation,
   onMarkStudied,
 }: OpeningLearnPanelProps) {
-  const [stepIdx, setStepIdx] = useState(0);
+  const [tree, setTree] = useState<VariationTree | null>(null);
+  const [activeNodeId, setActiveNodeId] = useState<string>("m-1");
+  const [boardOrientation, setBoardOrientation] = useState<"white" | "black">("white");
+  const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
+  const [analyzingPos, setAnalyzingPos] = useState(false);
+  const [engineUnavailable, setEngineUnavailable] = useState(false);
+
+  const prevSectionIdRef = useRef<number | null>(null);
+  const prevStepsLenRef = useRef<number>(0);
+  const prevLineSanRef = useRef<string>("");
   const studiedSentRef = useRef<number | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+  const failedFensRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    setStepIdx(0);
-  }, [section?.section_id]);
+    if (!section) {
+      setTree(null);
+      prevSectionIdRef.current = null;
+      prevStepsLenRef.current = 0;
+      prevLineSanRef.current = "";
+      return;
+    }
+
+    const sectionChanged = prevSectionIdRef.current !== section.section_id;
+    const stepsGrew = !sectionChanged && section.steps.length > prevStepsLenRef.current;
+    const lineChanged = !sectionChanged && section.line_san !== prevLineSanRef.current;
+
+    if (sectionChanged) {
+      const nextTree = buildSectionVariationTree(section);
+      setTree(nextTree);
+      setBoardOrientation(section.side);
+      setPendingPromo(null);
+      setEngineUnavailable(false);
+      failedFensRef.current.clear();
+      setActiveNodeId(section.steps.length > 0 ? "m-1" : "m-0");
+      prevSectionIdRef.current = section.section_id;
+      prevStepsLenRef.current = section.steps.length;
+      prevLineSanRef.current = section.line_san;
+      return;
+    }
+
+    if (stepsGrew || lineChanged) {
+      const oldLen = prevStepsLenRef.current;
+      const nextTree = buildSectionVariationTree(section);
+      setTree(nextTree);
+      setPendingPromo(null);
+      if (stepsGrew && oldLen < section.steps.length) {
+        setActiveNodeId(`m-${oldLen + 1}`);
+      } else {
+        setActiveNodeId((curr) =>
+          nextTree.nodes[curr] ? curr : section.steps.length > 0 ? "m-1" : "m-0",
+        );
+      }
+      prevStepsLenRef.current = section.steps.length;
+      prevLineSanRef.current = section.line_san;
+    }
+  }, [section]);
+
+  const activeNode: VariationNode | null = useMemo(() => {
+    if (!tree) return null;
+    return tree.nodes[activeNodeId] ?? tree.nodes[tree.rootId] ?? null;
+  }, [tree, activeNodeId]);
+
+  const anchorMainNode: VariationNode | null = useMemo(() => {
+    if (!tree || !activeNode) return null;
+    return getMainlineAncestor(tree, activeNode.id);
+  }, [tree, activeNode]);
+
+  const activeStepIdx = useMemo(() => {
+    if (!section || section.steps.length === 0 || !anchorMainNode) return 0;
+    const idx = anchorMainNode.stepIndex ?? 0;
+    if (idx < 0) return 0;
+    return Math.min(idx, section.steps.length - 1);
+  }, [section, anchorMainNode]);
 
   useEffect(() => {
-    if (!section || section.steps.length === 0) return;
+    if (!section || section.steps.length === 0 || !activeNode?.isMainline) return;
     if (
-      stepIdx === section.steps.length - 1 &&
+      activeStepIdx === section.steps.length - 1 &&
       studiedSentRef.current !== section.section_id &&
       (section.mastery_state ?? "unseen") === "unseen"
     ) {
       studiedSentRef.current = section.section_id;
       onMarkStudied(section.section_id);
     }
-  }, [stepIdx, section, onMarkStudied]);
+  }, [activeStepIdx, section, activeNode?.isMainline, onMarkStudied]);
 
+  const goToNode = useCallback((nodeId: string) => {
+    setPendingPromo(null);
+    setActiveNodeId(nodeId);
+  }, []);
+
+  // Atalhos de teclado: ← / → / Esc
   useEffect(() => {
-    if (!section || section.steps.length === 0) return undefined;
+    if (!tree || !activeNode) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        setStepIdx((i) => Math.max(0, i - 1));
+        if (activeNode.parentId) {
+          const parent = tree.nodes[activeNode.parentId];
+          if (parent && (parent.id !== tree.rootId || !activeNode.isMainline)) {
+            goToNode(parent.id);
+          }
+        }
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        setStepIdx((i) => Math.min(section.steps.length - 1, i + 1));
+        if (activeNode.childrenIds.length > 0) {
+          const mainChild = activeNode.childrenIds.find((cid) => tree.nodes[cid]?.isMainline);
+          goToNode(mainChild ?? activeNode.childrenIds[0]);
+        }
+      } else if (e.key === "Escape" && !activeNode.isMainline) {
+        e.preventDefault();
+        goToNode(getMainlineAncestor(tree, activeNode.id).id);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [section]);
+  }, [tree, activeNode, goToNode]);
+
+  // Avaliação ao vivo via Stockfish (avalia pai se faltar, depois nó atual)
+  useEffect(() => {
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+
+    if (!tree || !activeNode) {
+      setAnalyzingPos(false);
+      return undefined;
+    }
+
+    const parentNode = activeNode.parentId ? tree.nodes[activeNode.parentId] : null;
+    const queue: Array<{ id: string; fen: string }> = [];
+    if (parentNode && parentNode.evalCp === null && !failedFensRef.current.has(parentNode.fen)) {
+      queue.push({ id: parentNode.id, fen: parentNode.fen });
+    }
+    if (activeNode.evalCp === null && !failedFensRef.current.has(activeNode.fen)) {
+      queue.push({ id: activeNode.id, fen: activeNode.fen });
+    }
+
+    if (queue.length === 0) {
+      setAnalyzingPos(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+
+    const timer = window.setTimeout(() => {
+      setAnalyzingPos(true);
+      void (async () => {
+        try {
+          for (const target of queue) {
+            if (controller.signal.aborted) return;
+            const res = await api.analyzePosition(target.fen, controller.signal);
+            if (controller.signal.aborted) return;
+            setEngineUnavailable(false);
+            setTree((prev) => (prev ? patchNodeEval(prev, target.id, res) : prev));
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          for (const target of queue) {
+            failedFensRef.current.add(target.fen);
+          }
+          setEngineUnavailable(true);
+        } finally {
+          if (!controller.signal.aborted) setAnalyzingPos(false);
+        }
+      })();
+    }, 90);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeNode?.id, activeNode?.evalCp, activeNode?.parentId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const legalDests = useMemo(
+    () => (activeNode ? getLegalDests(activeNode.fen) : new Map<Key, Key[]>()),
+    [activeNode],
+  );
+
+  const handleBoardMove = useCallback(
+    (orig: Key, dest: Key, promotion?: string) => {
+      if (!tree || !activeNode) return;
+      if (!promotion && isPromotionMove(activeNode.fen, orig, dest)) {
+        setPendingPromo({ orig, dest });
+        return;
+      }
+      const res = playMoveInTree(tree, activeNode.id, orig, dest, promotion);
+      if (!res) return;
+      setPendingPromo(null);
+      setTree(res.tree);
+      setActiveNodeId(res.nextNodeId);
+    },
+    [tree, activeNode],
+  );
+
+  const handlePlayLine = useCallback(
+    (fromNodeId: string, uciMoves: string[]) => {
+      if (!tree || uciMoves.length === 0) return;
+      const res = playUciLineInTree(tree, fromNodeId, uciMoves);
+      if (!res.firstStepNodeId) return;
+      setPendingPromo(null);
+      setTree(res.tree);
+      setActiveNodeId(res.firstStepNodeId);
+    },
+    [tree],
+  );
+
+  const handlePlayExplorerReply = useCallback(
+    (fromNodeId: string, rep: LikelyReplyItem) => {
+      if (!tree) return;
+      const parsed = splitUci(rep.uci);
+      if (!parsed) return;
+      const promo = rep.uci.length >= 5 ? rep.uci[4] : undefined;
+      const res = playMoveInTree(tree, fromNodeId, parsed[0], parsed[1], promo);
+      if (!res) return;
+      let nextTree = res.tree;
+      if (rep.total_games >= 5 && !nextTree.nodes[res.nextNodeId]?.isMainline) {
+        nextTree = markNodeBook(nextTree, res.nextNodeId);
+      }
+      setPendingPromo(null);
+      setTree(nextTree);
+      setActiveNodeId(res.nextNodeId);
+    },
+    [tree],
+  );
+
+  const handleClearVariations = useCallback(() => {
+    if (!section || !tree || !activeNode) return;
+    const anchor = getMainlineAncestor(tree, activeNode.id);
+    const fresh = buildSectionVariationTree(section);
+    setTree(fresh);
+    setPendingPromo(null);
+    setActiveNodeId(fresh.nodes[anchor.id] ? anchor.id : section.steps.length > 0 ? "m-1" : "m-0");
+  }, [section, tree, activeNode]);
 
   if (loading || !section) {
     return <div className="notice-inline">Carregando linha da seção…</div>;
   }
 
-  if (section.steps.length === 0) {
+  if (section.steps.length === 0 || !tree || !activeNode) {
     return <div className="notice-inline">Esta seção ainda não possui lances configurados.</div>;
   }
 
-  const safeIdx = Math.min(stepIdx, section.steps.length - 1);
-  const step = section.steps[safeIdx];
-  const arrows: BoardArrow[] = [
-    {
-      orig: step.from_sq as Key,
-      dest: step.to_sq as Key,
-      kind: step.who === "you" ? "best" : "opp",
-    },
-  ];
-  const isLast = safeIdx === section.steps.length - 1;
+  const step = section.steps[activeStepIdx];
+  const stepNodeId = `m-${activeStepIdx + 1}`;
+  const isInVariation = !activeNode.isMainline;
+  const isLastMainStep = !isInVariation && activeStepIdx === section.steps.length - 1;
+  const isAtRoot = activeNode.id === tree.rootId;
+  const canGoPrev = Boolean(
+    activeNode.parentId && (activeNode.parentId !== tree.rootId || isInVariation),
+  );
+
+  const lastMovePair: [Key, Key] | null = activeNode.uci
+    ? splitUci(activeNode.uci)
+    : null;
+
+  const arrows: BoardArrow[] = [];
+  if (isInVariation) {
+    if (activeNode.bestUci) {
+      const best = splitUci(activeNode.bestUci);
+      if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+    }
+  } else if (!isAtRoot && activeNode.uci) {
+    const movePair = splitUci(activeNode.uci);
+    if (movePair) {
+      arrows.push({
+        orig: movePair[0],
+        dest: movePair[1],
+        kind: step.who === "you" ? "best" : "opp",
+      });
+    }
+  }
+
+  let boardBadge: BoardBadge | null = null;
+  if (lastMovePair && !isAtRoot) {
+    if (activeNode.judgment) {
+      boardBadge = {
+        square: lastMovePair[1],
+        judgment: activeNode.judgment,
+        evalLabel: formatShortEval(activeNode.evalCp, activeNode.mateIn),
+      };
+    } else if (analyzingPos) {
+      boardBadge = {
+        square: lastMovePair[1],
+        loading: true,
+      };
+    }
+  }
+
+  const prevNode = activeNode.parentId ? tree.nodes[activeNode.parentId] : null;
+  const variationInfo = isInVariation ? getPathFromMainlineAnchor(tree, activeNode.id) : null;
+  const savesToEnd = Boolean(
+    variationInfo &&
+      (variationInfo.anchorNode.stepIndex ?? -1) === section.steps.length - 1,
+  );
+  const allVariationParents = tree.mainlineIds.filter(
+    (mid) => getVariationLinesForParent(tree, mid).length > 0,
+  );
 
   return (
     <div>
@@ -90,15 +392,60 @@ export function OpeningLearnPanel({
         {section.objective}
       </p>
 
+      {feedbackBanner && (
+        <div className="learn-feedback-banner" role="status">
+          {feedbackBanner}
+        </div>
+      )}
+
       <div className="learn-grid">
         <div>
-          <ChessBoard
-            fen={step.fen_after}
-            orientation={section.side}
-            interactive={false}
-            arrows={arrows}
-            lastMove={[step.from_sq as Key, step.to_sq as Key]}
-          />
+          <div className="game-board-stage">
+            <EvalBar
+              evalCp={activeNode.evalCp}
+              mateIn={activeNode.mateIn}
+              orientation={boardOrientation}
+              loading={analyzingPos}
+            />
+            <ChessBoard
+              fen={activeNode.fen}
+              orientation={boardOrientation}
+              interactive
+              turnColor={getTurnColor(activeNode.fen)}
+              dests={legalDests}
+              arrows={arrows}
+              lastMove={lastMovePair}
+              badge={boardBadge}
+              onMove={(orig, dest) => handleBoardMove(orig, dest)}
+            />
+          </div>
+
+          {pendingPromo && (
+            <div className="promo-bar" role="group" aria-label="Escolha a peça de promoção">
+              <span>Promover para:</span>
+              {(
+                [
+                  ["q", "Dama"],
+                  ["r", "Torre"],
+                  ["b", "Bispo"],
+                  ["n", "Cavalo"],
+                ] as const
+              ).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
+                >
+                  {label}
+                </button>
+              ))}
+              <button type="button" className="link-btn" onClick={() => setPendingPromo(null)}>
+                Cancelar
+              </button>
+            </div>
+          )}
+
           <p className="board-cap">
             <span>
               <i className="sw best" />
@@ -109,38 +456,82 @@ export function OpeningLearnPanel({
               lance do oponente
             </span>
             <span>
-              {section.side === "black"
-                ? "pretas embaixo, do seu lado"
-                : "brancas embaixo, do seu lado"}
+              arraste peças para analisar livremente
+              {engineUnavailable ? " · engine indisponível" : ""}
             </span>
           </p>
 
           <div className="notation" aria-label="Lances da seção">
             {section.steps.map((s, j) => {
+              const nodeId = `m-${j + 1}`;
+              const node = tree.nodes[nodeId];
               const isBlackTurn = s.fen_before.includes(" b ");
               const label = isBlackTurn
                 ? `${s.move_number}…${s.san}`
                 : `${s.move_number}.${s.san}`;
+              const isCurrent = activeNodeId === nodeId;
+              const isDone = !isInVariation && j < activeStepIdx;
               return (
                 <button
                   key={`${s.uci}-${j}`}
                   type="button"
-                  aria-current={j === safeIdx ? "true" : undefined}
-                  className={j < safeIdx ? "done" : undefined}
-                  onClick={() => setStepIdx(j)}
+                  aria-current={isCurrent ? "true" : undefined}
+                  className={isDone ? "done" : undefined}
+                  onClick={() => goToNode(nodeId)}
                 >
-                  {label}
+                  <span className="mv-btn-main">
+                    <span>{label}</span>
+                    {node?.judgment && <MoveBadge judgment={node.judgment} variant="inline" />}
+                  </span>
                 </button>
               );
             })}
           </div>
 
+          {allVariationParents.length > 0 && (
+            <div className="learn-variations" aria-label="Variantes em análise">
+              <div className="learn-variations-head">
+                <span>Análise livre</span>
+                {hasVariations(tree) && (
+                  <button type="button" className="link-btn" onClick={handleClearVariations}>
+                    Limpar análise
+                  </button>
+                )}
+              </div>
+              {allVariationParents.map((parentMainId) =>
+                getVariationLinesForParent(tree, parentMainId).map((line) => (
+                  <div key={line[0].id} className="var-line">
+                    {line.map((vn, idx) => (
+                      <button
+                        key={vn.id}
+                        type="button"
+                        className={`var-mv-btn${activeNodeId === vn.id ? " active" : ""}`}
+                        onClick={() => goToNode(vn.id)}
+                      >
+                        <span className="mv-btn-main">
+                          <span>
+                            {idx === 0 || vn.color === "white"
+                              ? formatMoveLabel(vn.moveNumber, vn.color, vn.san)
+                              : vn.san}
+                          </span>
+                          {vn.judgment && <MoveBadge judgment={vn.judgment} variant="inline" />}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )),
+              )}
+            </div>
+          )}
+
           <div className="step-controls">
             <button
               type="button"
               className="btn ghost"
-              disabled={safeIdx === 0}
-              onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
+              disabled={!canGoPrev}
+              onClick={() => {
+                if (activeNode.parentId) goToNode(activeNode.parentId);
+              }}
             >
               ← Anterior
             </button>
@@ -148,19 +539,108 @@ export function OpeningLearnPanel({
               type="button"
               className="btn"
               onClick={() => {
-                if (isLast) onStartTest();
-                else setStepIdx((i) => Math.min(section.steps.length - 1, i + 1));
+                if (isInVariation) {
+                  goToNode(getMainlineAncestor(tree, activeNode.id).id);
+                } else if (isLastMainStep) {
+                  onStartTest();
+                } else {
+                  goToNode(`m-${activeStepIdx + 2}`);
+                }
               }}
             >
-              {isLast ? "Testar se sei →" : "Próximo lance →"}
+              {isInVariation
+                ? "↩ Voltar ao capítulo"
+                : isLastMainStep
+                  ? "Testar se sei →"
+                  : "Próximo lance →"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={extendingSection}
+              onClick={() => onExtendSection(section.section_id)}
+              title="Estender o capítulo automaticamente (+2 lances com estabilidade tática)"
+            >
+              {extendingSection ? "Aprofundando…" : "+ Aprofundar (+2 lances)"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              title="Inverter tabuleiro"
+              aria-label="Inverter tabuleiro"
+              onClick={() => setBoardOrientation((o) => (o === "white" ? "black" : "white"))}
+            >
+              ⇅
             </button>
             <span className="step-count">
-              Lance {safeIdx + 1} de {section.steps.length} · capítulo {section.order_index + 1}
+              {isInVariation
+                ? "Explorando variante"
+                : `Lance ${activeStepIdx + 1} de ${section.steps.length} · capítulo ${section.order_index + 1}`}
             </span>
           </div>
         </div>
 
         <div className="learn-copy">
+          {isInVariation && variationInfo && (
+            <div className="move-callout compact variation" style={{ marginBottom: 18 }}>
+              <div className="move-callout-top">
+                <div>
+                  <span className="var-mode-tag">Análise livre</span>
+                  {activeNode.judgment && (
+                    <MoveBadge judgment={activeNode.judgment} variant="pill" />
+                  )}
+                  <strong className="mv-callout-san">
+                    {formatMoveLabel(activeNode.moveNumber, activeNode.color, activeNode.san)}
+                  </strong>
+                  <span className="mv-eval-delta">
+                    {analyzingPos
+                      ? "Avaliando…"
+                      : prevNode && prevNode.evalCp !== null
+                        ? `${formatShortEval(prevNode.evalCp, prevNode.mateIn)} → ${formatShortEval(activeNode.evalCp, activeNode.mateIn)}`
+                        : formatShortEval(activeNode.evalCp, activeNode.mateIn)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="action-chip ghost"
+                  onClick={() => goToNode(variationInfo.anchorNode.id)}
+                >
+                  ↩ Capítulo (Esc)
+                </button>
+              </div>
+
+              <div className="move-action-chips">
+                {activeNode.pvUci.length > 0 && activeNode.pvSan && (
+                  <button
+                    type="button"
+                    className="action-chip best"
+                    onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
+                  >
+                    ▶ Linha Stockfish: {activeNode.pvSan}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="action-chip train"
+                  disabled={savingContinuation || variationInfo.uciMoves.length === 0}
+                  onClick={() =>
+                    onSaveContinuation(
+                      section.section_id,
+                      variationInfo.anchorNode.stepIndex ?? -1,
+                      variationInfo.uciMoves,
+                    )
+                  }
+                >
+                  {savingContinuation
+                    ? "Salvando…"
+                    : savesToEnd
+                      ? "Salvar no capítulo"
+                      : "Salvar como nova variante"}
+                </button>
+              </div>
+            </div>
+          )}
+
           <p className={`who${step.who === "opp" ? " opp" : ""}`}>
             Capítulo {section.order_index + 1} ·{" "}
             {step.who === "you"
@@ -168,6 +648,31 @@ export function OpeningLearnPanel({
               : "Lance do oponente"}
           </p>
           <h3>{step.title}</h3>
+
+          {!isInVariation && !isAtRoot && (
+            <div className="learn-step-meta">
+              {activeNode.judgment && (
+                <MoveBadge judgment={activeNode.judgment} variant="pill" />
+              )}
+              <span className="mv-eval-delta">
+                {analyzingPos
+                  ? "Avaliando posição…"
+                  : prevNode && prevNode.evalCp !== null && activeNode.evalCp !== null
+                    ? `${formatShortEval(prevNode.evalCp, prevNode.mateIn)} → ${formatShortEval(activeNode.evalCp, activeNode.mateIn)}`
+                    : formatShortEval(activeNode.evalCp, activeNode.mateIn)}
+              </span>
+              {activeNode.pvUci.length > 0 && activeNode.pvSan && (
+                <button
+                  type="button"
+                  className="action-chip best"
+                  onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
+                >
+                  ▶ Linha Stockfish: {activeNode.pvSan}
+                </button>
+              )}
+            </div>
+          )}
+
           <p className="why">{step.why}</p>
 
           {step.personal_stats && step.personal_stats.games_seen > 0 && (
@@ -231,7 +736,14 @@ export function OpeningLearnPanel({
                 {step.likely_replies.map((rep) => (
                   <div key={rep.uci} className={`reply${rep.is_main_line ? " main" : ""}`}>
                     <span className="mv">
-                      {rep.san}
+                      <button
+                        type="button"
+                        className="reply-play-btn"
+                        title={`Explorar ${rep.san} no tabuleiro`}
+                        onClick={() => handlePlayExplorerReply(stepNodeId, rep)}
+                      >
+                        {rep.san}
+                      </button>
                       <small>{rep.note}</small>
                     </span>
                     <span className="bar">
@@ -260,7 +772,8 @@ export function OpeningLearnPanel({
                   </div>
                 ))}
                 <p className="freq-note">
-                  Dados do Lichess Explorer
+                  Clique em qualquer lance acima para analisar no tabuleiro · Dados do Lichess
+                  Explorer
                   {section.rating_band
                     ? ` [${section.rating_band.replaceAll(",", "–")}]`
                     : ""}

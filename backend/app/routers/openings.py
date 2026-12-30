@@ -15,6 +15,7 @@ from app.schemas.openings import (
     ExpandBranchRequest,
     ExpandBranchResponse,
     ExploreOpeningsResponse,
+    ExtendSectionRequest,
     MarkStudiedResponse,
     MixedBranchTestResponse,
     OpeningCatalogItemResponse,
@@ -26,9 +27,11 @@ from app.schemas.openings import (
     RepertoireCreateRequest,
     RepertoireLineResponse,
     RepertoireListResponse,
+    SaveSectionContinuationRequest,
     SectionLearnResponse,
     SectionMoveCheckRequest,
     SectionMoveCheckResponse,
+    SectionMutationResponse,
     SectionTestSubmitRequest,
     SectionTestSubmitResponse,
     SparringEvaluateRequest,
@@ -66,7 +69,11 @@ from app.services.opening_sparring import (
 )
 from app.services.recommender import MIN_GAMES_LEVEL3, build_opening_recommendations
 from app.services.repertoire_coverage import compute_opening_coverage
-from app.services.repertoire_tree_builder import expand_opening_branch
+from app.services.repertoire_tree_builder import (
+    expand_opening_branch,
+    extend_opening_section,
+    save_section_continuation,
+)
 
 openings_router = APIRouter(prefix="/api/openings", tags=["openings"])
 repertoire_router = APIRouter(prefix="/api/repertoire", tags=["repertoire"])
@@ -392,6 +399,67 @@ async def post_expand_opening_branch(
         title=title,
         created=created,
     )
+
+
+@openings_router.post(
+    "/{opening_id:int}/sections/{section_id:int}/extend",
+    response_model=SectionMutationResponse,
+)
+async def post_extend_opening_section(
+    opening_id: int,
+    section_id: int,
+    payload: ExtendSectionRequest,
+    request: Request,
+) -> SectionMutationResponse:
+    settings = request.app.state.settings
+    explorer_client = getattr(request.app.state, "explorer_client", None)
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        res = await extend_opening_section(
+            settings.database_path,
+            opening_id=opening_id,
+            section_id=section_id,
+            additional_full_moves=payload.additional_full_moves,
+            explorer_client=explorer_client,
+            engine=engine,
+            allow_remote_explorer=payload.use_explorer,
+            time_classes=payload.time_classes,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SectionMutationResponse(**asdict(res))
+
+
+@openings_router.post(
+    "/{opening_id:int}/sections/{section_id:int}/save-continuation",
+    response_model=SectionMutationResponse,
+)
+async def post_save_section_continuation(
+    opening_id: int,
+    section_id: int,
+    payload: SaveSectionContinuationRequest,
+    request: Request,
+) -> SectionMutationResponse:
+    settings = request.app.state.settings
+    try:
+        res = await save_section_continuation(
+            settings.database_path,
+            opening_id=opening_id,
+            section_id=section_id,
+            from_step_index=payload.from_step_index,
+            moves_uci=payload.moves_uci,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return SectionMutationResponse(**asdict(res))
 
 
 @openings_router.post(

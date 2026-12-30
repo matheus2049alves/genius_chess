@@ -13,7 +13,8 @@ docs/
 │   ├── 02-evolution-sprints-06-08-plan.md     # Plano de evolução (Sprints 6 a 8)
 │   ├── 03-evolution-sprints-09-11-plan.md     # Plano de evolução (Sprints 9 a 11)
 │   ├── 04-evolution-sprints-12-15-openings-redesign.md  # Redesenho da aba 03 Aberturas (Sprints 12 a 15)
-│   └── 05-evolution-sprints-16-19-openings-mastery.md   # Domínio profundo de aberturas (Sprints 16 a 19)
+│   ├── 05-evolution-sprints-16-19-openings-mastery.md   # Domínio profundo de aberturas (Sprints 16 a 19)
+│   └── 06-sprint-20-openings-analysis-quiescence-badges.md  # Quiescência, análise livre e selos (Sprint 20)
 ├── adr/                                       # Architecture Decision Records
 │   ├── 0000-template.md                       # Template padrão para novos ADRs
 │   ├── 0001-local-stack-and-database-schema.md
@@ -34,7 +35,8 @@ docs/
 │   ├── 0016-pawn-structure-archetypes-and-dynamic-elo.md
 │   ├── 0017-hybrid-branching-repertoire-and-unlocked-mastery.md
 │   ├── 0018-repertoire-coverage-gap-audit.md
-│   └── 0019-active-recall-interleaved-branches-and-sparring.md
+│   ├── 0019-active-recall-interleaved-branches-and-sparring.md
+│   └── 0020-openings-quiescence-free-analysis-and-move-judgments.md
 └── sprints/                                   # Relatórios de entrega e evidências por sprint
     ├── sprint-00-01-report.md
     ├── sprint-02-report.md
@@ -54,7 +56,8 @@ docs/
     ├── sprint-16-report.md
     ├── sprint-17-report.md
     ├── sprint-18-report.md
-    └── sprint-19-report.md
+    ├── sprint-19-report.md
+    └── sprint-20-report.md
 ```
 
 ## Fluxo de Engenharia

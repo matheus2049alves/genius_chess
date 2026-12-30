@@ -27,6 +27,7 @@ interface DrillsScreenProps {
   onOpenGame: (gameId: number, ply?: number) => void;
   onGoToOpenings?: () => void;
   onFocusTrailSection?: (sectionId: number) => void;
+  onCompletedTodayChange?: (completedToday: number) => void;
 }
 
 const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
@@ -47,6 +48,7 @@ export function DrillsScreen({
   onOpenGame,
   onGoToOpenings,
   onFocusTrailSection,
+  onCompletedTodayChange,
 }: DrillsScreenProps) {
   const [kindFilter, setKindFilter] = useState<ReviewKind | "all">(initialKind);
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
@@ -54,6 +56,9 @@ export function DrillsScreen({
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [recentIngameCredits, setRecentIngameCredits] = useState(0);
+  const [completedToday, setCompletedToday] = useState(0);
+  const [baseCompletedToday, setBaseCompletedToday] = useState(0);
+  const [isExtraBatch, setIsExtraBatch] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [doneIds, setDoneIds] = useState<Record<number, boolean>>({});
   const [answered, setAnswered] = useState(false);
@@ -63,6 +68,7 @@ export function DrillsScreen({
   const [checkingAlt, setCheckingAlt] = useState(false);
   const [acceptedAltUci, setAcceptedAltUci] = useState<string | null>(null);
   const [previewPrefixIdx, setPreviewPrefixIdx] = useState<number | null>(null);
+  const [prefixExpanded, setPrefixExpanded] = useState(false);
   const [lastAttemptUci, setLastAttemptUci] = useState<string | null>(null);
   const [boardFen, setBoardFen] = useState<string | null>(null);
   const [boardLastMove, setBoardLastMove] = useState<[Key, Key] | null>(null);
@@ -79,6 +85,8 @@ export function DrillsScreen({
 
   const animTimerRef = useRef<number | null>(null);
   const lineTimerRef = useRef<number | null>(null);
+  const prefixScrollRef = useRef<HTMLDivElement | null>(null);
+  const activePrefixBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const clearTimers = () => {
     if (animTimerRef.current !== null) {
@@ -110,6 +118,7 @@ export function DrillsScreen({
     setCheckingAlt(false);
     setAcceptedAltUci(null);
     setPreviewPrefixIdx(null);
+    setPrefixExpanded(false);
     setLastAttemptUci(null);
     setPendingPromo(null);
     setLineStep(0);
@@ -121,7 +130,11 @@ export function DrillsScreen({
   }, []);
 
   const loadSession = useCallback(
-    async (targetKind: ReviewKind | "all", prependItem?: ReviewDrillItem | null) => {
+    async (
+      targetKind: ReviewKind | "all",
+      prependItem?: ReviewDrillItem | null,
+      includeExtra = false,
+    ) => {
       setError(null);
       setLoading(true);
       try {
@@ -129,16 +142,25 @@ export function DrillsScreen({
           daily_goal: dailyGoal,
           kind: targetKind,
           time_class: timeClasses,
+          include_extra: includeExtra,
         });
+        const doneToday = session.completed_today ?? 0;
         let items = session.items;
         if (prependItem) {
-          items = [prependItem, ...items.filter((it) => it.id !== prependItem.id)];
+          items = [prependItem, ...session.items.filter((it) => it.id !== prependItem.id)].slice(
+            0,
+            Math.max(1, session.items.length),
+          );
         }
         setDrills(items);
         setOpeningTrailReviews(session.opening_trail_reviews ?? []);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
         setRecentIngameCredits(session.recent_ingame_credits ?? 0);
+        setCompletedToday(doneToday);
+        setBaseCompletedToday(doneToday);
+        setIsExtraBatch(Boolean(includeExtra));
+        onCompletedTodayChange?.(doneToday);
         setCurrentIdx(0);
         setDoneIds({});
         resetDrillState();
@@ -148,7 +170,7 @@ export function DrillsScreen({
         setLoading(false);
       }
     },
-    [dailyGoal, timeClasses, resetDrillState],
+    [dailyGoal, timeClasses, resetDrillState, onCompletedTodayChange],
   );
 
   useEffect(() => {
@@ -162,8 +184,9 @@ export function DrillsScreen({
   }, [kindFilter, timeClasses, focusedDrill?.id]);
 
   const currentDrill = drills[currentIdx] ?? null;
-  const completedCount = Object.keys(doneIds).length;
-  const sessionFinished = drills.length > 0 && completedCount >= drills.length;
+  const doneInBatch = Object.keys(doneIds).length;
+  const goalMetIdle = !loading && drills.length === 0 && completedToday >= dailyGoal;
+  const sessionFinished = goalMetIdle || (drills.length > 0 && doneInBatch >= drills.length);
   const isFullLine = Boolean(currentDrill?.line_moves_uci && currentDrill.line_moves_uci.length > 0);
 
   // Setup board position + opponent last-move animation (or full-line auto-play)
@@ -217,15 +240,28 @@ export function DrillsScreen({
   const prefixTokens = useMemo(() => {
     if (!prefixUci.length) return [];
     const chess = new Chess();
-    const out: Array<{ idx: number; label: string; fen: string; lastMove: [Key, Key] }> = [];
+    const out: Array<{
+      idx: number;
+      moveNumber: number;
+      isBlack: boolean;
+      san: string;
+      label: string;
+      fen: string;
+      lastMove: [Key, Key];
+    }> = [];
     for (let i = 0; i < prefixUci.length; i++) {
       const u = prefixUci[i];
       try {
         const mv = chess.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
         if (!mv) break;
-        const label = i % 2 === 0 ? `${Math.floor(i / 2) + 1}.${mv.san}` : mv.san;
+        const moveNumber = Math.floor(i / 2) + 1;
+        const isBlack = i % 2 === 1;
+        const label = isBlack ? mv.san : `${moveNumber}.${mv.san}`;
         out.push({
           idx: i,
+          moveNumber,
+          isBlack,
+          san: mv.san,
           label,
           fen: chess.fen(),
           lastMove: [mv.from as Key, mv.to as Key],
@@ -236,6 +272,57 @@ export function DrillsScreen({
     }
     return out;
   }, [prefixUci]);
+
+  const lastPrefixIdx = prefixTokens.length - 1;
+  const canStepPrefixPrev =
+    prefixTokens.length >= 2 && (previewPrefixIdx === null || previewPrefixIdx > 0);
+  const canStepPrefixNext = previewPrefixIdx !== null;
+
+  const stepPrefixPrev = useCallback(() => {
+    if (prefixTokens.length < 2) return;
+    setPreviewPrefixIdx((curr) =>
+      curr === null ? Math.max(0, lastPrefixIdx - 1) : Math.max(0, curr - 1),
+    );
+  }, [prefixTokens.length, lastPrefixIdx]);
+
+  const stepPrefixNext = useCallback(() => {
+    setPreviewPrefixIdx((curr) => {
+      if (curr === null) return null;
+      return curr + 1 >= lastPrefixIdx ? null : curr + 1;
+    });
+  }, [lastPrefixIdx]);
+
+  // Mantém o lance em foco visível apenas dentro da caixa expandida de contexto
+  useEffect(() => {
+    if (!prefixExpanded) return;
+    const container = prefixScrollRef.current;
+    const target = activePrefixBtnRef.current;
+    if (!container || !target) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const pad = 6;
+    if (targetRect.top < containerRect.top + pad) {
+      container.scrollTop -= containerRect.top + pad - targetRect.top;
+    } else if (targetRect.bottom > containerRect.bottom - pad) {
+      container.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    }
+  }, [prefixExpanded, previewPrefixIdx, currentDrill?.id]);
+
+  const COMPACT_PREFIX_WINDOW = 6;
+  const totalPrefixMoves = Math.ceil(prefixTokens.length / 2);
+  let visiblePrefixTokens = prefixTokens;
+  let hasHiddenBefore = false;
+  let hasHiddenAfter = false;
+  if (prefixTokens.length > COMPACT_PREFIX_WINDOW) {
+    const start =
+      previewPrefixIdx === null
+        ? prefixTokens.length - COMPACT_PREFIX_WINDOW
+        : Math.max(0, Math.min(prefixTokens.length - COMPACT_PREFIX_WINDOW, previewPrefixIdx - 2));
+    const end = start + COMPACT_PREFIX_WINDOW;
+    visiblePrefixTokens = prefixTokens.slice(start, end);
+    hasHiddenBefore = start > 0;
+    hasHiddenAfter = end < prefixTokens.length;
+  }
 
   const previewEntry = previewPrefixIdx !== null ? prefixTokens[previewPrefixIdx] ?? null : null;
   const activeFen = previewEntry ? previewEntry.fen : (boardFen ?? currentDrill?.fen_before ?? "");
@@ -388,11 +475,14 @@ export function DrillsScreen({
           quality >= 3
             ? acceptedAltUci || currentDrill.best_uci
             : lastAttemptUci || currentDrill.played_uci || "a1a1";
-        await api.answerReview(currentDrill.id, {
+        const ans = await api.answerReview(currentDrill.id, {
           played_uci: submittedMove,
           used_hint: hintShown,
           quality_override: quality,
         });
+        const nextCompleted = ans.completed_today ?? completedToday + 1;
+        setCompletedToday(nextCompleted);
+        onCompletedTodayChange?.(nextCompleted);
         const updatedDone = { ...doneIds, [currentDrill.id]: true };
         setDoneIds(updatedDone);
 
@@ -418,7 +508,20 @@ export function DrillsScreen({
         setSubmitting(false);
       }
     },
-    [currentDrill, answered, submitting, acceptedAltUci, lastAttemptUci, hintShown, doneIds, drills, currentIdx, resetDrillState],
+    [
+      currentDrill,
+      answered,
+      submitting,
+      acceptedAltUci,
+      lastAttemptUci,
+      hintShown,
+      doneIds,
+      drills,
+      currentIdx,
+      resetDrillState,
+      completedToday,
+      onCompletedTodayChange,
+    ],
   );
 
   // Atalhos de teclado
@@ -427,6 +530,21 @@ export function DrillsScreen({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (e.key === "ArrowLeft" && prefixTokens.length >= 2) {
+        e.preventDefault();
+        stepPrefixPrev();
+        return;
+      }
+      if (e.key === "ArrowRight" && previewPrefixIdx !== null) {
+        e.preventDefault();
+        stepPrefixNext();
+        return;
+      }
+      if (e.key === "Escape" && previewPrefixIdx !== null) {
+        e.preventDefault();
+        setPreviewPrefixIdx(null);
+        return;
+      }
       if (!answered) {
         if (e.key.toLowerCase() === "d" || e.key.toLowerCase() === "h") {
           handleHint();
@@ -444,7 +562,19 @@ export function DrillsScreen({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [currentDrill, sessionFinished, answered, submitting, hadErrorOrReveal, handleHint, handleGrade]);
+  }, [
+    currentDrill,
+    sessionFinished,
+    answered,
+    submitting,
+    hadErrorOrReveal,
+    handleHint,
+    handleGrade,
+    prefixTokens.length,
+    previewPrefixIdx,
+    stepPrefixPrev,
+    stepPrefixNext,
+  ]);
 
   const arrows: BoardArrow[] = [];
   if (currentDrill && revealed && activeTargetUci) {
@@ -456,7 +586,18 @@ export function DrillsScreen({
       ? (activeTargetUci.slice(0, 2) as Key)
       : null;
 
-  const progressPct = drills.length > 0 ? Math.round((completedCount / drills.length) * 100) : 0;
+  const sessionTotal = isExtraBatch
+    ? drills.length
+    : drills.length > 0
+      ? baseCompletedToday + drills.length
+      : dailyGoal;
+  const progressPct = isExtraBatch
+    ? drills.length > 0
+      ? Math.round((doneInBatch / drills.length) * 100)
+      : 100
+    : sessionTotal > 0
+      ? Math.min(100, Math.round((completedToday / sessionTotal) * 100))
+      : 0;
 
   return (
     <section aria-label="Treino diário">
@@ -464,12 +605,21 @@ export function DrillsScreen({
         <div>
           <h2>Treino do dia</h2>
           <span className="session-meta" style={{ textAlign: "left" }}>
-            <strong>
-              {drills.length === 0
-                ? "0"
-                : `${Math.min(completedCount + 1, drills.length)} de ${drills.length}`}
-            </strong>{" "}
-            hoje
+            {isExtraBatch ? (
+              <>
+                <strong>{completedToday}</strong> hoje · bloco extra{" "}
+                <strong>
+                  {doneInBatch}/{drills.length}
+                </strong>
+              </>
+            ) : (
+              <>
+                <strong>
+                  {completedToday}/{sessionTotal}
+                </strong>{" "}
+                hoje
+              </>
+            )}
             {activeDueCount > 0 &&
               ` · ${activeDueCount} ${pluralPt(activeDueCount, "revisão", "revisões")}`}
             {backlogNewCount < 0 && ""}
@@ -504,6 +654,19 @@ export function DrillsScreen({
 
       {loading ? (
         <div className="notice-inline">Preparando sessão do dia…</div>
+      ) : goalMetIdle ? (
+        <div className="notice-inline healthy drill-goal-done">
+          <span>
+            Meta de hoje concluída ({completedToday}/{dailyGoal}).
+          </span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void loadSession(kindFilter, null, true)}
+          >
+            Fazer mais {dailyGoal} exercícios
+          </button>
+        </div>
       ) : !currentDrill ? (
         <div className="notice-inline healthy">
           Nenhum exercício pendente neste filtro. Troque a categoria ou o ritmo na barra lateral.
@@ -511,30 +674,6 @@ export function DrillsScreen({
       ) : (
         <div className="drill-compact-grid">
           <div>
-            {prefixTokens.length > 0 && (
-              <div className="drill-prefix-strip" aria-label="Linha até esta posição">
-                <span className="drill-prefix-label">Contexto:</span>
-                {prefixTokens.map((tok) => (
-                  <button
-                    key={tok.idx}
-                    type="button"
-                    className={`drill-prefix-mv${previewPrefixIdx === tok.idx ? " active" : ""}`}
-                    onClick={() => setPreviewPrefixIdx(tok.idx)}
-                  >
-                    <ChessMove san={tok.label} iconSize={12} />
-                  </button>
-                ))}
-                {previewPrefixIdx !== null && (
-                  <button
-                    type="button"
-                    className="drill-prefix-back"
-                    onClick={() => setPreviewPrefixIdx(null)}
-                  >
-                    ↩ Voltar ao exercício
-                  </button>
-                )}
-              </div>
-            )}
             <ChessBoard
               fen={activeFen}
               orientation={currentDrill.user_color}
@@ -560,6 +699,109 @@ export function DrillsScreen({
                   : currentDrill.opening_name || "Repertório"}
               </span>
             </p>
+            {prefixTokens.length > 0 && (
+              <div className="drill-prefix-strip" aria-label="Linha até esta posição">
+                <div className="drill-prefix-bar">
+                  <button
+                    type="button"
+                    className="drill-prefix-nav-btn"
+                    disabled={!canStepPrefixPrev}
+                    title="Lance anterior (←)"
+                    aria-label="Lance anterior"
+                    onClick={stepPrefixPrev}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="drill-prefix-nav-btn"
+                    disabled={!canStepPrefixNext}
+                    title="Próximo lance (→)"
+                    aria-label="Próximo lance"
+                    onClick={stepPrefixNext}
+                  >
+                    ›
+                  </button>
+
+                  {!prefixExpanded && (
+                    <div className="drill-prefix-inline">
+                      {hasHiddenBefore && <span className="drill-prefix-ellipsis">…</span>}
+                      {visiblePrefixTokens.map((tok, pos) => {
+                        const isActive = previewPrefixIdx === tok.idx;
+                        const isCurrentEnd =
+                          previewPrefixIdx === null && tok.idx === lastPrefixIdx;
+                        const displayLabel =
+                          pos === 0 && tok.isBlack
+                            ? `${tok.moveNumber}…${tok.san}`
+                            : tok.label;
+                        return (
+                          <button
+                            key={tok.idx}
+                            type="button"
+                            className={`drill-prefix-mv${
+                              isActive ? " active" : isCurrentEnd ? " current-end" : ""
+                            }`}
+                            onClick={() =>
+                              setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx)
+                            }
+                          >
+                            <ChessMove san={displayLabel} iconSize={12} />
+                          </button>
+                        );
+                      })}
+                      {hasHiddenAfter && <span className="drill-prefix-ellipsis">…</span>}
+                    </div>
+                  )}
+
+                  <div className="drill-prefix-actions">
+                    {previewPrefixIdx !== null && (
+                      <button
+                        type="button"
+                        className="drill-prefix-back"
+                        onClick={() => setPreviewPrefixIdx(null)}
+                      >
+                        ↩ Exercício (Esc)
+                      </button>
+                    )}
+                    {prefixTokens.length > COMPACT_PREFIX_WINDOW && (
+                      <button
+                        type="button"
+                        className="drill-prefix-toggle"
+                        aria-expanded={prefixExpanded}
+                        onClick={() => setPrefixExpanded((v) => !v)}
+                      >
+                        {prefixExpanded ? "Recolher ▴" : `Linha (${totalPrefixMoves}) ▾`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {prefixExpanded && (
+                  <div ref={prefixScrollRef} className="drill-prefix-expanded">
+                    {prefixTokens.map((tok) => {
+                      const isActive = previewPrefixIdx === tok.idx;
+                      const isCurrentEnd =
+                        previewPrefixIdx === null && tok.idx === lastPrefixIdx;
+                      return (
+                        <button
+                          key={tok.idx}
+                          ref={isActive || isCurrentEnd ? activePrefixBtnRef : null}
+                          type="button"
+                          className={`drill-prefix-mv${
+                            isActive ? " active" : isCurrentEnd ? " current-end" : ""
+                          }`}
+                          onClick={() =>
+                            setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx)
+                          }
+                        >
+                          <ChessMove san={tok.label} iconSize={12} />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div>
@@ -725,7 +967,7 @@ export function DrillsScreen({
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => void loadSession(kindFilter)}
+                  onClick={() => void loadSession(kindFilter, null, true)}
                 >
                   Fazer mais {dailyGoal} exercícios
                 </button>

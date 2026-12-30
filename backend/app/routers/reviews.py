@@ -75,6 +75,7 @@ async def daily_session(
     daily_goal: int = Query(default=15, ge=1, le=50),
     kind: Literal["opening_line", "tactic", "game_blunder", "endgame"] | None = Query(default=None),
     time_class: str | None = Query(default=None),
+    include_extra: bool = Query(default=False),
 ) -> DailySessionResponse:
     settings = request.app.state.settings
     session = await get_daily_workout_session(
@@ -82,6 +83,7 @@ async def daily_session(
         daily_goal=daily_goal,
         kind=kind,
         time_class=time_class,
+        include_extra=include_extra,
     )
     return DailySessionResponse(
         daily_goal=session.daily_goal,
@@ -92,6 +94,7 @@ async def daily_session(
         opening_trail_reviews=[
             OpeningTrailReviewSummaryResponse(**asdict(t)) for t in session.opening_trail_reviews
         ],
+        completed_today=session.completed_today,
     )
 
 

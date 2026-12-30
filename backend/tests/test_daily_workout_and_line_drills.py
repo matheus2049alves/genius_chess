@@ -174,3 +174,69 @@ async def test_daily_session_focus_drill_and_full_line_repertoire(tmp_path: Path
             fx = (await api.post("/api/reviews/focus", json={"repertoire_line_id": line.id})).json()
             assert fx["ref_id"] == f"rep_line:{line.id}"
             assert fx["line_moves_san"][0] == "e4"
+
+
+async def test_daily_progress_persists_across_sessions(tmp_path: Path) -> None:
+    db_path = tmp_path / "daily_persist.db"
+    await init_db(db_path)
+
+    l1 = await create_repertoire_line(
+        db_path, side="white", name="Line 1", moves_uci=["e2e4", "e7e5", "g1f3"]
+    )
+    l2 = await create_repertoire_line(
+        db_path, side="white", name="Line 2", moves_uci=["d2d4", "d7d5", "c2c4"]
+    )
+    l3 = await create_repertoire_line(
+        db_path, side="white", name="Line 3", moves_uci=["c2c4", "e7e5", "b1c3"]
+    )
+    assert l1.id and l2.id and l3.id
+    await generate_review_items(db_path)
+
+    settings = Settings(database_path=db_path, auto_analyze_on_startup=False)
+    app = create_app(settings=settings, engine=FakeEngine())
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+            ds0 = (await api.get("/api/reviews/daily-session", params={"daily_goal": 2})).json()
+            assert ds0["completed_today"] == 0
+            assert len(ds0["items"]) == 2
+
+            first_item = ds0["items"][0]
+            ans1 = (
+                await api.post(
+                    f"/api/reviews/{first_item['id']}/answer",
+                    json={"played_uci": first_item["best_uci"]},
+                )
+            ).json()
+            assert ans1["completed_today"] == 1
+
+            stats1 = (await api.get("/api/reviews/stats")).json()
+            assert stats1["completed_today"] == 1
+
+            # Nova consulta (simulando sair e voltar da aba Treino) retorna 1 concluído e 1 restante
+            ds1 = (await api.get("/api/reviews/daily-session", params={"daily_goal": 2})).json()
+            assert ds1["completed_today"] == 1
+            assert len(ds1["items"]) == 1
+
+            second_item = ds1["items"][0]
+            ans2 = (
+                await api.post(
+                    f"/api/reviews/{second_item['id']}/answer",
+                    json={"played_uci": second_item["best_uci"]},
+                )
+            ).json()
+            assert ans2["completed_today"] == 2
+
+            # Meta atingida: sessão normal vem vazia, bloco extra traz backlog
+            ds2 = (await api.get("/api/reviews/daily-session", params={"daily_goal": 2})).json()
+            assert ds2["completed_today"] == 2
+            assert ds2["items"] == []
+
+            ds_extra = (
+                await api.get(
+                    "/api/reviews/daily-session",
+                    params={"daily_goal": 2, "include_extra": "true"},
+                )
+            ).json()
+            assert ds_extra["completed_today"] == 2
+            assert len(ds_extra["items"]) == 1

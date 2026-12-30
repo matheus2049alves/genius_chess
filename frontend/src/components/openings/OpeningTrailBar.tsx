@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { TrailSectionSummary } from "../../api/types";
 import { ChessLine, RichChessText } from "../ChessMove";
 import { pluralPt } from "../../utils/chessNotation";
@@ -35,6 +36,8 @@ export function OpeningTrailBar({
   onStartMixedTest,
   onGoToDrills,
 }: OpeningTrailBarProps) {
+  const [showDetails, setShowDetails] = useState(false);
+
   if (trail.length === 0) return null;
 
   const recommendedSection =
@@ -90,6 +93,16 @@ export function OpeningTrailBar({
     <div className="trail-wrap">
       <div className="trail-head">
         <h3>Capítulos e variantes</h3>
+        <div className="trail-head-actions">
+          {trail.length >= 2 && (
+            <button type="button" className="action-chip ghost" onClick={onStartMixedTest}>
+              Desafio misturado
+            </button>
+          )}
+          <button type="button" className="link-btn" onClick={onGoToDrills}>
+            Ver revisões no Treino →
+          </button>
+        </div>
       </div>
 
       <ol
@@ -121,65 +134,69 @@ export function OpeningTrailBar({
         })}
       </ol>
 
-      <div className="section-detail">
-        <div className="sd-main">
-          <div className="sd-badges-row">
+      <div className="section-detail compact">
+        <div className="sd-compact-row">
+          <div className="sd-compact-info">
             <span className={`layer-chip layer-${selected.layer ?? "trunk"}`}>{layerLabel}</span>
             <span className={`mastery-badge mastery-${selectedMastery}`}>{masteryLabel}</span>
             {selected.is_recommended_next && (
               <span className="mastery-badge mastery-rec">Recomendado agora</span>
             )}
+            <h4 className="sd-compact-title">
+              Cap. {selected.order_index + 1}: <RichChessText text={selected.title} iconSize={15} />
+            </h4>
           </div>
-          <p className="sd-kicker">{kicker}</p>
-          <h4>
-            <RichChessText text={selected.title} iconSize={16} />
-          </h4>
-          <p className="sd-line">
-            <ChessLine line={selected.line_san} iconSize={12} />
-          </p>
-          <p className="sd-obj">
-            <RichChessText text={selected.objective} iconSize={13} />
-          </p>
-          {selected.needs_relearn && selected.repeated_missed_san.length > 0 && (
-            <p className="relearn-banner">
-              Atenção: você errou{" "}
-              <strong>
-                {selected.repeated_missed_san.map((mv, i) => (
-                  <span key={`${mv}-${i}`}>
-                    {i > 0 && ", "}
-                    <ChessLine line={mv} iconSize={12} />
-                  </span>
-                ))}
-              </strong>{" "}
-              duas vezes seguidas. Revise em <em>Aprender</em> antes de refazer o teste.
-            </p>
-          )}
-        </div>
-
-        <div className="sd-actions">
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => onLearnSection(selected)}
-          >
-            {selected.status === "completed" ? "Revisar os lances" : "Aprender a linha"}
-          </button>
-          <button type="button" className="btn" onClick={() => onStartTest(selected)}>
-            {selected.status === "completed" ? "Refazer o teste" : "Testar se sei"}
-          </button>
-          {trail.length >= 2 && (
-            <button type="button" className="btn ghost" onClick={onStartMixedTest}>
-              Desafio misturado
+          <div className="sd-compact-actions">
+            <button type="button" className="btn nav-step-btn" onClick={() => onStartTest(selected)}>
+              {selected.status === "completed" ? "Refazer o teste" : "Testar se sei"}
             </button>
-          )}
+            <button
+              type="button"
+              className="action-chip ghost"
+              aria-expanded={showDetails}
+              onClick={() => setShowDetails((v) => !v)}
+            >
+              {showDetails ? "Ocultar ▴" : "Detalhes ▾"}
+            </button>
+          </div>
         </div>
-      </div>
 
-      <p className="srs-note">
-        <button type="button" className="link-btn" onClick={onGoToDrills}>
-          Ver revisões no Treino →
-        </button>
-      </p>
+        {selected.needs_relearn && selected.repeated_missed_san.length > 0 && (
+          <p className="relearn-banner">
+            Atenção: você errou{" "}
+            <strong>
+              {selected.repeated_missed_san.map((mv, i) => (
+                <span key={`${mv}-${i}`}>
+                  {i > 0 && ", "}
+                  <ChessLine line={mv} iconSize={12} />
+                </span>
+              ))}
+            </strong>{" "}
+            duas vezes seguidas. Revise em <em>Aprender</em> antes de refazer o teste.
+          </p>
+        )}
+
+        {showDetails && (
+          <div className="sd-expanded">
+            <div className="sd-main">
+              <p className="sd-kicker">{kicker}</p>
+              <p className="sd-line">
+                <ChessLine line={selected.line_san} iconSize={12} />
+              </p>
+              <p className="sd-obj">
+                <RichChessText text={selected.objective} iconSize={13} />
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn ghost nav-step-btn"
+              onClick={() => onLearnSection(selected)}
+            >
+              {selected.status === "completed" ? "Revisar os lances" : "Aprender a linha"}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -525,6 +525,7 @@ export interface DailySessionResponse {
   items: ReviewDrillItem[];
   recent_ingame_credits?: number;
   opening_trail_reviews?: OpeningTrailReviewSummary[];
+  completed_today?: number;
 }
 
 export interface ReviewMoveCheckResponse {
@@ -600,6 +601,7 @@ export interface ReviewStats {
   due_now: number;
   by_kind_total: Record<string, number>;
   by_kind_due: Record<string, number>;
+  completed_today?: number;
 }
 
 export interface ReviewAnswerResponse {
@@ -619,6 +621,7 @@ export interface ReviewAnswerResponse {
   feedback: string;
   accepted_as_alternative?: boolean;
   explanation_why_best?: string | null;
+  completed_today?: number;
 }
 
 /* ---------- Sprint 13/14: Cursos de Aberturas, Trilhas, Testes & Explorar ---------- */

@@ -405,12 +405,18 @@ export const api = {
 
   getReviewStats: () => requestJson<ReviewStats>("/api/reviews/stats"),
 
-  getDailySession: (params: { daily_goal?: number; kind?: ReviewKind | "all"; time_class?: string }) => {
+  getDailySession: (params: {
+    daily_goal?: number;
+    kind?: ReviewKind | "all";
+    time_class?: string;
+    include_extra?: boolean;
+  }) => {
     const qs = new URLSearchParams({ daily_goal: String(params.daily_goal ?? 15) });
     if (params.kind && params.kind !== "all") qs.set("kind", params.kind);
     if (params.time_class && params.time_class !== "rapid,blitz") {
       qs.set("time_class", params.time_class);
     }
+    if (params.include_extra) qs.set("include_extra", "true");
     return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`);
   },
 

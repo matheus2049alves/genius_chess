@@ -6,7 +6,7 @@ import type { GlobalTimeClass } from "../App";
 import { ChessBoard, type BoardArrow, type BoardBadge } from "../components/ChessBoard";
 import { ChessLine, ChessMove } from "../components/ChessMove";
 import { EvalBar } from "../components/EvalBar";
-import { JUDGMENT_ORDER, MoveBadge } from "../components/MoveBadge";
+import { MoveBadge } from "../components/MoveBadge";
 import { PromotionBar } from "../components/PromotionBar";
 import {
   formatClockSec,
@@ -450,7 +450,6 @@ export function GamesScreen({
     const outcome = detail?.user_outcome || "draw";
     const outcomeText = outcome === "win" ? "Vitória" : outcome === "loss" ? "Derrota" : "Empate";
 
-    const judgmentSummary = JUDGMENT_ORDER.filter((j) => (detail?.judgment_counts?.[j] ?? 0) > 0);
     const prevNode = tree && activeNode?.parentId ? tree.nodes[activeNode.parentId] : null;
     const canGoForward = Boolean(activeNode && activeNode.childrenIds.length > 0);
     const canGoBack = Boolean(activeNode?.parentId);
@@ -795,19 +794,6 @@ export function GamesScreen({
                         ))}
                       </div>
                     )}
-                  </div>
-                )}
-
-                {judgmentSummary.length > 0 && (
-                  <div className="judgment-summary-strip" aria-label="Resumo de lances">
-                    {judgmentSummary.map((j) => (
-                      <MoveBadge
-                        key={j}
-                        judgment={j}
-                        variant="summary"
-                        count={detail.judgment_counts?.[j] ?? 0}
-                      />
-                    ))}
                   </div>
                 )}
 

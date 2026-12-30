@@ -115,6 +115,7 @@ class DailySessionResult:
     items: list[ReviewDrillItem]
     recent_ingame_credits: int = 0
     opening_trail_reviews: list[OpeningTrailReviewSummary] = field(default_factory=list)
+    completed_today: int = 0
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,7 @@ class ReviewAnswerResult:
     feedback: str
     accepted_as_alternative: bool = False
     explanation_why_best: str | None = None
+    completed_today: int = 0
 
 
 @dataclass(frozen=True)
@@ -157,6 +159,21 @@ class ReviewStats:
     due_now: int
     by_kind_total: dict[str, int]
     by_kind_due: dict[str, int]
+    completed_today: int = 0
+
+
+def _local_today_iso() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+async def _count_completed_today(db: Any, today_local: str) -> int:
+    row = await (
+        await db.execute(
+            "SELECT COUNT(DISTINCT review_item_id) FROM review_logs WHERE reviewed_date = ?",
+            (today_local,),
+        )
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
 
 
 def compute_sm2_next(
@@ -1308,8 +1325,10 @@ async def get_daily_workout_session(
     daily_goal: int = 15,
     kind: str | None = None,
     time_class: str | None = None,
+    include_extra: bool = False,
 ) -> DailySessionResult:
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today_local = _local_today_iso()
     goal = max(1, min(50, daily_goal))
     tc_filter = time_class.strip().lower() if time_class and time_class not in {"all", "rapid,blitz"} else None
 
@@ -1317,6 +1336,9 @@ async def get_daily_workout_session(
     selected_ids: set[int] = set()
 
     async with get_db(db_path) as db:
+        completed_today = await _count_completed_today(db, today_local)
+        target_fetch = goal if include_extra else max(0, goal - completed_today)
+
         active_due_count = int(
             (
                 await (
@@ -1339,31 +1361,32 @@ async def get_daily_workout_session(
         )
 
         # 1) Revisões já estudadas vencidas hoje (streak > 0)
-        conds = ["streak > 0", "due_at <= ?"]
-        params: list[Any] = [now_iso]
-        if kind in VALID_KINDS:
-            conds.append("kind = ?")
-            params.append(kind)
-        params.append(goal)
-        active_rows = await (
-            await db.execute(
-                f"""
-                SELECT id, kind, ref_id, ease, interval_days, due_at, streak
-                FROM review_items
-                WHERE {' AND '.join(conds)}
-                ORDER BY due_at ASC, id ASC
-                LIMIT ?
-                """,
-                params,
-            )
-        ).fetchall()
-        for r in active_rows:
-            selected_rows.append(r)
-            selected_ids.add(int(r["id"]))
+        if target_fetch > 0:
+            conds = ["streak > 0", "due_at <= ?"]
+            params: list[Any] = [now_iso]
+            if kind in VALID_KINDS:
+                conds.append("kind = ?")
+                params.append(kind)
+            params.append(target_fetch)
+            active_rows = await (
+                await db.execute(
+                    f"""
+                    SELECT id, kind, ref_id, ease, interval_days, due_at, streak
+                    FROM review_items
+                    WHERE {' AND '.join(conds)}
+                    ORDER BY due_at ASC, id ASC
+                    LIMIT ?
+                    """,
+                    params,
+                )
+            ).fetchall()
+            for r in active_rows:
+                selected_rows.append(r)
+                selected_ids.add(int(r["id"]))
 
         # 2) Trilhas de aberturas, linhas completas de repertório e golpes pendentes
-        if len(selected_rows) < goal and (kind is None or kind == "opening_line"):
-            rem = goal - len(selected_rows)
+        if len(selected_rows) < target_fetch and (kind is None or kind == "opening_line"):
+            rem = target_fetch - len(selected_rows)
             rep_rows = await (
                 await db.execute(
                     """
@@ -1387,8 +1410,8 @@ async def get_daily_workout_session(
                     selected_ids.add(int(r["id"]))
 
         # 3) Erros inéditos de abertura deduplicados (`pos:`) + demais fases (`move:`)
-        if len(selected_rows) < goal and (kind is None or kind == "opening_line"):
-            rem = goal - len(selected_rows)
+        if len(selected_rows) < target_fetch and (kind is None or kind == "opening_line"):
+            rem = target_fetch - len(selected_rows)
             pos_rows = await (
                 await db.execute(
                     """
@@ -1402,14 +1425,14 @@ async def get_daily_workout_session(
                 )
             ).fetchall()
             for r in pos_rows:
-                if len(selected_rows) >= goal:
+                if len(selected_rows) >= target_fetch:
                     break
                 if int(r["id"]) not in selected_ids:
                     selected_rows.append(r)
                     selected_ids.add(int(r["id"]))
 
-        if len(selected_rows) < goal:
-            rem = goal - len(selected_rows)
+        if len(selected_rows) < target_fetch:
+            rem = target_fetch - len(selected_rows)
             m_conds = ["r.streak = 0", "r.due_at <= ?", "r.ref_id LIKE 'move:%'"]
             m_params: list[Any] = [now_iso]
             if kind in VALID_KINDS:
@@ -1434,7 +1457,7 @@ async def get_daily_workout_session(
                 )
             ).fetchall()
             for r in new_rows:
-                if len(selected_rows) >= goal:
+                if len(selected_rows) >= target_fetch:
                     break
                 if int(r["id"]) not in selected_ids:
                     selected_rows.append(r)
@@ -1545,6 +1568,7 @@ async def get_daily_workout_session(
         items=items,
         recent_ingame_credits=recent_ingame_credits,
         opening_trail_reviews=opening_trail_reviews,
+        completed_today=completed_today,
     )
 
 
@@ -1874,6 +1898,7 @@ async def answer_review_item(
         streak=resolved.streak,
         quality=quality,
     )
+    today_local = _local_today_iso()
     async with get_db(db_path) as db:
         await db.execute(
             """
@@ -1883,7 +1908,15 @@ async def answer_review_item(
             """,
             (new_ease, new_interval, new_streak, new_due_at, item_id),
         )
+        await db.execute(
+            """
+            INSERT INTO review_logs (review_item_id, kind, quality, correct, reviewed_date)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (item_id, resolved.kind, quality, 1 if correct else 0, today_local),
+        )
         await db.commit()
+        completed_today = await _count_completed_today(db, today_local)
 
     submitted_san = _uci_to_san(resolved.fen_before, submitted)
     interval_label = "1 dia" if new_interval == 1 else f"{new_interval} dias"
@@ -1920,11 +1953,13 @@ async def answer_review_item(
         feedback=feedback,
         accepted_as_alternative=accepted_alt,
         explanation_why_best=resolved.explanation_why_best,
+        completed_today=completed_today,
     )
 
 
 async def get_review_stats(db_path: Path) -> ReviewStats:
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    today_local = _local_today_iso()
     by_kind_total: dict[str, int] = {k: 0 for k in VALID_KINDS}
     by_kind_due: dict[str, int] = {k: 0 for k in VALID_KINDS}
 
@@ -1939,6 +1974,7 @@ async def get_review_stats(db_path: Path) -> ReviewStats:
                 (now_iso,),
             )
         ).fetchall()
+        completed_today = await _count_completed_today(db, today_local)
 
     for row in total_rows:
         by_kind_total[str(row["kind"])] = int(row["cnt"])
@@ -1950,4 +1986,5 @@ async def get_review_stats(db_path: Path) -> ReviewStats:
         due_now=sum(by_kind_due.values()),
         by_kind_total=by_kind_total,
         by_kind_due=by_kind_due,
+        completed_today=completed_today,
     )

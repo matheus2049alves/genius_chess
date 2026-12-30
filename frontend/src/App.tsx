@@ -19,6 +19,7 @@ type ScreenName = "dashboard" | "games" | "openings" | "drills";
 export type GlobalTimeClass = "rapid" | "blitz" | "rapid,blitz";
 
 const TIME_CLASS_KEY = "genius_chess_time_class";
+const SIDEBAR_COLLAPSED_KEY = "genius_chess_sidebar_collapsed";
 const USERNAME = "Drunk_Magnus77";
 const DAILY_GOAL = 15;
 
@@ -45,6 +46,10 @@ export function App() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [analyzeBusy, setAnalyzeBusy] = useState(false);
   const [sideMsg, setSideMsg] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1",
+  );
+  const [completedToday, setCompletedToday] = useState(0);
   const [dataRefreshTick, setDataRefreshTick] = useState(0);
   const [gamesNavTick, setGamesNavTick] = useState(0);
   const [gamesContext, setGamesContext] = useState<{
@@ -56,9 +61,16 @@ export function App() {
 
   const refreshGlobal = async () => {
     try {
-      const [h, st] = await Promise.all([api.getHealth(), api.getAnalysisStatus()]);
+      const [h, st, stReviews] = await Promise.all([
+        api.getHealth(),
+        api.getAnalysisStatus(),
+        api.getReviewStats().catch(() => null),
+      ]);
       setHealth(h);
       setAnalysisStatus(st);
+      if (stReviews && typeof stReviews.completed_today === "number") {
+        setCompletedToday(stReviews.completed_today);
+      }
       setApiError(false);
     } catch {
       setApiError(true);
@@ -69,6 +81,7 @@ export function App() {
     void refreshGlobal();
   }, []);
 
+  const remainingDaily = Math.max(0, DAILY_GOAL - completedToday);
   const counts = analysisStatus?.counts;
   const totalImported = counts
     ? counts.pending + counts.running + counts.done + counts.error
@@ -97,6 +110,16 @@ export function App() {
   const handleSetTimeClass = (next: GlobalTimeClass) => {
     setTimeClasses(next);
     localStorage.setItem(TIME_CLASS_KEY, next);
+  };
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
+      window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+      window.setTimeout(() => window.dispatchEvent(new Event("resize")), 190);
+      return next;
+    });
   };
 
   const handleSync = async () => {
@@ -182,17 +205,46 @@ export function App() {
     }
   };
 
+  const statusText = apiError
+    ? "Servidor offline"
+    : isAnalyzingNow
+      ? "Analisando partidas…"
+      : health?.stockfish_available
+        ? "Pronto"
+        : "Stockfish offline";
+
+  const statusTitle =
+    !apiError && !isAnalyzingNow && health?.stockfish_available
+      ? `Pronto · ${analyzedCount}/${totalImported} partidas`
+      : statusText;
+
   return (
-    <div className="app">
+    <div className={`app${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
+          <div
+            className="brand-mark"
+            aria-hidden={!sidebarCollapsed}
+            title={sidebarCollapsed ? "Expandir menu lateral" : undefined}
+            style={sidebarCollapsed ? { cursor: "pointer" } : undefined}
+            onClick={sidebarCollapsed ? toggleSidebar : undefined}
+          >
             <BrandLogo className="brand-mark-svg" />
           </div>
-          <div>
+          <div className="brand-text">
             <h1>Genius Chess</h1>
             <p>{USERNAME}</p>
           </div>
+          <button
+            type="button"
+            className="sidebar-toggle-btn"
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            title={sidebarCollapsed ? "Expandir menu lateral" : "Recolher menu lateral"}
+            onClick={toggleSidebar}
+          >
+            {sidebarCollapsed ? "»" : "«"}
+          </button>
         </div>
 
         <div className="side-rhythm" role="group" aria-label="Ritmo de estudo">
@@ -257,32 +309,42 @@ export function App() {
         <nav aria-label="Navegação principal">
           <button
             type="button"
+            title="Diagnóstico"
             aria-current={screen === "dashboard" ? "page" : undefined}
             onClick={() => navigate("dashboard")}
           >
-            <span className="n">01</span>Diagnóstico
+            <span className="n">01</span>
+            <span className="nav-label">Diagnóstico</span>
           </button>
           <button
             type="button"
+            title="Partidas"
             aria-current={screen === "games" ? "page" : undefined}
             onClick={openGamesTabDirect}
           >
-            <span className="n">02</span>Partidas
+            <span className="n">02</span>
+            <span className="nav-label">Partidas</span>
           </button>
           <button
             type="button"
+            title="Aberturas"
             aria-current={screen === "openings" ? "page" : undefined}
             onClick={() => navigate("openings")}
           >
-            <span className="n">03</span>Aberturas
+            <span className="n">03</span>
+            <span className="nav-label">Aberturas</span>
           </button>
           <button
             type="button"
+            title={`Treino (${remainingDaily === 0 ? "meta concluída" : `${remainingDaily} restantes`})`}
             aria-current={screen === "drills" ? "page" : undefined}
             onClick={() => navigate("drills")}
           >
-            <span className="n">04</span>Treino
-            <span className="side-badge">{DAILY_GOAL}</span>
+            <span className="n">04</span>
+            <span className="nav-label">Treino</span>
+            <span className={`side-badge${remainingDaily === 0 ? " done" : ""}`}>
+              {remainingDaily === 0 ? "✓" : remainingDaily}
+            </span>
           </button>
         </nav>
 
@@ -327,17 +389,9 @@ export function App() {
             {sideMsg && <p className="side-msg">{sideMsg}</p>}
           </div>
 
-          <div className="status-line">
+          <div className="status-line" title={statusTitle}>
             <span className={`status-dot${apiError ? " err" : health ? " ok" : ""}`} />
-            <span>
-              {apiError
-                ? "Servidor offline"
-                : isAnalyzingNow
-                  ? "Analisando partidas…"
-                  : health?.stockfish_available
-                    ? "Pronto"
-                    : "Stockfish offline"}
-            </span>
+            <span className="status-label">{statusText}</span>
           </div>
         </div>
       </aside>
@@ -402,6 +456,7 @@ export function App() {
               onFocusTrailSection={(sectionId) =>
                 void handleFocusDrill({ trail_section_id: sectionId })
               }
+              onCompletedTodayChange={setCompletedToday}
             />
           )}
         </div>

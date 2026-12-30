@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { OpeningCoverageReport } from "../../api/types";
 import { formatPct } from "../../utils/chessHelpers";
 import { formatPawnsLossLabel } from "../../utils/chessNotation";
@@ -18,6 +19,12 @@ export function OpeningCoverageBanner({
   onExpandGap,
   onSelectSectionId,
 }: OpeningCoverageBannerProps) {
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [openingName]);
+
   if (coverage.total_games === 0) {
     return null;
   }
@@ -25,29 +32,46 @@ export function OpeningCoverageBanner({
   const pct = coverage.coverage_pct ?? 0;
   const topGaps = coverage.top_opponent_gaps.slice(0, 3);
   const topLeaks = coverage.top_user_leaks.slice(0, 2);
+  const gapsCount = topGaps.length + topLeaks.length;
+  const pctClass = pct >= 75 ? "cov-high" : pct >= 50 ? "cov-mid" : "cov-low";
 
   return (
-    <div className="coverage-banner" aria-label={`Cobertura real de ${openingName}`}>
+    <div
+      className="coverage-banner is-compact"
+      aria-label={`Cobertura real de ${openingName}`}
+    >
       <div className="coverage-head">
-        <div>
-          <p className="cov-kicker">Cobertura nas suas partidas</p>
-          <p className="cov-summary">
-            Seu repertório cobre <strong>{formatPct(pct)}</strong> ({coverage.covered_games} de{" "}
-            {coverage.total_games}) das suas partidas em {openingName} até o lance{" "}
-            {coverage.max_audit_move}.
-          </p>
-        </div>
-        <div className="cov-meter">
-          <strong className={pct >= 75 ? "cov-high" : pct >= 50 ? "cov-mid" : "cov-low"}>
-            {Math.round(pct)}%
-          </strong>
-          <div className="cp-track light" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <div className="cov-inline-left">
+          <span className="cov-summary">
+            Cobertura: <strong>{formatPct(pct)}</strong> ({coverage.covered_games}/
+            {coverage.total_games} partidas até lance {coverage.max_audit_move})
+          </span>
+          <strong className={`cov-inline-pct ${pctClass}`}>{Math.round(pct)}%</strong>
+          <div
+            className="cp-track light cov-inline-track"
+            role="progressbar"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div className="cp-fill" style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
           </div>
         </div>
+        {gapsCount > 0 && (
+          <div className="cov-inline-actions">
+            <button
+              type="button"
+              className="action-chip ghost"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? "Ocultar detalhes ▴" : `Ver lacunas (${gapsCount}) ▾`}
+            </button>
+          </div>
+        )}
       </div>
 
-      {(topGaps.length > 0 || topLeaks.length > 0) && (
+      {expanded && gapsCount > 0 && (
         <div className="coverage-lists">
           {topGaps.length > 0 && (
             <div className="cov-col">

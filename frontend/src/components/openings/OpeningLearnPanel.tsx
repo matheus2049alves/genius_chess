@@ -94,6 +94,8 @@ export function OpeningLearnPanel({
   const studiedSentRef = useRef<number | null>(null);
   const analysisAbortRef = useRef<AbortController | null>(null);
   const failedFensRef = useRef<Set<string>>(new Set());
+  const notationScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeMoveBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!section) {
@@ -173,6 +175,21 @@ export function OpeningLearnPanel({
     setActiveNodeId(nodeId);
   }, []);
 
+  // Mantém o lance ativo visível apenas dentro da caixa rolável de notação
+  useEffect(() => {
+    const container = notationScrollRef.current;
+    const target = activeMoveBtnRef.current;
+    if (!container || !target) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const pad = 6;
+    if (targetRect.top < containerRect.top + pad) {
+      container.scrollTop -= containerRect.top + pad - targetRect.top;
+    } else if (targetRect.bottom > containerRect.bottom - pad) {
+      container.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    }
+  }, [activeNodeId, section?.section_id, section?.steps.length]);
+
   // Atalhos de teclado: ← / → / Esc
   useEffect(() => {
     if (!tree || !activeNode) return undefined;
@@ -196,11 +213,17 @@ export function OpeningLearnPanel({
       } else if (e.key === "Escape" && !activeNode.isMainline) {
         e.preventDefault();
         goToNode(getMainlineAncestor(tree, activeNode.id).id);
+      } else if (e.key === "Home" && section && section.steps.length > 0) {
+        e.preventDefault();
+        goToNode("m-1");
+      } else if (e.key === "End" && section && section.steps.length > 0) {
+        e.preventDefault();
+        goToNode(`m-${section.steps.length}`);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [tree, activeNode, goToNode]);
+  }, [tree, activeNode, goToNode, section]);
 
   // Avaliação ao vivo via Stockfish (avalia pai se faltar, depois nó atual)
   useEffect(() => {
@@ -330,6 +353,7 @@ export function OpeningLearnPanel({
   const step = section.steps[activeStepIdx];
   const stepNodeId = `m-${activeStepIdx + 1}`;
   const isInVariation = !activeNode.isMainline;
+  const isFirstMainStep = !isInVariation && activeStepIdx === 0;
   const isLastMainStep = !isInVariation && activeStepIdx === section.steps.length - 1;
   const isAtRoot = activeNode.id === tree.rootId;
   const canGoPrev = Boolean(
@@ -391,6 +415,10 @@ export function OpeningLearnPanel({
     onLeaveSquare: () => setHoveredSquare(null),
   };
 
+  const hasAnyReplyAction = step.likely_replies.some(
+    (rep) => !rep.is_main_line && (Boolean(rep.target_section_id) || step.who === "you"),
+  );
+
   return (
     <div>
       {feedbackBanner && (
@@ -400,7 +428,7 @@ export function OpeningLearnPanel({
       )}
 
       <div className="learn-grid">
-        <div>
+        <div className="learn-board-col">
           <div className="game-board-stage">
             <EvalBar
               evalCp={activeNode.evalCp}
@@ -429,19 +457,100 @@ export function OpeningLearnPanel({
             />
           )}
 
-          <p className="board-cap">
-            <span>
-              <i className="sw best" />
-              seu lance
+          <div className="step-controls learn-nav-bar">
+            <button
+              type="button"
+              className="btn ghost nav-icon-btn"
+              disabled={isFirstMainStep}
+              title="Primeiro lance (Home)"
+              aria-label="Primeiro lance"
+              onClick={() => goToNode("m-1")}
+            >
+              «
+            </button>
+            <button
+              type="button"
+              className="btn ghost nav-step-btn"
+              disabled={!canGoPrev}
+              onClick={() => {
+                if (activeNode.parentId) goToNode(activeNode.parentId);
+              }}
+            >
+              ← Anterior
+            </button>
+            <button
+              type="button"
+              className="btn nav-step-btn"
+              onClick={() => {
+                if (isInVariation) {
+                  goToNode(getMainlineAncestor(tree, activeNode.id).id);
+                } else if (isLastMainStep) {
+                  onStartTest();
+                } else {
+                  goToNode(`m-${activeStepIdx + 2}`);
+                }
+              }}
+            >
+              {isInVariation
+                ? "↩ Voltar ao capítulo"
+                : isLastMainStep
+                  ? "Testar se sei →"
+                  : "Próximo lance →"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost nav-icon-btn"
+              disabled={isLastMainStep}
+              title="Último lance do capítulo (End)"
+              aria-label="Último lance do capítulo"
+              onClick={() => goToNode(`m-${section.steps.length}`)}
+            >
+              »
+            </button>
+            <button
+              type="button"
+              className="btn ghost nav-icon-btn"
+              title="Inverter tabuleiro"
+              aria-label="Inverter tabuleiro"
+              onClick={() => setBoardOrientation((o) => (o === "white" ? "black" : "white"))}
+            >
+              ⇅
+            </button>
+            <span className="step-count">
+              {isInVariation
+                ? "Explorando variante"
+                : `${activeStepIdx + 1}/${section.steps.length} · Cap. ${section.order_index + 1}`}
             </span>
-            <span>
-              <i className="sw opp" />
-              oponente
-            </span>
-            {engineUnavailable && <span>Stockfish offline</span>}
-          </p>
+          </div>
 
-          <div className="notation" aria-label="Lances do capítulo">
+          <div className="learn-notation-bar">
+            <div className="learn-legend">
+              <span>
+                <i className="sw best" />
+                seu lance
+              </span>
+              <span>
+                <i className="sw opp" />
+                oponente
+              </span>
+              {engineUnavailable && <span>Stockfish offline</span>}
+            </div>
+            <button
+              type="button"
+              className="action-chip ghost"
+              disabled={extendingSection}
+              onClick={() => onExtendSection(section.section_id)}
+              title="Estender o capítulo automaticamente (+2 lances com estabilidade tática)"
+            >
+              {extendingSection ? "Aprofundando…" : "+ Aprofundar (+2 lances)"}
+            </button>
+          </div>
+
+          <div
+            ref={notationScrollRef}
+            className="notation learn-notation-scroll"
+            aria-label="Lances do capítulo"
+          >
             {section.steps.map((s, j) => {
               const nodeId = `m-${j + 1}`;
               const node = tree.nodes[nodeId];
@@ -462,6 +571,7 @@ export function OpeningLearnPanel({
               return (
                 <button
                   key={`${s.uci}-${j}`}
+                  ref={isCurrent ? activeMoveBtnRef : null}
                   type="button"
                   aria-current={isCurrent ? "true" : undefined}
                   className={classes || undefined}
@@ -515,61 +625,6 @@ export function OpeningLearnPanel({
               )}
             </div>
           )}
-
-          <div className="step-controls">
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={!canGoPrev}
-              onClick={() => {
-                if (activeNode.parentId) goToNode(activeNode.parentId);
-              }}
-            >
-              ← Anterior
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                if (isInVariation) {
-                  goToNode(getMainlineAncestor(tree, activeNode.id).id);
-                } else if (isLastMainStep) {
-                  onStartTest();
-                } else {
-                  goToNode(`m-${activeStepIdx + 2}`);
-                }
-              }}
-            >
-              {isInVariation
-                ? "↩ Voltar ao capítulo"
-                : isLastMainStep
-                  ? "Testar se sei →"
-                  : "Próximo lance →"}
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={extendingSection}
-              onClick={() => onExtendSection(section.section_id)}
-              title="Estender o capítulo automaticamente (+2 lances com estabilidade tática)"
-            >
-              {extendingSection ? "Aprofundando…" : "+ Aprofundar (+2 lances)"}
-            </button>
-            <button
-              type="button"
-              className="btn ghost"
-              title="Inverter tabuleiro"
-              aria-label="Inverter tabuleiro"
-              onClick={() => setBoardOrientation((o) => (o === "white" ? "black" : "white"))}
-            >
-              ⇅
-            </button>
-            <span className="step-count">
-              {isInVariation
-                ? "Explorando variante"
-                : `Lance ${activeStepIdx + 1} de ${section.steps.length} · capítulo ${section.order_index + 1}`}
-            </span>
-          </div>
         </div>
 
         <div className="learn-copy">
@@ -748,7 +803,10 @@ export function OpeningLearnPanel({
             {step.likely_replies.length > 0 ? (
               <>
                 {step.likely_replies.map((rep) => (
-                  <div key={rep.uci} className={`reply${rep.is_main_line ? " main" : ""}`}>
+                  <div
+                    key={rep.uci}
+                    className={`reply${rep.is_main_line ? " main" : ""}${hasAnyReplyAction ? " with-action" : ""}`}
+                  >
                     <span className="mv">
                       <button
                         type="button"
@@ -764,25 +822,29 @@ export function OpeningLearnPanel({
                       <i style={{ width: `${Math.min(100, rep.freq_pct)}%` }} />
                     </span>
                     <span className="pct">{Math.round(rep.freq_pct)}%</span>
-                    {!rep.is_main_line && rep.target_section_id ? (
-                      <button
-                        type="button"
-                        className="reply-action-btn"
-                        title={rep.target_section_title ?? undefined}
-                        onClick={() => onSelectSectionId(rep.target_section_id!)}
-                      >
-                        Ver variante →
-                      </button>
-                    ) : !rep.is_main_line && step.who === "you" ? (
-                      <button
-                        type="button"
-                        className="reply-action-btn expand"
-                        disabled={expandingUci === rep.uci}
-                        onClick={() => onExpandBranch(step.fen_after, rep.uci)}
-                      >
-                        {expandingUci === rep.uci ? "Criando…" : "+ Expandir"}
-                      </button>
-                    ) : null}
+                    {hasAnyReplyAction && (
+                      <span className="reply-action-cell">
+                        {!rep.is_main_line && rep.target_section_id ? (
+                          <button
+                            type="button"
+                            className="reply-action-btn"
+                            title={rep.target_section_title ?? undefined}
+                            onClick={() => onSelectSectionId(rep.target_section_id!)}
+                          >
+                            Ver variante →
+                          </button>
+                        ) : !rep.is_main_line && step.who === "you" ? (
+                          <button
+                            type="button"
+                            className="reply-action-btn expand"
+                            disabled={expandingUci === rep.uci}
+                            onClick={() => onExpandBranch(step.fen_after, rep.uci)}
+                          >
+                            {expandingUci === rep.uci ? "Criando…" : "+ Expandir"}
+                          </button>
+                        ) : null}
+                      </span>
+                    )}
                   </div>
                 ))}
                 <p className="freq-note">
@@ -797,16 +859,16 @@ export function OpeningLearnPanel({
             )}
           </div>
 
-          <div className="test-cta">
+          <div className="test-cta compact">
             <p>
-              Acertar{" "}
+              Teste: acertar{" "}
               <strong>
                 {section.pass_threshold} de {section.total_user_moves}{" "}
                 {pluralPt(section.total_user_moves, "lance", "lances")}
               </strong>{" "}
               no tabuleiro.
             </p>
-            <button type="button" className="btn" onClick={onStartTest}>
+            <button type="button" className="btn nav-step-btn" onClick={onStartTest}>
               Testar se sei
             </button>
           </div>

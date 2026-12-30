@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "chessground/types";
 import type { OpeningStrategicDossier } from "../../api/types";
 import { ChessBoard, type BoardArrow, type BoardSquareHighlight } from "../ChessBoard";
@@ -24,6 +24,8 @@ export function OpeningIdeasPanel({
   const [hoveredSquare, setHoveredSquare] = useState<Key | null>(null);
 
   const modelSteps = dossier.mini_model_game.steps;
+  const notationScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeMoveBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setLens("structure");
@@ -41,6 +43,12 @@ export function OpeningIdeasPanel({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         setStepIdx((i) => Math.min(modelSteps.length - 1, i + 1));
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setStepIdx(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        setStepIdx(modelSteps.length - 1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -49,6 +57,21 @@ export function OpeningIdeasPanel({
 
   const safeStepIdx = modelSteps.length > 0 ? Math.min(stepIdx, modelSteps.length - 1) : 0;
   const activeModelStep = modelSteps[safeStepIdx] ?? null;
+
+  useEffect(() => {
+    if (lens !== "model") return;
+    const container = notationScrollRef.current;
+    const target = activeMoveBtnRef.current;
+    if (!container || !target) return;
+    const containerRect = container.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const pad = 6;
+    if (targetRect.top < containerRect.top + pad) {
+      container.scrollTop -= containerRect.top + pad - targetRect.top;
+    } else if (targetRect.bottom > containerRect.bottom - pad) {
+      container.scrollTop += targetRect.bottom - (containerRect.bottom - pad);
+    }
+  }, [safeStepIdx, lens, dossier.structure_slug]);
 
   const boardFen = useMemo(() => {
     if (lens === "model" && activeModelStep) return activeModelStep.fen_after;
@@ -212,8 +235,53 @@ export function OpeningIdeasPanel({
 
         {lens === "model" && (
           <>
+            <div className="step-controls learn-nav-bar">
+              <button
+                type="button"
+                className="btn ghost nav-icon-btn"
+                disabled={safeStepIdx === 0}
+                title="Primeiro lance (Home)"
+                aria-label="Primeiro lance"
+                onClick={() => setStepIdx(0)}
+              >
+                «
+              </button>
+              <button
+                type="button"
+                className="btn ghost nav-step-btn"
+                disabled={safeStepIdx === 0}
+                onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
+              >
+                ← Anterior
+              </button>
+              <button
+                type="button"
+                className="btn nav-step-btn"
+                disabled={safeStepIdx >= modelSteps.length - 1}
+                onClick={() => setStepIdx((i) => Math.min(modelSteps.length - 1, i + 1))}
+              >
+                Próximo →
+              </button>
+              <button
+                type="button"
+                className="btn ghost nav-icon-btn"
+                disabled={safeStepIdx >= modelSteps.length - 1}
+                title="Último lance (End)"
+                aria-label="Último lance"
+                onClick={() => setStepIdx(modelSteps.length - 1)}
+              >
+                »
+              </button>
+              <span className="step-count">
+                {safeStepIdx + 1}/{modelSteps.length}
+              </span>
+            </div>
             <p className="model-title">{dossier.mini_model_game.title}</p>
-            <div className="notation" aria-label="Lances da partida-modelo">
+            <div
+              ref={notationScrollRef}
+              className="notation learn-notation-scroll"
+              aria-label="Lances da partida-modelo"
+            >
               {modelSteps.map((s, j) => {
                 const isBlackTurn = s.fen_before.includes(" b ");
                 const prefix = isBlackTurn
@@ -224,6 +292,7 @@ export function OpeningIdeasPanel({
                 return (
                   <button
                     key={`${s.uci}-${j}`}
+                    ref={j === safeStepIdx ? activeMoveBtnRef : null}
                     type="button"
                     aria-current={j === safeStepIdx ? "true" : undefined}
                     className={
@@ -241,27 +310,6 @@ export function OpeningIdeasPanel({
                   </button>
                 );
               })}
-            </div>
-            <div className="step-controls">
-              <button
-                type="button"
-                className="btn ghost"
-                disabled={safeStepIdx === 0}
-                onClick={() => setStepIdx((i) => Math.max(0, i - 1))}
-              >
-                ← Anterior
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={safeStepIdx >= modelSteps.length - 1}
-                onClick={() => setStepIdx((i) => Math.min(modelSteps.length - 1, i + 1))}
-              >
-                Próximo →
-              </button>
-              <span className="step-count">
-                Lance {safeStepIdx + 1} de {modelSteps.length}
-              </span>
             </div>
             {activeModelStep?.checkpoint_note && (
               <div className="model-checkpoint">

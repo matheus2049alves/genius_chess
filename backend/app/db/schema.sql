@@ -249,3 +249,16 @@ CREATE INDEX IF NOT EXISTS idx_opening_trail_sections_opening
     ON opening_trail_sections (opening_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_opening_section_tests_section
     ON opening_section_tests (section_id, created_at DESC);
+
+-- Registro diário de drills concluídos (persiste progresso da meta diária)
+CREATE TABLE IF NOT EXISTS review_logs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_item_id INTEGER NOT NULL REFERENCES review_items(id) ON DELETE CASCADE,
+    kind           TEXT NOT NULL,
+    quality        INTEGER NOT NULL,
+    correct        INTEGER NOT NULL CHECK (correct IN (0, 1)),
+    reviewed_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    reviewed_date  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_logs_date ON review_logs (reviewed_date);

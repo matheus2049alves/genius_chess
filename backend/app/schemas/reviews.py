@@ -82,6 +82,7 @@ class DailySessionResponse(BaseModel):
     items: list[ReviewDrillItemResponse]
     recent_ingame_credits: int = 0
     opening_trail_reviews: list[OpeningTrailReviewSummaryResponse] = Field(default_factory=list)
+    completed_today: int = 0
 
 
 class ReviewMoveCheckRequest(BaseModel):
@@ -137,6 +138,7 @@ class ReviewAnswerResponse(BaseModel):
     feedback: str
     accepted_as_alternative: bool = False
     explanation_why_best: str | None = None
+    completed_today: int = 0
 
 
 class ReviewStatsResponse(BaseModel):
@@ -144,3 +146,4 @@ class ReviewStatsResponse(BaseModel):
     due_now: int
     by_kind_total: dict[str, int]
     by_kind_due: dict[str, int]
+    completed_today: int = 0

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Key } from "chessground/types";
 import type { OpeningStrategicDossier } from "../../api/types";
 import { ChessBoard, type BoardArrow, type BoardSquareHighlight } from "../ChessBoard";
+import { ChessMove, RichChessText } from "../ChessMove";
 
 interface OpeningIdeasPanelProps {
   openingName: string;
@@ -20,6 +21,7 @@ export function OpeningIdeasPanel({
 }: OpeningIdeasPanelProps) {
   const [lens, setLens] = useState<LensMode>("structure");
   const [stepIdx, setStepIdx] = useState(0);
+  const [hoveredSquare, setHoveredSquare] = useState<Key | null>(null);
 
   const modelSteps = dossier.mini_model_game.steps;
 
@@ -83,12 +85,23 @@ export function OpeningIdeasPanel({
   }, [lens, dossier.semantic_arrows, dossier.piece_arrows, activeModelStep, side]);
 
   const squareHighlights: BoardSquareHighlight[] = useMemo(() => {
-    if (lens !== "structure") return [];
-    return dossier.key_squares.map((ks) => ({
-      square: ks.square as Key,
-      kind: ks.kind,
-    }));
-  }, [lens, dossier.key_squares]);
+    const base: BoardSquareHighlight[] =
+      lens === "structure"
+        ? dossier.key_squares.map((ks) => ({
+            square: ks.square as Key,
+            kind: ks.kind,
+          }))
+        : [];
+    if (hoveredSquare) {
+      base.push({ square: hoveredSquare, kind: "target" });
+    }
+    return base;
+  }, [lens, dossier.key_squares, hoveredSquare]);
+
+  const hoverProps = {
+    onHoverSquare: (sq: string) => setHoveredSquare(sq as Key),
+    onLeaveSquare: () => setHoveredSquare(null),
+  };
 
   const lastMove: [Key, Key] | null =
     lens === "model" && activeModelStep
@@ -189,7 +202,9 @@ export function OpeningIdeasPanel({
             </p>
             <ul className="ideas-bullets">
               {dossier.piece_placement_map.map((line, i) => (
-                <li key={i}>{line}</li>
+                <li key={i}>
+                  <RichChessText text={line} iconSize={12} {...hoverProps} />
+                </li>
               ))}
             </ul>
           </>
@@ -201,9 +216,11 @@ export function OpeningIdeasPanel({
             <div className="notation" aria-label="Lances da partida-modelo">
               {modelSteps.map((s, j) => {
                 const isBlackTurn = s.fen_before.includes(" b ");
-                const label = isBlackTurn
-                  ? `${s.move_number}…${s.san}`
-                  : `${s.move_number}.${s.san}`;
+                const prefix = isBlackTurn
+                  ? j === 0
+                    ? `${s.move_number}…`
+                    : undefined
+                  : `${s.move_number}.`;
                 return (
                   <button
                     key={`${s.uci}-${j}`}
@@ -220,7 +237,7 @@ export function OpeningIdeasPanel({
                     }
                     onClick={() => setStepIdx(j)}
                   >
-                    {label}
+                    <ChessMove san={s.san} prefix={prefix} iconSize={12} />
                   </button>
                 );
               })}
@@ -249,7 +266,9 @@ export function OpeningIdeasPanel({
             {activeModelStep?.checkpoint_note && (
               <div className="model-checkpoint">
                 <span className="mc-tag">Momento-chave</span>
-                <p>{activeModelStep.checkpoint_note}</p>
+                <p>
+                  <RichChessText text={activeModelStep.checkpoint_note} iconSize={12} {...hoverProps} />
+                </p>
               </div>
             )}
           </>
@@ -259,11 +278,15 @@ export function OpeningIdeasPanel({
       <div className="learn-copy ideas-copy">
         <p className="who">{dossier.structure_name}</p>
         <h3>As ideias por trás de {openingName}</h3>
-        <p className="why">{dossier.opening_focus_note}</p>
+        <p className="why">
+          <RichChessText text={dossier.opening_focus_note} iconSize={13} {...hoverProps} />
+        </p>
 
         <div className="ideas-block">
           <h4>Esqueleto de peões</h4>
-          <p>{dossier.pawn_skeleton_summary}</p>
+          <p>
+            <RichChessText text={dossier.pawn_skeleton_summary} iconSize={13} {...hoverProps} />
+          </p>
         </div>
 
         <div className="trades-grid">
@@ -271,7 +294,9 @@ export function OpeningIdeasPanel({
             <h4>Trocas que favorecem você</h4>
             <ul>
               {dossier.good_trades.map((item, i) => (
-                <li key={i}>{item}</li>
+                <li key={i}>
+                  <RichChessText text={item} iconSize={12} {...hoverProps} />
+                </li>
               ))}
             </ul>
           </div>
@@ -279,7 +304,9 @@ export function OpeningIdeasPanel({
             <h4>Evite / atenção</h4>
             <ul>
               {dossier.bad_trades.map((item, i) => (
-                <li key={i}>{item}</li>
+                <li key={i}>
+                  <RichChessText text={item} iconSize={12} {...hoverProps} />
+                </li>
               ))}
             </ul>
           </div>
@@ -289,11 +316,14 @@ export function OpeningIdeasPanel({
           <h4>Planos pós-teoria (lances 9–20)</h4>
           <ol className="ideas-plans">
             {dossier.middlegame_plans.map((plan, i) => (
-              <li key={i}>{plan}</li>
+              <li key={i}>
+                <RichChessText text={plan} iconSize={12} {...hoverProps} />
+              </li>
             ))}
           </ol>
           <p className="ideas-endgame">
-            <strong>Final típico:</strong> {dossier.endgame_outlook}
+            <strong>Final típico:</strong>{" "}
+            <RichChessText text={dossier.endgame_outlook} iconSize={12} {...hoverProps} />
           </p>
         </div>
 
@@ -301,17 +331,17 @@ export function OpeningIdeasPanel({
           <h4>Armadilhas e motivos táticos clássicos</h4>
           <ul className="ideas-traps">
             {dossier.typical_traps.map((trap, i) => (
-              <li key={i}>{trap}</li>
+              <li key={i}>
+                <RichChessText text={trap} iconSize={12} {...hoverProps} />
+              </li>
             ))}
           </ul>
         </div>
 
         <div className="test-cta">
-          <p>
-            Com o plano e a estrutura claros na cabeça, agora os lances deixam de ser decoreba.
-          </p>
+          <p>Com o plano claro, os lances fazem sentido no tabuleiro.</p>
           <button type="button" className="btn" onClick={onGoToTrail}>
-            Estudar os lances na trilha →
+            Ver capítulos e lances →
           </button>
         </div>
       </div>

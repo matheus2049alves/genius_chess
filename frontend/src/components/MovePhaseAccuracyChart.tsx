@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { MoveRangeBucket } from "../api/types";
 import { formatPctDecimal } from "../utils/chessHelpers";
+import { pluralPt } from "../utils/chessNotation";
 
 interface MovePhaseAccuracyChartProps {
   buckets: MoveRangeBucket[];
@@ -23,7 +24,7 @@ export function MovePhaseAccuracyChart({ buckets }: MovePhaseAccuracyChartProps)
   const hovered = buckets.find((b) => b.label === hoveredLabel) ?? null;
 
   return (
-    <div className="bucket-chart" role="img" aria-label="Taxa de erros graves por faixa de lances">
+    <div className="bucket-chart" role="img" aria-label="Taxa de capivaradas por faixa de lances">
       <div className="bucket-bars">
         {buckets.map((b) => {
           const isWorst = b.user_moves > 0 && b.blunder_rate_pct === worstRate && worstRate > 0;
@@ -50,18 +51,17 @@ export function MovePhaseAccuracyChart({ buckets }: MovePhaseAccuracyChartProps)
         })}
       </div>
 
-      <p className="bucket-detail">
-        {hovered ? (
-          <>
-            <strong>Lances {hovered.label}:</strong> {hovered.blunders} erro(s) grave(s) em{" "}
-            {hovered.user_moves} lances ({formatPctDecimal(hovered.blunder_rate_pct)}) · perda média{" "}
-            {formatPctDecimal(hovered.avg_win_pct_loss)} de chance de vitória · precisão{" "}
-            {hovered.accuracy_pct !== null ? formatPctDecimal(hovered.accuracy_pct) : "n/d"}.
-          </>
-        ) : (
-          "Passe o mouse sobre uma faixa para ver precisão e perda média de chance de vitória."
-        )}
-      </p>
+      {hovered && (
+        <p className="bucket-detail">
+          <strong>Lances {hovered.label}:</strong> {hovered.blunders}{" "}
+          {pluralPt(hovered.blunders, "capivarada", "capivaradas")} em {hovered.user_moves}{" "}
+          {pluralPt(hovered.user_moves, "lance", "lances")} ({formatPctDecimal(hovered.blunder_rate_pct)})
+          {hovered.accuracy_pct !== null
+            ? ` · precisão ${formatPctDecimal(hovered.accuracy_pct)}`
+            : ""}
+          .
+        </p>
+      )}
     </div>
   );
 }

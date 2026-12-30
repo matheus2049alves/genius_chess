@@ -7,7 +7,10 @@ import type {
   SectionTestSubmitResponse,
 } from "../../api/types";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
+import { ChessMove, RichChessText } from "../ChessMove";
+import { PromotionBar } from "../PromotionBar";
 import { getLegalDests, getTurnColor, isPromotionMove } from "../../utils/chessHelpers";
+import { pluralPt } from "../../utils/chessNotation";
 
 interface OpeningTestPanelProps {
   section: SectionLearnResponse;
@@ -66,9 +69,9 @@ export function OpeningTestPanel({
     tone: "" | "ok" | "no" | "alt";
     body: string;
   }>({
-    title: "Sua vez (recall ativo).",
+    title: "Sua vez.",
     tone: "",
-    body: "Jogue o lance diretamente no tabuleiro. Se travar, peça uma dica conceitual antes de desistir.",
+    body: "Jogue a linha de memória no tabuleiro.",
   });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
 
@@ -112,9 +115,9 @@ export function OpeningTestPanel({
     setSubmitErr(null);
     setPendingPromo(null);
     setFeedback({
-      title: "Sua vez (recall ativo).",
+      title: "Sua vez.",
       tone: "",
-      body: "Jogue o lance diretamente no tabuleiro. Se travar, peça uma dica conceitual antes de desistir.",
+      body: "Jogue a linha de memória no tabuleiro.",
     });
   }, [clearTimers, firstUserIdx, section]);
 
@@ -176,9 +179,7 @@ export function OpeningTestPanel({
         setFeedback({
           title: "Não é esse.",
           tone: "no",
-          body:
-            customBody ||
-            "Esse lance não é o da linha — e o ponto de primeira já era. Observe a posição e tente de novo.",
+          body: customBody || "Observe a posição e tente de novo.",
         });
       }
     },
@@ -364,7 +365,7 @@ export function OpeningTestPanel({
   if (firstUserIdx < 0 || totalUserMoves === 0) {
     return (
       <div className="notice-inline">
-        Esta seção não possui lances do usuário para testar.
+        Este capítulo não possui lances seus para testar.
         <div style={{ marginTop: 12 }}>
           <button type="button" className="btn ghost" onClick={onExitToLearn}>
             Voltar para aprender
@@ -379,16 +380,14 @@ export function OpeningTestPanel({
   return (
     <div>
       <p className="panel-intro">
-        Teste de recall ativo:{" "}
         <strong>
-          capítulo {section.order_index + 1} · {section.title}
+          Capítulo {section.order_index + 1} · {section.title}.
         </strong>{" "}
-        de {section.opening_name}. Sem múltipla escolha — encontre os lances direto no tabuleiro.
-        Passa com{" "}
+        Jogue de memória no tabuleiro. Passa com{" "}
         <strong>
           {passThreshold} de {totalUserMoves}
-        </strong>{" "}
-        de primeira.
+        </strong>
+        .
       </p>
 
       <div className="test-grid">
@@ -405,26 +404,15 @@ export function OpeningTestPanel({
             onMove={(orig, dest) => handleBoardMove(orig, dest)}
           />
           {pendingPromo && (
-            <div className="promo-bar" role="group" aria-label="Escolha a peça de promoção">
-              <span>Promover para:</span>
-              {(["q", "r", "b", "n"] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className="btn ghost"
-                  style={{ minHeight: 30, padding: "2px 10px" }}
-                  onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, p)}
-                >
-                  {p.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            <PromotionBar
+              onSelect={(p) => handleBoardMove(pendingPromo.orig, pendingPromo.dest, p)}
+              onCancel={() => setPendingPromo(null)}
+            />
           )}
           <p className="board-cap">
             <span>
               {section.side === "black" ? "Você joga de pretas" : "Você joga de brancas"}
             </span>
-            <span>Arraste ou clique na peça e na casa de destino.</span>
           </p>
         </div>
 
@@ -456,7 +444,7 @@ export function OpeningTestPanel({
           {!result && activeStep && (
             <div>
               <p className="drill-kind" style={{ marginTop: 22 }}>
-                Recall ativo · capítulo {section.order_index + 1} · lance{" "}
+                Capítulo {section.order_index + 1} · lance{" "}
                 {Math.min(answered + 1, totalUserMoves)} de {totalUserMoves}
               </p>
               <h3 className="drill-prompt">
@@ -469,9 +457,11 @@ export function OpeningTestPanel({
 
               <div className="feedback" aria-live="polite">
                 <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                  {feedback.title}
+                  <RichChessText text={feedback.title} iconSize={14} />
                 </p>
-                <p>{feedback.body}</p>
+                <p>
+                  <RichChessText text={feedback.body} iconSize={13} />
+                </p>
               </div>
 
               {activeStep.who === "you" && hintLevel < 2 && (
@@ -482,18 +472,14 @@ export function OpeningTestPanel({
                     disabled={busy || checkingMove || submitting}
                     onClick={handleRequestHint}
                   >
-                    {hintLevel === 0 ? "Pedir dica conceitual" : "Destacar a peça no tabuleiro"}
+                    {hintLevel === 0 ? "Pedir dica" : "Destacar a peça"}
                   </button>
-                  <span className="hint-note">Usar dica desconta o ponto de primeira.</span>
                 </div>
               )}
 
               <div className="drill-actions" style={{ marginTop: 22 }}>
                 <button type="button" className="btn ghost" onClick={onExitToLearn}>
-                  Sair do teste
-                </button>
-                <button type="button" className="btn ghost" onClick={onExitToLearn}>
-                  Revisar a linha antes
+                  Voltar para aprender
                 </button>
               </div>
             </div>
@@ -519,19 +505,28 @@ export function OpeningTestPanel({
                 </p>
                 <p>
                   {result.needs_relearn
-                    ? `Você errou ${result.repeated_missed_san.join(", ")} duas vezes seguidas — sinal de que o plano ainda não firmou. Volte para aprender o capítulo antes de fazer outro teste.`
+                    ? `Você errou ${result.repeated_missed_san.join(", ")} duas vezes seguidas. Revise a linha antes de tentar de novo.`
                     : result.passed && result.unlocked_next_section_title
-                      ? `Você provou que sabe a linha. Próximo recomendado: "${result.unlocked_next_section_title}".`
+                      ? `Próximo recomendado: "${result.unlocked_next_section_title}".`
                       : result.passed
-                        ? `Capítulo confirmado. Ele segue voltando no Treino (${result.srs_due_label}) a partir do ponto crítico.`
-                        : `Faltou ${result.pass_threshold - result.score} lance(s) para passar. Revise e refaça o teste.`}
+                        ? `Capítulo confirmado. Volta no Treino (${result.srs_due_label}).`
+                        : `Faltou ${result.pass_threshold - result.score} ${pluralPt(
+                            result.pass_threshold - result.score,
+                            "lance",
+                            "lances",
+                          )} para passar.`}
                 </p>
 
                 {missedMoves.length > 0 ? (
                   <p style={{ marginTop: 12 }}>
-                    Lances que escaparam de primeira:{" "}
-                    <strong style={{ fontFamily: "var(--mono)" }}>
-                      {missedMoves.map((m) => m.expected_san).join(" · ")}
+                    Escaparam de primeira:{" "}
+                    <strong>
+                      {missedMoves.map((m, i) => (
+                        <span key={`${m.expected_uci}-${i}`}>
+                          {i > 0 && " · "}
+                          <ChessMove san={m.expected_san} iconSize={13} />
+                        </span>
+                      ))}
                     </strong>
                     .
                   </p>

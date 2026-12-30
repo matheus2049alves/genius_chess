@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CrushingLineItem } from "../../api/types";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
-import { formatPctDecimal, replayUciMoves, splitUci, uciLineToSanFormatted } from "../../utils/chessHelpers";
+import { ChessLine, ChessMove, RichChessText } from "../ChessMove";
+import { replayUciMoves, splitUci, uciLineToSanFormatted } from "../../utils/chessHelpers";
+import { pluralPt } from "../../utils/chessNotation";
 
 interface OpeningGolpesPanelProps {
   openingName: string;
@@ -56,18 +58,17 @@ export function OpeningGolpesPanel({
   return (
     <div>
       <p className="panel-intro">
-        Só golpes de <strong>{openingName}</strong>: erros que oponentes da sua faixa cometem
-        dentro desta abertura e a punição pronta para cada um.
+        Erros comuns contra você em <strong>{openingName}</strong> e a punição pronta.
       </p>
 
       <div className="crushing-toolbar" style={{ marginTop: 18 }}>
         <span className="muted-inline">
           {golpes.length > 0
-            ? `${golpes.length} golpe(s) mapeado(s) nesta abertura.`
-            : "Ainda sem golpes salvos nesta abertura."}
+            ? `${golpes.length} ${pluralPt(golpes.length, "golpe mapeado", "golpes mapeados")}.`
+            : "Sem golpes salvos nesta abertura."}
         </span>
         <button type="button" className="btn ghost" disabled={generating} onClick={onGenerate}>
-          {generating ? "Minerando…" : "Minerar golpes das minhas partidas"}
+          {generating ? "Buscando…" : "Buscar golpes nas minhas partidas"}
         </button>
       </div>
 
@@ -120,8 +121,14 @@ export function OpeningGolpesPanel({
                   <i className="sw best" />o golpe
                 </span>
                 <span>
-                  {uciLineToSanFormatted(fullMoves.slice(0, stepCount), active.trigger_fen) ||
-                    "antes do erro"}
+                  <ChessLine
+                    line={
+                      uciLineToSanFormatted(fullMoves.slice(0, stepCount), active.trigger_fen) ||
+                      undefined
+                    }
+                    iconSize={11}
+                  />
+                  {stepCount === 0 && "antes do erro"}
                 </span>
               </p>
             </>
@@ -144,9 +151,8 @@ export function OpeningGolpesPanel({
             <div className="list-item selected">
               <span className="li-title">Ainda sem golpes mapeados</span>
               <p className="li-body">
-                Golpes não vêm de um banco genérico: eles nascem dos erros que oponentes da sua
-                faixa cometem contra você em <strong>{openingName}</strong>. Clique em{" "}
-                <strong>Minerar golpes</strong> ou jogue mais partidas com esta abertura.
+                Clique em <strong>Buscar golpes</strong> para encontrar punições nas suas partidas
+                de <strong>{openingName}</strong>.
               </p>
             </div>
           ) : (
@@ -165,16 +171,19 @@ export function OpeningGolpesPanel({
                   >
                     <span className="li-top">
                       <span className="li-title">
-                        Quando jogarem {item.opp_blunder_san}?, puna com {item.line_san[0]}
+                        Se jogarem <ChessMove san={item.opp_blunder_san} iconSize={13} />?, puna
+                        com <ChessMove san={item.line_san[0]} iconSize={13} />
                       </span>
                     </span>
-                    <span className="li-line">
-                      {item.eco || "—"} · linha: {item.line_san.join(" ")}
-                    </span>
+                    {isSel && (
+                      <span className="li-line">
+                        <ChessLine line={item.line_san.join(" ")} iconSize={11} />
+                      </span>
+                    )}
                     <span className="li-stats">
                       <span>
                         <span>Ganho esperado</span>
-                        <strong className="gain">+{formatPctDecimal(item.win_pct_gain)} Win</strong>
+                        <strong className="gain">+{Math.round(item.win_pct_gain)}% chance</strong>
                       </span>
                       <span>
                         <span>Frequência</span>
@@ -188,7 +197,9 @@ export function OpeningGolpesPanel({
 
                   {isSel && (
                     <div className="li-body">
-                      <p style={{ margin: 0 }}>{item.short_explanation}</p>
+                      <p style={{ margin: 0 }}>
+                        <RichChessText text={item.short_explanation} iconSize={13} />
+                      </p>
                       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 12 }}>
                         <button
                           type="button"

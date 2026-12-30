@@ -5,12 +5,15 @@ import { api } from "../../api/client";
 import type { SparringSummaryResponse } from "../../api/types";
 import type { GlobalTimeClass } from "../../App";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
+import { ChessLine, ChessMove, RichChessText } from "../ChessMove";
+import { PromotionBar } from "../PromotionBar";
 import {
   formatEvalPawns,
   getLegalDests,
   getTurnColor,
   isPromotionMove,
 } from "../../utils/chessHelpers";
+import { pluralPt } from "../../utils/chessNotation";
 
 interface OpeningSparringPanelProps {
   openingId: number;
@@ -199,8 +202,8 @@ export function OpeningSparringPanel({
   return (
     <div>
       <p className="panel-intro">
-        <strong>Sparring de abertura · {openingName}.</strong> O oponente escolhe respostas com as
-        frequências reais da sua faixa no Lichess e passa para a engine ao sair do livro.
+        <strong>Sparring · {openingName}.</strong> Simule até 12 lances contra respostas comuns da
+        sua faixa.
       </p>
 
       <div className="sparring-toolbar">
@@ -247,19 +250,10 @@ export function OpeningSparringPanel({
             onMove={(orig, dest) => handleUserMove(orig, dest)}
           />
           {pendingPromo && (
-            <div className="promo-bar">
-              <span>Promover para:</span>
-              {(["q", "r", "b", "n"] as const).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className="btn ghost"
-                  onClick={() => handleUserMove(pendingPromo.orig, pendingPromo.dest, p)}
-                >
-                  {p.toUpperCase()}
-                </button>
-              ))}
-            </div>
+            <PromotionBar
+              onSelect={(p) => handleUserMove(pendingPromo.orig, pendingPromo.dest, p)}
+              onCancel={() => setPendingPromo(null)}
+            />
           )}
         </div>
 
@@ -284,7 +278,10 @@ export function OpeningSparringPanel({
 
           {movesSan.length > 0 && (
             <p className="sd-line" style={{ marginTop: 14 }}>
-              {movesSan.map((s, i) => (i % 2 === 0 ? `${i / 2 + 1}.${s}` : s)).join(" ")}
+              <ChessLine
+                line={movesSan.map((s, i) => (i % 2 === 0 ? `${i / 2 + 1}.${s}` : s)).join(" ")}
+                iconSize={12}
+              />
             </p>
           )}
 
@@ -304,7 +301,9 @@ export function OpeningSparringPanel({
           {summary && (
             <div className={`sparring-verdict ${summary.verdict_tone}`}>
               <h4>{summary.verdict_title}</h4>
-              <p>{summary.verdict_body}</p>
+              <p>
+                <RichChessText text={summary.verdict_body} iconSize={13} />
+              </p>
               <div className="test-score" style={{ marginTop: 14 }}>
                 <span>
                   <span>Avaliação final</span>
@@ -315,14 +314,21 @@ export function OpeningSparringPanel({
                   </strong>
                 </span>
                 <span>
-                  <span>Win% estimada</span>
+                  <span>Chance de vitória</span>
                   <strong>
                     {summary.final_win_pct !== null ? `${Math.round(summary.final_win_pct)}%` : "—"}
                   </strong>
                 </span>
                 <span>
                   <span>No repertório</span>
-                  <strong>{summary.last_in_repertoire_ply} plies</strong>
+                  <strong>
+                    {Math.ceil(summary.last_in_repertoire_ply / 2)}{" "}
+                    {pluralPt(
+                      Math.ceil(summary.last_in_repertoire_ply / 2),
+                      "lance",
+                      "lances",
+                    )}
+                  </strong>
                 </span>
               </div>
 
@@ -340,7 +346,8 @@ export function OpeningSparringPanel({
                         )
                       }
                     >
-                      + Salvar variante contra {summary.first_deviation_san}
+                      + Salvar variante contra{" "}
+                      <ChessMove san={summary.first_deviation_san} iconSize={13} />
                     </button>
                   )}
                 <button

@@ -1,5 +1,6 @@
 import type { RepertoireOpeningCard } from "../../api/types";
 import { ChessBoard } from "../ChessBoard";
+import { ChessLine } from "../ChessMove";
 import { formatPct } from "../../utils/chessHelpers";
 
 interface RepertoireCardsGridProps {
@@ -42,7 +43,9 @@ export function RepertoireCardsGrid({ openings, onOpenOpening }: RepertoireCards
               {op.source === "catalog_added" ? " · nova" : ""}
             </span>
             <span className="rep-name">{op.name}</span>
-            <span className="rep-line">{op.line_san}</span>
+            <span className="rep-line">
+              <ChessLine line={op.line_san} iconSize={12} />
+            </span>
 
             <span className="rep-nums">
               <span>

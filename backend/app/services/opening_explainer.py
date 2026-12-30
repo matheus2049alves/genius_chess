@@ -136,11 +136,8 @@ def explain_opening_step(
         else:
             title = f"{prefix} — captura em {dest_name}"
             why = (
-                f"Elimina o {cap_name} em {dest_name} simplificando a tensão e "
-                f"disputando o controle da casa {dest_name}."
+                f"Elimina o {cap_name} em {dest_name} e simplifica a tensão central."
             )
-        if structure_name and who == "you":
-            why = f"{why} Mantém a coerência com {structure_name}."
         return title, why
 
     tag, tactical_why = _detect_attack_or_pin(board_after, mover, move.to_square)
@@ -164,10 +161,7 @@ def explain_opening_step(
 
         brk = _PAWN_BREAK_LABELS.get(dest_name)
         if brk:
-            why = brk[1]
-            if structure_name and who == "you":
-                why = f"{why} Plano alinhado à estrutura {structure_name}."
-            return f"{prefix} — {brk[0]}", why
+            return f"{prefix} — {brk[0]}", brk[1]
 
         return (
             f"{prefix} — avanço de peão",
@@ -232,8 +226,7 @@ def explain_opening_step(
             f"Posiciona a dama em {dest_name} conectando as torres e vigiando o ponto crítico da linha.",
         )
 
-    fallback_suffix = f" ({section_objective})" if section_objective and who == "you" else ""
     return (
         f"{prefix} — ajuste posicional",
-        f"Consolida a coordenação em {dest_name} preparando o próximo lance da variante{fallback_suffix}.",
+        f"Melhora a coordenação em {dest_name} preparando o próximo lance.",
     )

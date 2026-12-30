@@ -4,8 +4,10 @@ import { api } from "../api/client";
 import type { GameDetail, GameMoveItem, GameSummary } from "../api/types";
 import type { GlobalTimeClass } from "../App";
 import { ChessBoard, type BoardArrow, type BoardBadge } from "../components/ChessBoard";
+import { ChessLine, ChessMove } from "../components/ChessMove";
 import { EvalBar } from "../components/EvalBar";
 import { JUDGMENT_ORDER, MoveBadge } from "../components/MoveBadge";
+import { PromotionBar } from "../components/PromotionBar";
 import {
   formatClockSec,
   formatPctDecimal,
@@ -14,6 +16,7 @@ import {
   isPromotionMove,
   splitUci,
 } from "../utils/chessHelpers";
+import { pluralPt } from "../utils/chessNotation";
 import {
   buildVariationTree,
   getMainlineAncestor,
@@ -82,8 +85,8 @@ function formatShortEval(evalCp: number | null, mateIn: number | null): string {
   return pawns > 0 ? `+${formatted}` : `−${formatted}`;
 }
 
-function formatMoveLabel(moveNumber: number, color: "white" | "black", san: string | null): string {
-  return `${moveNumber}${color === "white" ? "." : "..."}${san ?? ""}`;
+function formatMovePrefix(moveNumber: number, color: "white" | "black"): string {
+  return `${moveNumber}${color === "white" ? "." : "…"}`;
 }
 
 export function GamesScreen({
@@ -470,7 +473,7 @@ export function GamesScreen({
           onClick={() => goToNode(nodeId)}
         >
           <span className="mv-btn-main">
-            <span>{mv.san}</span>
+            <ChessMove san={mv.san} iconSize={13} />
             {showInlineBadge && <MoveBadge judgment={mv.judgment} variant="inline" />}
           </span>
           {mv.clock_left_sec !== null && (
@@ -498,11 +501,15 @@ export function GamesScreen({
                     onClick={() => goToNode(vn.id)}
                   >
                     <span className="mv-btn-main">
-                      <span>
-                        {idx === 0 || vn.color === "white"
-                          ? formatMoveLabel(vn.moveNumber, vn.color, vn.san)
-                          : vn.san}
-                      </span>
+                      <ChessMove
+                        san={vn.san}
+                        prefix={
+                          idx === 0 || vn.color === "white"
+                            ? formatMovePrefix(vn.moveNumber, vn.color)
+                            : undefined
+                        }
+                        iconSize={12}
+                      />
                       {vn.judgment && INLINE_BADGE_JUDGMENTS.has(vn.judgment) && (
                         <MoveBadge judgment={vn.judgment} variant="inline" />
                       )}
@@ -627,33 +634,10 @@ export function GamesScreen({
                 </div>
 
                 {pendingPromo && (
-                  <div className="promo-bar" role="group" aria-label="Escolha a peça de promoção">
-                    <span>Promover para:</span>
-                    {(
-                      [
-                        ["q", "Dama"],
-                        ["r", "Torre"],
-                        ["b", "Bispo"],
-                        ["n", "Cavalo"],
-                      ] as const
-                    ).map(([code, label]) => (
-                      <button
-                        key={code}
-                        type="button"
-                        className="btn ghost"
-                        onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => setPendingPromo(null)}
-                    >
-                      Cancelar
-                    </button>
-                  </div>
+                  <PromotionBar
+                    onSelect={(code) => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
+                    onCancel={() => setPendingPromo(null)}
+                  />
                 )}
 
                 <div className="stepper" style={{ justifyContent: "space-between", marginTop: 14 }}>
@@ -718,7 +702,6 @@ export function GamesScreen({
                   <div className="game-graph-wrap">
                     <div className="game-graph-label">
                       <span>Chance de vitória (%)</span>
-                      <span>Clique para ir ao lance</span>
                     </div>
                     <svg
                       className="win-graph"
@@ -759,7 +742,9 @@ export function GamesScreen({
                     <div className="theory-strip-top">
                       <div>
                         <span className="theory-label">
-                          Livro ({detail.theory_deviation.book_source === "lichess" ? `Lichess ${detail.theory_deviation.rating_band ?? ""}`.trim() : "Base local"})
+                          {detail.theory_deviation.book_source === "lichess"
+                            ? `Teoria (Lichess ${detail.theory_deviation.rating_band ?? ""})`.trim()
+                            : "Teoria"}
                         </span>
                         {detail.theory_deviation.user_deviation_ply ? (
                           <button
@@ -771,7 +756,7 @@ export function GamesScreen({
                             }
                           >
                             Saiu no lance {detail.theory_deviation.user_deviation_move_number} (
-                            {detail.theory_deviation.user_deviation_san})
+                            <ChessMove san={detail.theory_deviation.user_deviation_san} iconSize={12} />)
                           </button>
                         ) : (
                           <span className="theory-ok">Dentro da teoria até o fim da abertura</span>
@@ -793,7 +778,7 @@ export function GamesScreen({
                           disabled={checkingTheory}
                           onClick={() => void handleCheckLichessTheory()}
                         >
-                          {checkingTheory ? "Consultando…" : "Checar no Lichess"}
+                          {checkingTheory ? "Consultando…" : "Consultar Lichess"}
                         </button>
                       )}
                     </div>
@@ -802,8 +787,10 @@ export function GamesScreen({
                         <span>Teoria comum:</span>
                         {detail.theory_deviation.top_book_moves.map((opt) => (
                           <span key={opt.uci} className="theory-move-chip">
-                            <strong>{opt.san}</strong> {Math.round(opt.freq_pct)}% ·{" "}
-                            {Math.round(opt.win_pct_user)}% pts
+                            <strong>
+                              <ChessMove san={opt.san} iconSize={12} />
+                            </strong>{" "}
+                            {Math.round(opt.freq_pct)}% · {Math.round(opt.win_pct_user)}% score
                           </span>
                         ))}
                       </div>
@@ -838,11 +825,14 @@ export function GamesScreen({
                       <div>
                         <MoveBadge judgment={activeMove.judgment} variant="pill" />
                         <strong className="mv-callout-san">
-                          {formatMoveLabel(
-                            activeMove.move_number,
-                            activeMove.ply % 2 === 1 ? "white" : "black",
-                            activeMove.san,
-                          )}
+                          <ChessMove
+                            san={activeMove.san}
+                            prefix={formatMovePrefix(
+                              activeMove.move_number,
+                              activeMove.ply % 2 === 1 ? "white" : "black",
+                            )}
+                            iconSize={15}
+                          />
                         </strong>
                         {prevNode && (
                           <span className="mv-eval-delta">
@@ -881,7 +871,11 @@ export function GamesScreen({
                               )
                             }
                           >
-                            ▶ Melhor: {activeMove.best_pv_san || activeMove.best_san}
+                            ▶ Melhor:{" "}
+                            <ChessLine
+                              line={activeMove.best_pv_san || activeMove.best_san}
+                              iconSize={12}
+                            />
                           </button>
                         )}
 
@@ -896,7 +890,7 @@ export function GamesScreen({
                             )
                           }
                         >
-                          ▶ Punição: {activeMove.refutation_san}
+                          ▶ Punição: <ChessLine line={activeMove.refutation_san} iconSize={12} />
                         </button>
                       )}
 
@@ -926,7 +920,11 @@ export function GamesScreen({
                           <MoveBadge judgment={activeNode.judgment} variant="pill" />
                         )}
                         <strong className="mv-callout-san">
-                          {formatMoveLabel(activeNode.moveNumber, activeNode.color, activeNode.san)}
+                          <ChessMove
+                            san={activeNode.san}
+                            prefix={formatMovePrefix(activeNode.moveNumber, activeNode.color)}
+                            iconSize={15}
+                          />
                         </strong>
                         <span className="mv-eval-delta">
                           {analyzingPos
@@ -950,7 +948,7 @@ export function GamesScreen({
                           className="action-chip best"
                           onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
                         >
-                          ▶ Linha: {activeNode.pvSan}
+                          ▶ Linha: <ChessLine line={activeNode.pvSan} iconSize={12} />
                         </button>
                       </div>
                     )}
@@ -958,7 +956,7 @@ export function GamesScreen({
                 )}
 
                 <div className="moves-header-bar">
-                  <span>Lances · arraste no tabuleiro para abrir variantes</span>
+                  <span>Lances</span>
                   {hasVariations(tree) && (
                     <button type="button" className="link-btn" onClick={handleClearVariations}>
                       Limpar variantes
@@ -1010,8 +1008,7 @@ export function GamesScreen({
           </p>
           <h2 className="title">Suas partidas</h2>
           <p className="lede">
-            {total} partida(s) analisada(s). Clique em qualquer linha para revisar lance a lance com
-            barra de avaliação, símbolos e exploração livre de variantes.
+            {total} {pluralPt(total, "partida analisada", "partidas analisadas")}.
           </p>
 
           <div className="filters inline-top">

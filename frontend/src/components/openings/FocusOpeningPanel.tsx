@@ -1,5 +1,4 @@
 import type { FocusOpeningCard } from "../../api/types";
-import { formatPct } from "../../utils/chessHelpers";
 
 interface FocusOpeningPanelProps {
   focus: FocusOpeningCard;
@@ -69,11 +68,6 @@ export function FocusOpeningPanel({ focus, onContinue }: FocusOpeningPanelProps)
         >
           Continuar
         </button>
-        {focus.score_pct !== null && (
-          <p className="example-note">
-            Score real ({formatPct(focus.score_pct)}) · escolha por frequência × prejuízo.
-          </p>
-        )}
       </div>
     </div>
   );

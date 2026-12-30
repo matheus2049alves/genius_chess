@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { OpeningErrorItem } from "../../api/types";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
-import { formatPctDecimal, splitUci } from "../../utils/chessHelpers";
+import { ChessLine, ChessMove, RichChessText } from "../ChessMove";
+import { splitUci } from "../../utils/chessHelpers";
+import { formatPawnsLossLabel } from "../../utils/chessNotation";
 
 interface OpeningErrorsPanelProps {
   openingName: string;
@@ -42,8 +44,7 @@ export function OpeningErrorsPanel({
   return (
     <div>
       <p className="panel-intro">
-        Seus desvios em <strong>{openingName}</strong>, agrupados por posição — sem duplicar o que
-        já está em <em>Golpes</em>.
+        Seus desvios recorrentes em <strong>{openingName}</strong>.
       </p>
 
       <div className="list-grid">
@@ -70,8 +71,7 @@ export function OpeningErrorsPanel({
               <div className="list-item selected">
                 <span className="li-title">Nenhum desvio recorrente registrado</span>
                 <p className="li-body">
-                  Você ainda não acumulou desvios com amostra suficiente (ou erro grave ≥ 300 cp)
-                  em <strong>{openingName}</strong>.
+                  Nenhum desvio recorrente registrado em <strong>{openingName}</strong> ainda.
                 </p>
               </div>
             ) : (
@@ -87,7 +87,9 @@ export function OpeningErrorsPanel({
                     >
                       <span className="li-top">
                         <span className="li-title">
-                          Lance {item.move_number}: {item.played_san} em vez de {item.best_san}
+                          Lance {item.move_number}:{" "}
+                          <ChessMove san={item.played_san} iconSize={13} /> em vez de{" "}
+                          <ChessMove san={item.best_san} iconSize={13} />
                         </span>
                         {item.sample_badge && (
                           <span
@@ -97,8 +99,10 @@ export function OpeningErrorsPanel({
                           </span>
                         )}
                       </span>
-                      {item.line_prefix_san && (
-                        <span className="li-line">{item.line_prefix_san}</span>
+                      {isSel && item.line_prefix_san && (
+                        <span className="li-line">
+                          <ChessLine line={item.line_prefix_san} iconSize={11} />
+                        </span>
                       )}
                       <span className="li-stats">
                         <span>
@@ -107,12 +111,12 @@ export function OpeningErrorsPanel({
                         </span>
                         <span>
                           <span>Perda média</span>
-                          <strong className="loss">−{Math.round(item.avg_cp_loss)} cp</strong>
+                          <strong className="loss">{formatPawnsLossLabel(item.avg_cp_loss)}</strong>
                         </span>
                         <span>
-                          <span>Queda Win%</span>
+                          <span>Queda na chance</span>
                           <strong className="loss">
-                            −{formatPctDecimal(item.avg_win_pct_loss)}
+                            −{Math.round(item.avg_win_pct_loss)}%
                           </strong>
                         </span>
                       </span>
@@ -121,30 +125,39 @@ export function OpeningErrorsPanel({
                     {isSel && (
                       <div className="li-body">
                         {item.why_failed && (
-                          <p style={{ margin: "0 0 6px" }}>{item.why_failed}</p>
+                          <p style={{ margin: "0 0 6px" }}>
+                            <RichChessText text={item.why_failed} iconSize={13} />
+                          </p>
                         )}
                         {item.why_best && (
-                          <p style={{ margin: 0 }}>{item.why_best}</p>
+                          <p style={{ margin: 0 }}>
+                            <RichChessText text={item.why_best} iconSize={13} />
+                          </p>
                         )}
                         {item.refutation_san && (
                           <p className="refutation-note" style={{ marginTop: 10 }}>
-                            Após <strong>{item.played_san}</strong>, o oponente pune com{" "}
-                            <strong>{item.refutation_san}</strong>.
+                            Após <strong><ChessMove san={item.played_san} iconSize={12} /></strong>,
+                            o oponente pune com{" "}
+                            <strong><ChessLine line={item.refutation_san} iconSize={12} /></strong>.
                           </p>
                         )}
 
                         <div className="move-compare">
                           <div>
                             <span className="tag err">O que você joga</span>
-                            <div className="mv">{item.played_san}</div>
+                            <div className="mv">
+                              <ChessMove san={item.played_san} iconSize={18} />
+                            </div>
                             <div className="ev">
-                              −{formatPctDecimal(item.avg_win_pct_loss)} Win
+                              −{Math.round(item.avg_win_pct_loss)}% chance
                             </div>
                           </div>
                           <div>
                             <span className="tag best">O curso recomenda</span>
-                            <div className="mv">{item.best_san}</div>
-                            <div className="ev">melhor lance na posição</div>
+                            <div className="mv">
+                              <ChessMove san={item.best_san} iconSize={18} />
+                            </div>
+                            <div className="ev">melhor lance</div>
                           </div>
                         </div>
 
@@ -171,10 +184,6 @@ export function OpeningErrorsPanel({
               })
             )}
           </div>
-          <p className="freq-note">
-            Regra de amostra: n ≥ 5 é recomendação plena; n = 3–4 exibe selo de amostra pequena;
-            n ≤ 2 fica oculto, exceto erro grave único (≥ 300 cp).
-          </p>
         </div>
       </div>
     </div>

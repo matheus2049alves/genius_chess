@@ -8,6 +8,7 @@ import {
   isPromotionMove,
   splitUci,
 } from "../../utils/chessHelpers";
+import { pluralPt } from "../../utils/chessNotation";
 import {
   buildSectionVariationTree,
   getMainlineAncestor,
@@ -21,9 +22,11 @@ import {
   type VariationNode,
   type VariationTree,
 } from "../../utils/variationTree";
-import { ChessBoard, type BoardArrow, type BoardBadge } from "../ChessBoard";
+import { ChessBoard, type BoardArrow, type BoardBadge, type BoardSquareHighlight } from "../ChessBoard";
+import { ChessLine, ChessMove, RichChessText } from "../ChessMove";
 import { EvalBar } from "../EvalBar";
 import { MoveBadge } from "../MoveBadge";
+import { PromotionBar } from "../PromotionBar";
 
 interface OpeningLearnPanelProps {
   section: SectionLearnResponse | null;
@@ -57,12 +60,8 @@ function formatShortEval(evalCp: number | null, mateIn: number | null): string {
   return pawns > 0 ? `+${formatted}` : `−${formatted}`;
 }
 
-function formatMoveLabel(
-  moveNumber: number,
-  color: "white" | "black",
-  san: string | null,
-): string {
-  return `${moveNumber}${color === "white" ? "." : "…"}${san ?? ""}`;
+function formatMovePrefix(moveNumber: number, color: "white" | "black"): string {
+  return `${moveNumber}${color === "white" ? "." : "…"}`;
 }
 
 export function OpeningLearnPanel({
@@ -87,6 +86,7 @@ export function OpeningLearnPanel({
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
   const [analyzingPos, setAnalyzingPos] = useState(false);
   const [engineUnavailable, setEngineUnavailable] = useState(false);
+  const [hoveredSquare, setHoveredSquare] = useState<Key | null>(null);
 
   const prevSectionIdRef = useRef<number | null>(null);
   const prevStepsLenRef = useRef<number>(0);
@@ -383,15 +383,16 @@ export function OpeningLearnPanel({
     (mid) => getVariationLinesForParent(tree, mid).length > 0,
   );
 
+  const hoverHighlights: BoardSquareHighlight[] = hoveredSquare
+    ? [{ square: hoveredSquare, kind: "target" }]
+    : [];
+  const hoverProps = {
+    onHoverSquare: (sq: string) => setHoveredSquare(sq as Key),
+    onLeaveSquare: () => setHoveredSquare(null),
+  };
+
   return (
     <div>
-      <p className="panel-intro">
-        <strong>
-          Capítulo {section.order_index + 1} · {section.title}.
-        </strong>{" "}
-        {section.objective}
-      </p>
-
       {feedbackBanner && (
         <div className="learn-feedback-banner" role="status">
           {feedbackBanner}
@@ -414,6 +415,7 @@ export function OpeningLearnPanel({
               turnColor={getTurnColor(activeNode.fen)}
               dests={legalDests}
               arrows={arrows}
+              squareHighlights={hoverHighlights}
               lastMove={lastMovePair}
               badge={boardBadge}
               onMove={(orig, dest) => handleBoardMove(orig, dest)}
@@ -421,29 +423,10 @@ export function OpeningLearnPanel({
           </div>
 
           {pendingPromo && (
-            <div className="promo-bar" role="group" aria-label="Escolha a peça de promoção">
-              <span>Promover para:</span>
-              {(
-                [
-                  ["q", "Dama"],
-                  ["r", "Torre"],
-                  ["b", "Bispo"],
-                  ["n", "Cavalo"],
-                ] as const
-              ).map(([code, label]) => (
-                <button
-                  key={code}
-                  type="button"
-                  className="btn ghost"
-                  onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
-                >
-                  {label}
-                </button>
-              ))}
-              <button type="button" className="link-btn" onClick={() => setPendingPromo(null)}>
-                Cancelar
-              </button>
-            </div>
+            <PromotionBar
+              onSelect={(code) => handleBoardMove(pendingPromo.orig, pendingPromo.dest, code)}
+              onCancel={() => setPendingPromo(null)}
+            />
           )}
 
           <p className="board-cap">
@@ -453,34 +436,39 @@ export function OpeningLearnPanel({
             </span>
             <span>
               <i className="sw opp" />
-              lance do oponente
+              oponente
             </span>
-            <span>
-              arraste peças para analisar livremente
-              {engineUnavailable ? " · engine indisponível" : ""}
-            </span>
+            {engineUnavailable && <span>Stockfish offline</span>}
           </p>
 
-          <div className="notation" aria-label="Lances da seção">
+          <div className="notation" aria-label="Lances do capítulo">
             {section.steps.map((s, j) => {
               const nodeId = `m-${j + 1}`;
               const node = tree.nodes[nodeId];
               const isBlackTurn = s.fen_before.includes(" b ");
-              const label = isBlackTurn
-                ? `${s.move_number}…${s.san}`
-                : `${s.move_number}.${s.san}`;
+              const prefix = isBlackTurn
+                ? j === 0
+                  ? `${s.move_number}…`
+                  : undefined
+                : `${s.move_number}.`;
               const isCurrent = activeNodeId === nodeId;
               const isDone = !isInVariation && j < activeStepIdx;
+              const classes = [
+                isDone ? "done" : "",
+                s.who === "you" ? "is-you" : "is-opp",
+              ]
+                .filter(Boolean)
+                .join(" ");
               return (
                 <button
                   key={`${s.uci}-${j}`}
                   type="button"
                   aria-current={isCurrent ? "true" : undefined}
-                  className={isDone ? "done" : undefined}
+                  className={classes || undefined}
                   onClick={() => goToNode(nodeId)}
                 >
                   <span className="mv-btn-main">
-                    <span>{label}</span>
+                    <ChessMove san={s.san} prefix={prefix} iconSize={12} />
                     {node?.judgment && <MoveBadge judgment={node.judgment} variant="inline" />}
                   </span>
                 </button>
@@ -509,11 +497,15 @@ export function OpeningLearnPanel({
                         onClick={() => goToNode(vn.id)}
                       >
                         <span className="mv-btn-main">
-                          <span>
-                            {idx === 0 || vn.color === "white"
-                              ? formatMoveLabel(vn.moveNumber, vn.color, vn.san)
-                              : vn.san}
-                          </span>
+                          <ChessMove
+                            san={vn.san}
+                            prefix={
+                              idx === 0 || vn.color === "white"
+                                ? formatMovePrefix(vn.moveNumber, vn.color)
+                                : undefined
+                            }
+                            iconSize={12}
+                          />
                           {vn.judgment && <MoveBadge judgment={vn.judgment} variant="inline" />}
                         </span>
                       </button>
@@ -590,7 +582,11 @@ export function OpeningLearnPanel({
                     <MoveBadge judgment={activeNode.judgment} variant="pill" />
                   )}
                   <strong className="mv-callout-san">
-                    {formatMoveLabel(activeNode.moveNumber, activeNode.color, activeNode.san)}
+                    <ChessMove
+                      san={activeNode.san}
+                      prefix={formatMovePrefix(activeNode.moveNumber, activeNode.color)}
+                      iconSize={15}
+                    />
                   </strong>
                   <span className="mv-eval-delta">
                     {analyzingPos
@@ -616,7 +612,7 @@ export function OpeningLearnPanel({
                     className="action-chip best"
                     onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
                   >
-                    ▶ Linha Stockfish: {activeNode.pvSan}
+                    ▶ Linha Stockfish: <ChessLine line={activeNode.pvSan} iconSize={12} />
                   </button>
                 )}
                 <button
@@ -647,7 +643,9 @@ export function OpeningLearnPanel({
               ? `Seu lance · de ${section.side === "black" ? "pretas" : "brancas"}`
               : "Lance do oponente"}
           </p>
-          <h3>{step.title}</h3>
+          <h3>
+            <RichChessText text={step.title} iconSize={18} {...hoverProps} />
+          </h3>
 
           {!isInVariation && !isAtRoot && (
             <div className="learn-step-meta">
@@ -667,13 +665,15 @@ export function OpeningLearnPanel({
                   className="action-chip best"
                   onClick={() => handlePlayLine(activeNode.id, activeNode.pvUci)}
                 >
-                  ▶ Linha Stockfish: {activeNode.pvSan}
+                  ▶ Linha Stockfish: <ChessLine line={activeNode.pvSan} iconSize={12} />
                 </button>
               )}
             </div>
           )}
 
-          <p className="why">{step.why}</p>
+          <p className="why">
+            <RichChessText text={step.why} iconSize={13} {...hoverProps} />
+          </p>
 
           {step.personal_stats && step.personal_stats.games_seen > 0 && (
             <p className="personal-stats-pill">
@@ -687,8 +687,11 @@ export function OpeningLearnPanel({
               {step.personal_stats.top_played_san ? (
                 <>
                   {" "}
-                  · mais jogado: <strong>{step.personal_stats.top_played_san}</strong> (
-                  {step.personal_stats.top_played_count}×)
+                  · mais jogado:{" "}
+                  <strong>
+                    <ChessMove san={step.personal_stats.top_played_san} iconSize={12} />
+                  </strong>{" "}
+                  ({step.personal_stats.top_played_count}×)
                 </>
               ) : null}
             </p>
@@ -696,19 +699,30 @@ export function OpeningLearnPanel({
 
           {section.contrast_note && (
             <div className="contrast-card">
-              <p className="contrast-kicker">Regra de decisão (contraste)</p>
+              <p className="contrast-kicker">Regra de decisão</p>
               <div className="contrast-grid">
                 <div className="contrast-col good">
-                  <span className="c-trigger">Gatilho: {section.contrast_note.trigger_san}</span>
-                  <strong>{section.contrast_note.your_reply_san}</strong>
-                  <p>{section.contrast_note.your_reply_why}</p>
+                  <span className="c-trigger">
+                    Gatilho: <ChessMove san={section.contrast_note.trigger_san} iconSize={12} />
+                  </span>
+                  <strong>
+                    <ChessMove san={section.contrast_note.your_reply_san} iconSize={14} />
+                  </strong>
+                  <p>
+                    <RichChessText text={section.contrast_note.your_reply_why} iconSize={12} {...hoverProps} />
+                  </p>
                 </div>
                 <div className="contrast-col alt">
                   <span className="c-trigger">
-                    Se jogar: {section.contrast_note.alternative_trigger_san}
+                    Se jogar:{" "}
+                    <ChessMove san={section.contrast_note.alternative_trigger_san} iconSize={12} />
                   </span>
-                  <strong>{section.contrast_note.alternative_reply_san}</strong>
-                  <p>{section.contrast_note.alternative_why}</p>
+                  <strong>
+                    <ChessMove san={section.contrast_note.alternative_reply_san} iconSize={14} />
+                  </strong>
+                  <p>
+                    <RichChessText text={section.contrast_note.alternative_why} iconSize={12} {...hoverProps} />
+                  </p>
                 </div>
               </div>
             </div>
@@ -719,7 +733,7 @@ export function OpeningLearnPanel({
               <h4>
                 {step.who === "you"
                   ? "Respostas prováveis do oponente"
-                  : "Continuações mais jogadas aqui"}
+                  : "Continuações mais jogadas"}
               </h4>
               <button
                 type="button"
@@ -727,7 +741,7 @@ export function OpeningLearnPanel({
                 disabled={refreshingExplorer}
                 onClick={onRefreshExplorer}
               >
-                {refreshingExplorer ? "Consultando…" : "Atualizar do Lichess"}
+                {refreshingExplorer ? "Consultando…" : "Atualizar Lichess"}
               </button>
             </div>
 
@@ -742,7 +756,7 @@ export function OpeningLearnPanel({
                         title={`Explorar ${rep.san} no tabuleiro`}
                         onClick={() => handlePlayExplorerReply(stepNodeId, rep)}
                       >
-                        {rep.san}
+                        <ChessMove san={rep.san} iconSize={13} />
                       </button>
                       <small>{rep.note}</small>
                     </span>
@@ -772,27 +786,25 @@ export function OpeningLearnPanel({
                   </div>
                 ))}
                 <p className="freq-note">
-                  Clique em qualquer lance acima para analisar no tabuleiro · Dados do Lichess
-                  Explorer
-                  {section.rating_band
-                    ? ` [${section.rating_band.replaceAll(",", "–")}]`
-                    : ""}
-                  .
+                  Lichess
+                  {section.rating_band ? ` (${section.rating_band.replaceAll(",", "–")})` : ""}.
                 </p>
               </>
             ) : (
               <p className="freq-note">
-                Sem cache do Lichess para esta posição ainda. Clique em{" "}
-                <strong>Atualizar do Lichess</strong> para carregar as frequências reais.
+                Sem frequências carregadas. Clique em <strong>Atualizar Lichess</strong>.
               </p>
             )}
           </div>
 
           <div className="test-cta">
             <p>
-              Pronto para provar no tabuleiro? O app joga as respostas do oponente e você acerta os{" "}
-              <strong>{section.total_user_moves} lance(s) seu(s)</strong> da linha. Passa com{" "}
-              {section.pass_threshold}.
+              Acertar{" "}
+              <strong>
+                {section.pass_threshold} de {section.total_user_moves}{" "}
+                {pluralPt(section.total_user_moves, "lance", "lances")}
+              </strong>{" "}
+              no tabuleiro.
             </p>
             <button type="button" className="btn" onClick={onStartTest}>
               Testar se sei

@@ -415,7 +415,7 @@ export function OpeningsScreen({
               onGoToDrills={() => onGoToDrills("opening_line")}
             />
 
-            <div className="sub-tabs" role="tablist" aria-label="Seções da abertura">
+            <div className="sub-tabs" role="tablist" aria-label="Abas da abertura">
               {detail.strategic_dossier && (
                 <button
                   type="button"
@@ -588,9 +588,7 @@ export function OpeningsScreen({
             de cada vez
           </h2>
           <p className="lede">
-            Nada de vinte sugestões ao mesmo tempo. O Genius escolhe onde você mais joga e mais
-            perde, organiza as variantes em <strong>capítulos livres</strong> e acompanha seu nível
-            de domínio em cada ramo.
+            Foque em uma abertura por vez, aprenda as variantes e teste no tabuleiro.
           </p>
         </div>
 
@@ -649,10 +647,6 @@ export function OpeningsScreen({
 
           <hr className="rule" />
           <h3 className="section">Seu repertório, por cor</h3>
-          <p className="section-note">
-            Agrupado pelo sistema que você joga — não pelo desvio que o oponente inventou no lance
-            2. Clique numa abertura para abrir a trilha dela.
-          </p>
 
           <RepertoireCardsGrid
             openings={hub?.repertoire_openings ?? []}

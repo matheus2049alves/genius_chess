@@ -136,28 +136,30 @@ def _build_short_explanation(
     if gave_mate:
         tactical_tags.append("leva a xeque-mate")
     elif mat_gain >= 3:
-        tactical_tags.append(f"ganha ~{mat_gain} pontos de material")
-    elif mat_gain >= 1:
-        tactical_tags.append(f"ganha {mat_gain} peão(ões)")
+        tactical_tags.append(f"ganha ~{mat_gain} peões")
+    elif mat_gain == 1:
+        tactical_tags.append("ganha 1 peão")
+    elif mat_gain > 1:
+        tactical_tags.append(f"ganha {mat_gain} peões")
     if gave_check and not gave_mate:
         tactical_tags.append("com ataque direto / xeque")
 
-    reason_txt = ", ".join(tactical_tags) if tactical_tags else "consolida vantagem posicional clara"
+    reason_txt = ", ".join(tactical_tags) if tactical_tags else "consolida vantagem clara"
     if source == "user_games":
         freq_txt = (
-            f"Oponente caiu nisso {opp_sample_count}x ({opp_freq_pct:.0f}% nesta posição)."
+            f"Oponente caiu nisso {opp_sample_count}× ({opp_freq_pct:.0f}% nesta posição)."
             if opp_freq_pct is not None
-            else f"Ocorreu {opp_sample_count}x nas suas partidas."
+            else f"Ocorreu {opp_sample_count}× nas suas partidas."
         )
     else:
         freq_txt = (
-            f"Erro frequente na faixa ({opp_freq_pct:.1f}% em {opp_sample_count} visitas)."
+            f"Erro frequente na faixa ({opp_freq_pct:.0f}% em {opp_sample_count} partidas)."
             if opp_freq_pct is not None
             else f"Amostra de {opp_sample_count} partidas."
         )
     return (
         f"Após {opp_blunder_san}, jogue {first_san or 'a refutação'}: {reason_txt} "
-        f"(+{win_pct_gain:.1f}% Win). {freq_txt}"
+        f"(+{win_pct_gain:.0f}% de chance). {freq_txt}"
     )
 
 

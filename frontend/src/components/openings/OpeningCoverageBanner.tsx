@@ -1,5 +1,7 @@
 import type { OpeningCoverageReport } from "../../api/types";
 import { formatPct } from "../../utils/chessHelpers";
+import { formatPawnsLossLabel } from "../../utils/chessNotation";
+import { ChessLine, ChessMove } from "../ChessMove";
 
 interface OpeningCoverageBannerProps {
   openingName: string;
@@ -28,7 +30,7 @@ export function OpeningCoverageBanner({
     <div className="coverage-banner" aria-label={`Cobertura real de ${openingName}`}>
       <div className="coverage-head">
         <div>
-          <p className="cov-kicker">Auditoria nas suas partidas</p>
+          <p className="cov-kicker">Cobertura nas suas partidas</p>
           <p className="cov-summary">
             Seu repertório cobre <strong>{formatPct(pct)}</strong> ({coverage.covered_games} de{" "}
             {coverage.total_games}) das suas partidas em {openingName} até o lance{" "}
@@ -49,14 +51,18 @@ export function OpeningCoverageBanner({
         <div className="coverage-lists">
           {topGaps.length > 0 && (
             <div className="cov-col">
-              <h4>Maiores buracos reais (rivais fora da árvore)</h4>
+              <h4>Respostas sem preparo</h4>
               {topGaps.map((gap) => (
                 <div key={`${gap.fen_key}-${gap.opp_move_uci}`} className="gap-row">
                   <div className="gap-info">
                     <strong>
-                      Lance {gap.move_number}: {gap.opp_move_san}
+                      Lance {gap.move_number}: <ChessMove san={gap.opp_move_san} iconSize={13} />
                     </strong>
-                    {gap.line_prefix_san && <span className="gap-prefix">{gap.line_prefix_san}</span>}
+                    {gap.line_prefix_san && (
+                      <span className="gap-prefix">
+                        <ChessLine line={gap.line_prefix_san} iconSize={11} />
+                      </span>
+                    )}
                     <span className="gap-meta">
                       {gap.games_count}× · score {formatPct(gap.user_score_pct)}
                     </span>
@@ -81,10 +87,11 @@ export function OpeningCoverageBanner({
                 <div key={`${leak.fen_key}-${leak.played_uci}`} className="leak-row">
                   <div className="gap-info">
                     <strong>
-                      Jogou {leak.played_san} em vez de {leak.expected_san}
+                      Jogou <ChessMove san={leak.played_san} iconSize={13} /> em vez de{" "}
+                      <ChessMove san={leak.expected_san} iconSize={13} />
                     </strong>
                     <span className="gap-meta">
-                      {leak.games_count}× · perda média −{Math.round(leak.avg_cp_loss)} cp
+                      {leak.games_count}× · perda média {formatPawnsLossLabel(leak.avg_cp_loss)}
                     </span>
                   </div>
                   {leak.target_section_id && (

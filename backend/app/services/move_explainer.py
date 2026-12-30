@@ -110,7 +110,7 @@ def explain_drill_position(
 
     mover = board.turn
     opp = not mover
-    wp_suffix = f" (−{win_pct_loss:.1f}% Win)" if win_pct_loss and win_pct_loss >= 1.0 else ""
+    wp_suffix = f" (−{win_pct_loss:.0f}% de chance)" if win_pct_loss and win_pct_loss >= 1.0 else ""
 
     # 1) Por que o lance jogado falhou
     why_failed: str | None = None
@@ -137,9 +137,8 @@ def explain_drill_position(
                     f"Após {played_san}, {first_ref} inicia sequência de mate forçado{wp_suffix}."
                 )
             elif opp_mat_gain >= 2 and first_ref:
-                unit = "peões" if opp_mat_gain >= 2 else "peão"
                 why_failed = (
-                    f"Após {played_san}, a resposta {first_ref} ganha ~{opp_mat_gain} {unit}"
+                    f"Após {played_san}, a resposta {first_ref} ganha ~{opp_mat_gain} peões"
                     f"{wp_suffix}."
                 )
             elif opp_mat_gain == 1 and first_ref:
@@ -193,7 +192,7 @@ def explain_drill_position(
             reasons.append(f"{best_san} força xeque-mate")
             themes.append("ataque / mate")
         elif mat_gain >= 2:
-            reasons.append(f"{best_san} conquista cerca de {mat_gain} pontos de material")
+            reasons.append(f"{best_san} ganha ~{mat_gain} peões em material")
             themes.append("ganho material")
         elif mat_gain == 1 and is_capture:
             reasons.append(f"{best_san} ganha um peão com segurança")

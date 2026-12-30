@@ -7,6 +7,7 @@ import type {
   WeaknessReport,
 } from "../api/types";
 import type { GlobalTimeClass } from "../App";
+import { ChessLine, ChessMove } from "../components/ChessMove";
 import { MovePhaseAccuracyChart } from "../components/MovePhaseAccuracyChart";
 import {
   formatDecimalPt,
@@ -17,6 +18,7 @@ import {
   formatRatioPct,
   uciToSanSafe,
 } from "../utils/chessHelpers";
+import { pluralPt } from "../utils/chessNotation";
 
 interface DashboardScreenProps {
   username: string;
@@ -210,7 +212,7 @@ export function DashboardScreen({
   const focusHeadline = useMemo(() => {
     if (!report || report.games_analyzed === 0) return null;
     if (verdicts?.worst === "middlegame") {
-      return `Em ${getRhythmLabel(timeClasses)}, sua abertura sai com ${formatEvalPawns(report.opening.avg_exit_eval_cp)}, mas você perde ${formatDecimalPt(report.middlegame.blunders_per_game)} chances graves por partida no meio-jogo.`;
+      return `Em ${getRhythmLabel(timeClasses)}, você sai da abertura com ${formatEvalPawns(report.opening.avg_exit_eval_cp)}, mas comete ${formatDecimalPt(report.middlegame.blunders_per_game)} capivaradas por partida no meio-jogo.`;
     }
     if (verdicts?.worst === "endgame") {
       return `Em ${getRhythmLabel(timeClasses)}, o maior ganho rápido está na técnica de finais (conversão de ${formatRatioPct(report.endgame.conversion_rate)}).`;
@@ -220,8 +222,8 @@ export function DashboardScreen({
 
   const summaryLede = report
     ? report.games_analyzed === 0
-      ? "Sincronize e analise partidas para gerar seu diagnóstico por fase."
-      : `${report.games_analyzed} partida(s) em ${getRhythmLabel(timeClasses)} · precisão média ${
+      ? "Sincronize e analise partidas para gerar seu diagnóstico."
+      : `${report.games_analyzed} ${pluralPt(report.games_analyzed, "partida", "partidas")} em ${getRhythmLabel(timeClasses)} · precisão média ${
           report.overall_accuracy_pct !== null ? formatPctDecimal(report.overall_accuracy_pct) : "n/d"
         }.`
     : "Carregando diagnóstico…";
@@ -367,9 +369,6 @@ export function DashboardScreen({
 
       <hr className="rule" />
       <h3 className="section">Desempenho por fase</h3>
-      <p className="section-note">
-        Fases classificadas pelo estado real do tabuleiro, priorizando precisão e chance de vitória.
-      </p>
 
       {loading && !report ? (
         <div className="notice-inline">Carregando métricas…</div>
@@ -417,7 +416,7 @@ export function DashboardScreen({
                 </div>
                 <div className="metric">
                   <span className="k">
-                    Erros graves
+                    Capivaradas
                     <small>por partida</small>
                   </span>
                   <span className={`v${report.middlegame.blunders_per_game >= 1.2 ? " bad" : ""}`}>
@@ -478,9 +477,7 @@ export function DashboardScreen({
             <div className="split">
               <div>
                 <h3 className="section">Onde os erros acontecem na partida</h3>
-                <p className="section-note">
-                  Proporção de erros graves (queda ≥ 15% na chance de vitória) por faixa de lances.
-                </p>
+                <p className="section-note">Capivaradas por momento da partida.</p>
                 <MovePhaseAccuracyChart buckets={report.move_buckets ?? []} />
               </div>
 
@@ -494,7 +491,7 @@ export function DashboardScreen({
                     : report.profile.confidence === "medium"
                       ? "média"
                       : "baixa"}{" "}
-                  · {report.games_analyzed} jogo(s)
+                  · {report.games_analyzed} {pluralPt(report.games_analyzed, "jogo", "jogos")}
                 </p>
                 <p>{report.profile.reasons.join(" ")}</p>
                 <div className="trait">
@@ -521,12 +518,21 @@ export function DashboardScreen({
                 </div>
                 {report.time_management && report.time_management.games_with_clocks > 0 && (
                   <div className="time-insight-strip">
-                    Relógio: <b>{report.time_management.impulsive_blunders}</b> erro(s) impulsivo(s)
-                    (≤ 3s com tempo de sobra) ·{" "}
-                    <b>{report.time_management.time_trouble_blunders}</b> em apuro
+                    Relógio: <b>{report.time_management.impulsive_blunders}</b>{" "}
+                    {pluralPt(
+                      report.time_management.impulsive_blunders,
+                      "capivarada impulsiva",
+                      "capivaradas impulsivas",
+                    )}{" "}
+                    · <b>{report.time_management.time_trouble_blunders}</b> em apuro
                     {report.time_management.lost_on_time > 0
-                      ? ` · ${report.time_management.lost_on_time} derrota(s) por tempo`
-                      : ""}.
+                      ? ` · ${report.time_management.lost_on_time} ${pluralPt(
+                          report.time_management.lost_on_time,
+                          "derrota",
+                          "derrotas",
+                        )} por tempo`
+                      : ""}
+                    .
                   </div>
                 )}
               </div>
@@ -536,9 +542,7 @@ export function DashboardScreen({
             {openingFocus.length > 0 && (
               <div className="focus-openings-block">
                 <h3 className="section">Foco de abertura</h3>
-                <p className="section-note">
-                  Priorizado por frequência, déficit contra o score esperado pelo Elo e erros precoces (com ajuste para amostras pequenas).
-                </p>
+                <p className="section-note">Onde você mais joga e perde pontos.</p>
                 <div className="focus-openings-grid">
                   {openingFocus.map((item) => (
                     <button
@@ -564,7 +568,7 @@ export function DashboardScreen({
                         {item.elo_score_delta !== null && (
                           <span className={item.elo_score_delta >= 0 ? "elo-delta-pos" : "elo-delta-neg"}>
                             {item.elo_score_delta >= 0 ? "+" : "−"}
-                            {formatDecimalPt(Math.abs(item.elo_score_delta))} pp Elo
+                            {Math.round(Math.abs(item.elo_score_delta))}% vs esperado
                           </span>
                         )}
                       </div>
@@ -578,9 +582,7 @@ export function DashboardScreen({
             <h3 className="section" style={openingFocus.length > 0 ? { marginTop: 28 } : undefined}>
               Aberturas, por resultado
             </h3>
-            <p className="section-note">
-              Classificadas por posição (resolve transposições) e agrupadas por família. Clique no cabeçalho para ordenar.
-            </p>
+            <p className="section-note">Clique em uma abertura para ver as partidas.</p>
             {sortedEcos.length === 0 ? (
               <div className="notice-inline">
                 Nenhuma abertura analisada encontrada para os filtros selecionados.
@@ -616,7 +618,7 @@ export function DashboardScreen({
                         className={`sort-th${sortKey === "elo_delta" ? " active" : ""}`}
                         onClick={() => setSortKey("elo_delta")}
                       >
-                        Δ Elo
+                        vs esperado
                       </button>
                     </th>
                     <th>
@@ -654,7 +656,9 @@ export function DashboardScreen({
                           />
                           <span className="opening">{row.family || row.opening_name || row.eco}</span>
                           {row.sample_moves_san && (
-                            <span className="line-moves">{row.sample_moves_san}</span>
+                            <span className="line-moves">
+                              <ChessLine line={row.sample_moves_san} iconSize={11} />
+                            </span>
                           )}
                         </td>
                         <td className="num hide-sm">{row.games_count}</td>
@@ -672,7 +676,7 @@ export function DashboardScreen({
                           className="num"
                           title={
                             row.score_ci_low !== null && row.score_ci_low !== undefined
-                              ? `IC 95%: ${row.score_ci_low}%–${row.score_ci_high}%`
+                              ? `Faixa provável: ${Math.round(row.score_ci_low)}–${Math.round(row.score_ci_high ?? 0)}%`
                               : undefined
                           }
                         >
@@ -711,9 +715,6 @@ export function DashboardScreen({
 
             <hr className="rule" />
             <h3 className="section">Erros que mais custaram pontos</h3>
-            <p className="section-note">
-              Erros de abertura agrupados por posição normalizada (FEN) e momentos de maior queda na chance de vitória.
-            </p>
             {repeatedMistakes.length === 0 && level1Errors.length === 0 && topBlunders.length === 0 ? (
               <div className="notice-inline">Nenhum erro crítico registrado neste filtro.</div>
             ) : (
@@ -723,14 +724,26 @@ export function DashboardScreen({
                       <div className="repeat" key={`rep-${item.user_color}-${item.fen_key}`}>
                         <div className="moves">
                           {item.eco || "Abertura"} · lance {item.move_number}:{" "}
-                          {item.distinct_played_sans.join(", ")}
+                          {item.distinct_played_sans.map((san, sIdx) => (
+                            <span key={`${san}-${sIdx}`}>
+                              {sIdx > 0 && ", "}
+                              <ChessMove san={san} iconSize={13} />
+                            </span>
+                          ))}
                           <small>
-                            melhor: <strong>{item.best_san}</strong>
-                            {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
-                            {item.line_prefix_san ? ` · ${item.line_prefix_san}` : ""}
+                            melhor:{" "}
+                            <strong>
+                              <ChessMove san={item.best_san} iconSize={12} />
+                            </strong>
+                            {item.refutation_san ? (
+                              <>
+                                {" "}
+                                · permite <ChessLine line={item.refutation_san} iconSize={11} />
+                              </>
+                            ) : null}
                           </small>
                         </div>
-                        <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
+                        <span className="loss">−{Math.round(item.avg_win_pct_loss)}% chance</span>
                         <span className="times">
                           {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
                         </span>
@@ -753,13 +766,22 @@ export function DashboardScreen({
                   : level1Errors.slice(0, 3).map((item) => (
                       <div className="repeat" key={`${item.user_color}-${item.fen_key}-${item.played_uci}`}>
                         <div className="moves">
-                          {item.eco || "Abertura"} · lance {item.move_number}: {item.played_san}
+                          {item.eco || "Abertura"} · lance {item.move_number}:{" "}
+                          <ChessMove san={item.played_san} iconSize={13} />
                           <small>
-                            melhor: <strong>{item.best_san}</strong>
-                            {item.refutation_san ? ` · permite ${item.refutation_san}` : ""}
+                            melhor:{" "}
+                            <strong>
+                              <ChessMove san={item.best_san} iconSize={12} />
+                            </strong>
+                            {item.refutation_san ? (
+                              <>
+                                {" "}
+                                · permite <ChessLine line={item.refutation_san} iconSize={11} />
+                              </>
+                            ) : null}
                           </small>
                         </div>
-                        <span className="loss">−{formatPctDecimal(item.avg_win_pct_loss)} Win</span>
+                        <span className="loss">−{Math.round(item.avg_win_pct_loss)}% chance</span>
                         <span className="times">
                           {item.occurrences === 1 ? "1 ocorrência" : `${item.occurrences} vezes`}
                         </span>
@@ -793,13 +815,22 @@ export function DashboardScreen({
                   return (
                     <div className="repeat" key={`${b.game_id}-${b.ply}`}>
                       <div className="moves">
-                        {formatPhasePt(b.phase)} · lance {b.move_number}: {playedSan}
+                        {formatPhasePt(b.phase)} · lance {b.move_number}:{" "}
+                        <ChessMove san={playedSan} iconSize={13} />
                         <small>
-                          vs {b.opponent} · melhor: <strong>{bestSan}</strong>
-                          {b.refutation_san ? ` · permite ${b.refutation_san}` : ""}
+                          vs {b.opponent} · melhor:{" "}
+                          <strong>
+                            <ChessMove san={bestSan} iconSize={12} />
+                          </strong>
+                          {b.refutation_san ? (
+                            <>
+                              {" "}
+                              · permite <ChessLine line={b.refutation_san} iconSize={11} />
+                            </>
+                          ) : null}
                         </small>
                       </div>
-                      <span className="loss">−{formatPctDecimal(b.win_pct_loss)} Win</span>
+                      <span className="loss">−{Math.round(b.win_pct_loss)}% chance</span>
                       <span className="times">{b.played_at.slice(0, 10)}</span>
                       <button
                         type="button"

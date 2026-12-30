@@ -134,7 +134,7 @@ export function uciToSanSafe(fen: string, uci: string | null | undefined): strin
 export const KIND_LABELS: Record<string, string> = {
   opening_line: "Linha de abertura",
   tactic: "Tática",
-  game_blunder: "Erro grave",
+  game_blunder: "Capivarada",
   endgame: "Final",
 };
 

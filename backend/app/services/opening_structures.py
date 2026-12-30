@@ -111,55 +111,52 @@ OPENING_TO_STRUCTURE: dict[tuple[str, str], str] = {
 
 OPENING_FOCUS_NOTES: dict[tuple[str, str], str] = {
     ("black", "siciliana"): (
-        "Na Siciliana de pretas, seu plano principal nasce da troca c5×d4: mais espaço central "
-        "e coluna c semiaberta em troca de vigiar d5. Contra desvios como Bowdler (2.Bc4) ou "
-        "Grand Prix (2.f4), o segredo é romper cedo no centro com ...e6/...d5."
+        "Seu plano nasce da troca c5xd4: mais espaço central e coluna c aberta, "
+        "vigiando d5. Contra 2.Bc4 ou 2.f4, rompa cedo no centro com …e6 e …d5."
     ),
     ("white", "italiana"): (
-        "Na Italiana Pianissimo, a vantagem não vem de golpes rápidos: ela nasce da harmonia "
-        "(4.c3 antes de d3, Bb3, O-O, Re1) preparando ou o passeio Nbd2–f1–g3 mirando f5 ou "
-        "a ruptura central d3–d4."
+        "A vantagem nasce da harmonia: c3 antes de d3, bispo em b3, roque e Re1, "
+        "preparando o cavalo via d2–f1–g3 até f5 ou a ruptura d4."
     ),
     ("white", "contra-francesa"): (
-        "Contra a Francesa do Avanço, sua força é o espaço de d4–e5 e o bispo preso de c8. "
-        "Sua tarefa nº 1 antes de atacar na ala do rei é neutralizar ...c5 e ...Qb6 protegendo d4 e b2 "
-        "(ex.: 6.a3 ou 6.Be2)."
+        "Sua força é o espaço de d4 e e5 e o bispo preso em c8. "
+        "Segure d4 e b2 com a3 ou Be2 antes de atacar na ala do rei."
     ),
     ("black", "caro-kann"): (
-        "O superpoder da Caro-Kann é tirar o bispo de c8 para f5 antes de jogar ...e6, evitando o "
-        "bispo mau da Francesa. Depois consolide com ...c5 e ...Nc6 mirando d4 e finais saudáveis."
+        "O segredo é tirar o bispo de c8 para f5 antes de …e6. "
+        "Depois pressione d4 com …c5 e busque finais saudáveis."
     ),
     ("white", "contra-caro-kann"): (
-        "Contra a Caro-Kann do Avanço, mantenha a vantagem de espaço com desenvolvimento sólido "
-        "(Be2, O-O, Be3/c3) e explore o tempo extra antes da ruptura preta ...c5."
+        "Mantenha o espaço com desenvolvimento sólido (Be2, roque, c3) "
+        "e aproveite o tempo antes da ruptura preta …c5."
     ),
     ("white", "contra-escandinava"): (
-        "Contra a Escandinava, seu maior trunfo é o tempo: desenvolva atacando a dama (Nc3, Bd2, "
-        "Bc4) e mantenha peças ativas no tabuleiro antes que as pretas completem ...c6/...e6/...O-O."
+        "Seu trunfo é o tempo: desenvolva atacando a dama (Nc3, Bd2, Bc4) "
+        "antes que as pretas completem o roque."
     ),
     ("black", "contra-londres"): (
-        "Contra o Sistema Londres, não fique passivo: o bispo saiu de c1 cedo e deixou b2 sem "
-        "defesa. Pressione rapidamente com ...c5, ...Nc6 e ...Qb6 (ou conteste f4 com ...Bd6)."
+        "Não fique passivo: o bispo saiu cedo e deixou b2 sem defesa. "
+        "Pressione com …c5, …Nc6 e …Qb6, ou conteste com …Bd6."
     ),
     ("white", "sistema-londres"): (
-        "O Sistema Londres troca memorização por estrutura rochosa: pirâmide d4–e3–c3, bispo em "
-        "f4–g3 e salto temático Ne5. Fique atento apenas à pressão rival com ...c5 e ...Qb6 em b2."
+        "Estrutura sólida em pirâmide (d4, e3, c3), bispo em g3 e salto em e5. "
+        "Fique atento à pressão rival sobre b2 com …c5 e …Qb6."
     ),
     ("white", "escocesa"): (
-        "A Escocesa abre o centro já no lance 3 buscando espaço rápido com e5 e peças ativas. "
-        "Evite mover a mesma peça sem motivo e garanta segurança do rei antes de entrar em tática."
+        "Abre o centro já no lance 3 buscando espaço rápido com e5 e peças ativas. "
+        "Garanta o roque antes de entrar em táticas."
     ),
     ("white", "inglesa"): (
-        "A Inglesa é uma Siciliana com um tempo a mais: use o bispo em g2 e o controle de d5 para "
-        "ditar a hora de romper com d4 ou expandir na ala da dama com b4."
+        "Uma Siciliana com um tempo a mais: use o bispo em g2 e o controle de d5 "
+        "para escolher a hora de romper com d4 ou expandir com b4."
     ),
     ("white", "ruy-lopez"): (
-        "Na Ruy Lopez, a pressão duradoura sobre e5 pede paciência estratégica: manobras clássicas "
-        "(c3, Re1, Nbd2–f1–g3) e atenção constante à ruptura central d4."
+        "Pressão duradoura sobre e5 com paciência: c3, Re1, manobra do cavalo "
+        "para g3 e atenção à ruptura central d4."
     ),
     ("white", "gambito-da-dama"): (
-        "No Gambito da Dama, desafiar d5 com c4 busca domínio central imediato e planos limpos de "
-        "longo prazo — seja pelo ataque de minoria b4–b5 na Carlsbad ou pela pressão na coluna c."
+        "Desafie d5 com c4 para ganhar espaço central e planos claros, "
+        "como o ataque de minoria b4–b5 ou pressão na coluna c."
     ),
 }
 
@@ -260,9 +257,8 @@ def get_opening_strategic_dossier(
     display_name = opening_name or norm_slug.replace("-", " ").title()
     focus_note = OPENING_FOCUS_NOTES.get(
         (norm_side, norm_slug),
-        f"Em {display_name}, seu jogo deságua na estrutura \"{raw['name']}\". "
-        "Entenda primeiro os planos e trocas abaixo — assim você sabe o que fazer mesmo quando "
-        "o oponente sai da linha teórica cedo.",
+        f"Em {display_name}, a posição cai na estrutura \"{raw['name']}\". "
+        "Entenda primeiro os planos e as trocas abaixo.",
     )
 
     good_key = "good_trades_white" if norm_side == "white" else "good_trades_black"

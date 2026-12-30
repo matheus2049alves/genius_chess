@@ -667,14 +667,14 @@ def infer_player_profile(
     ):
         if middlegame.blunders_per_game >= 1.5:
             reasons.append(
-                f"Você comete em média {middlegame.blunders_per_game:.1f} erros graves no meio-jogo por partida."
+                f"Média de {middlegame.blunders_per_game:.1f} capivaradas por partida no meio-jogo."
             )
         if middlegame.acpl is not None and middlegame.acpl >= 75.0:
             reasons.append(
-                "A precisão cai bastante quando as posições ficam taticamente complexas."
+                "A precisão cai quando a posição fica taticamente complexa."
             )
         reasons.append(
-            "Estruturas de sistema e menor caos tático ajudam a reduzir erros imediatos e subir o rating mais rápido."
+            "Estruturas simples reduzem erros imediatos e ajudam a ganhar consistência."
         )
         return PlayerProfile(
             style="system",
@@ -690,9 +690,12 @@ def infer_player_profile(
         and endgame.conversion_rate is not None
         and endgame.conversion_rate >= 0.65
     ):
-        reasons.append(f"ACPL controlado no meio-jogo ({middlegame.acpl:.1f} cp).")
+        if middlegame.accuracy_pct is not None:
+            reasons.append(f"Boa precisão no meio-jogo ({middlegame.accuracy_pct:.0f}%).")
+        else:
+            reasons.append("Meio-jogo bem controlado.")
         reasons.append(
-            f"Boa conversão em finais ganhos ({endgame.conversion_rate * 100:.1f}%, "
+            f"Boa conversão em finais ganhos ({endgame.conversion_rate * 100:.0f}%, "
             f"{endgame.converted_wins}/{endgame.winning_endgames})."
         )
         return PlayerProfile(
@@ -710,13 +713,11 @@ def infer_player_profile(
         and middlegame.missed_chances_per_game <= 0.6
     ):
         reasons.append(
-            f"Bom desempenho com damas no tabuleiro "
-            f"(ACPL {middlegame.queen_middlegame_acpl:.1f} cp em "
-            f"{middlegame.queen_middlegame_moves} lances)."
+            f"Bom jogo com damas no tabuleiro ({middlegame.queen_middlegame_moves} lances)."
         )
         reasons.append(
-            f"Baixo volume de blunders ({middlegame.blunders_per_game:.2f}/jogo) "
-            f"e chances perdidas ({middlegame.missed_chances_per_game:.2f}/jogo)."
+            f"Poucas capivaradas ({middlegame.blunders_per_game:.1f}/jogo) "
+            f"e chances perdidas ({middlegame.missed_chances_per_game:.1f}/jogo)."
         )
         return PlayerProfile(
             style="dynamic",
@@ -727,12 +728,15 @@ def infer_player_profile(
         )
 
     if middlegame.acpl is not None and middlegame.acpl <= 55.0:
-        reasons.append(f"ACPL sólido no meio-jogo ({middlegame.acpl:.1f} cp).")
+        if middlegame.accuracy_pct is not None:
+            reasons.append(f"Precisão sólida no meio-jogo ({middlegame.accuracy_pct:.0f}%).")
+        else:
+            reasons.append("Meio-jogo sólido.")
         if endgame.conversion_rate is None:
-            reasons.append("Ainda há poucos finais ganhos para medir taxa de conversão.")
+            reasons.append("Ainda há poucos finais ganhos para medir conversão.")
         else:
             reasons.append(
-                f"Taxa de conversão em finais: {endgame.conversion_rate * 100:.1f}% "
+                f"Conversão em finais: {endgame.conversion_rate * 100:.0f}% "
                 f"({endgame.converted_wins}/{endgame.winning_endgames})."
             )
         return PlayerProfile(
@@ -743,15 +747,14 @@ def infer_player_profile(
             reasons=reasons,
         )
 
-    if middlegame.acpl is not None:
-        reasons.append(f"ACPL intermediário no meio-jogo ({middlegame.acpl:.1f} cp).")
+    if middlegame.accuracy_pct is not None:
+        reasons.append(f"Precisão intermediária no meio-jogo ({middlegame.accuracy_pct:.0f}%).")
     reasons.append(
-        f"Blunders no meio-jogo: {middlegame.blunders_per_game:.2f}/jogo "
-        f"({middlegame.blunder_rate_pct:.1f}% dos lances)."
+        f"Capivaradas no meio-jogo: {middlegame.blunders_per_game:.1f}/jogo."
     )
     if endgame.conversion_rate is not None:
         reasons.append(
-            f"Conversão em finais: {endgame.conversion_rate * 100:.1f}% "
+            f"Conversão em finais: {endgame.conversion_rate * 100:.0f}% "
             f"({endgame.converted_wins}/{endgame.winning_endgames})."
         )
     return PlayerProfile(
@@ -1274,16 +1277,11 @@ async def build_weakness_report(
         )
         if gc >= 3 and priority_score > 0.0:
             if elo_delta is not None and elo_delta < 0:
-                reason = (
-                    f"{abs(elo_delta):.1f} pp abaixo do esperado pelo Elo em {gc} jogos "
-                    f"(IC 95%: {ci_low:.0f}–{ci_high:.0f}%)."
-                )
+                reason = f"Abaixo do esperado em {gc} jogos (score {score_pct:.0f}%)."
             elif early_mpg >= 0.5:
-                reason = (
-                    f"{early_mpg:.2f} erro(s) precoce(s) por jogo em {gc} partidas."
-                )
+                reason = f"Muitos erros iniciais em {gc} jogos."
             else:
-                reason = f"Score {score_pct:.1f}% em {gc} jogos (IC 95%: {ci_low:.0f}–{ci_high:.0f}%)."
+                reason = f"Score {score_pct:.0f}% em {gc} jogos."
             focus_candidates.append(
                 OpeningFocusItem(
                     eco=top_eco,

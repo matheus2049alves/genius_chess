@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { ExploreOpeningCard, OpeningDetailResponse, SideFilter } from "../../api/types";
+import { ChessLine } from "../ChessMove";
+import { pluralPt } from "../../utils/chessNotation";
 
 interface ExploreOpeningsSectionProps {
   timeClasses: string;
@@ -95,8 +97,7 @@ export function ExploreOpeningsSection({
           <h3 className="section">Explorar outras aberturas</h3>
           <p className="section-note">
             Popularidade na sua faixa de rating
-            {ratingBand ? ` [${ratingBand.replaceAll(",", "–")}]` : ""}. Adicionar cria a abertura
-            no repertório com a trilha inicial e a seção 1 já liberada.
+            {ratingBand ? ` (${ratingBand.replaceAll(",", "–")})` : ""}.
           </p>
         </div>
         <button
@@ -200,7 +201,9 @@ export function ExploreOpeningsSection({
                     {card.eco} · {card.side === "white" ? "brancas" : "pretas"}
                   </span>
                 </div>
-                <p className="ec-line">{card.line_san}</p>
+                <p className="ec-line">
+                  <ChessLine line={card.line_san} iconSize={12} />
+                </p>
                 <p className="ec-fit">{card.fit_description}</p>
 
                 <div className="ec-metrics">
@@ -252,7 +255,8 @@ export function ExploreOpeningsSection({
                     </button>
                   )}
                   <span className="freq-note" style={{ margin: 0 }}>
-                    trilha de {card.starter_sections_count} seções
+                    {card.starter_sections_count}{" "}
+                    {pluralPt(card.starter_sections_count, "capítulo", "capítulos")}
                   </span>
                 </div>
               </article>

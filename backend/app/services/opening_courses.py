@@ -68,7 +68,7 @@ from app.services.weakness_report import (
 TRAILS_CATALOG_PATH = Path(__file__).resolve().parents[1] / "data" / "opening_trails_catalog.json"
 PASS_RATIO = 0.8
 AUTO_OPENING_MIN_GAMES = 5
-CURRENT_CATALOG_VERSION = 2
+CURRENT_CATALOG_VERSION = 3
 _LEGACY_FALLBACK_TITLES = frozenset({"Fundamentos", "Linha principal completa", "Consolidação"})
 
 
@@ -535,15 +535,15 @@ def load_trails_catalog() -> dict[tuple[str, str], OpeningCourseTemplate]:
 def _compute_progress(statuses: Sequence[str]) -> tuple[int, int, int, str]:
     total = len(statuses)
     if total == 0:
-        return 0, 0, 0, "Sem seções"
+        return 0, 0, 0, "Sem capítulos"
     completed = sum(1 for st in statuses if st == "completed")
     if completed == total:
-        return completed, total, 100, "Trilha completa · 100%"
+        return completed, total, 100, "Completa · 100%"
     current_idx = next((i for i, st in enumerate(statuses) if st == "unlocked"), completed)
     pct = round(((completed + 0.0) / total) * 100)
     if pct == 0 and current_idx == 0:
         pct = round((1 / total) * 100 * 0.5)
-    return completed, total, pct, f"Seção {min(current_idx + 1, total)} de {total} · {pct}%"
+    return completed, total, pct, f"Capítulo {min(current_idx + 1, total)} de {total} · {pct}%"
 
 
 async def _insert_trail_section(
@@ -1099,23 +1099,18 @@ async def build_openings_hub(
             if curr_sec is None and secs:
                 curr_sec = secs[-1]
             if st and st.games_count > 0:
-                delta_txt = ""
-                if st.elo_score_delta is not None and st.elo_score_delta < -1.0:
-                    delta_txt = f" ({abs(st.elo_score_delta):.1f} pp abaixo do esperado pelo Elo)"
-                why_focus = (
-                    f"{st.games_count} partidas analisadas com score de {st.score_pct:.1f}%{delta_txt}. "
-                    "Frequência alta com margem de ganho é onde estudar rende mais ponto."
-                )
+                part_lbl = "partida" if st.games_count == 1 else "partidas"
+                why_focus = f"{st.games_count} {part_lbl} · score de {st.score_pct:.0f}%."
             else:
-                why_focus = "Comece pela seção 1 da trilha para transformar esta abertura em reflexo."
+                why_focus = "Comece pelo capítulo 1 para fixar esta abertura."
             if curr_sec is not None:
                 c_order = int(curr_sec["order_index"]) + 1
                 c_title = str(curr_sec["title"])
                 c_obj = str(curr_sec["objective"])
                 next_step = (
-                    f"Seção {c_order} · {c_title}: {c_obj} No fim, o teste da seção."
+                    f"Capítulo {c_order} · {c_title}: {c_obj}"
                     if str(curr_sec["status"]) != "completed"
-                    else "Trilha completa! As seções seguem voltando na aba Treino."
+                    else "Capítulos concluídos. As revisões aparecem em Treino."
                 )
                 c_sec_id: int | None = int(curr_sec["id"])
             else:
@@ -2521,8 +2516,7 @@ async def check_section_move(
         cp_loss=cp_loss,
         win_pct_loss=wp_loss,
         feedback=(
-            f"{played_san} não é o lance da linha (e o ponto de primeira já era). "
-            "Observe a posição e tente de novo."
+            f"{played_san} não é o lance da linha. Observe a posição e tente de novo."
         ),
     )
 

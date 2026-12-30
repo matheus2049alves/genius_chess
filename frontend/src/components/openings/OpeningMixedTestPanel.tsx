@@ -3,6 +3,8 @@ import type { Key } from "chessground/types";
 import { api } from "../../api/client";
 import type { MixedBranchPrompt } from "../../api/types";
 import { ChessBoard, type BoardArrow } from "../ChessBoard";
+import { ChessLine, RichChessText } from "../ChessMove";
+import { PromotionBar } from "../PromotionBar";
 import { getLegalDests, getTurnColor, isPromotionMove, splitUci } from "../../utils/chessHelpers";
 
 interface OpeningMixedTestPanelProps {
@@ -306,19 +308,10 @@ export function OpeningMixedTestPanel({
               onMove={(orig, dest) => handleBoardMove(orig, dest)}
             />
             {pendingPromo && (
-              <div className="promo-bar">
-                <span>Promover para:</span>
-                {(["q", "r", "b", "n"] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => handleBoardMove(pendingPromo.orig, pendingPromo.dest, p)}
-                  >
-                    {p.toUpperCase()}
-                  </button>
-                ))}
-              </div>
+              <PromotionBar
+                onSelect={(p) => handleBoardMove(pendingPromo.orig, pendingPromo.dest, p)}
+                onCancel={() => setPendingPromo(null)}
+              />
             )}
           </div>
 
@@ -338,22 +331,26 @@ export function OpeningMixedTestPanel({
 
             {activePrompt.line_prefix_san && (
               <p className="sd-line" style={{ marginTop: 14 }}>
-                {activePrompt.line_prefix_san}
+                <ChessLine line={activePrompt.line_prefix_san} iconSize={12} />
               </p>
             )}
 
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                {feedback.title}
+                <RichChessText text={feedback.title} iconSize={14} />
               </p>
-              <p>{feedback.body}</p>
+              <p>
+                <RichChessText text={feedback.body} iconSize={13} />
+              </p>
             </div>
 
             {revealed && (
               <div className="mixed-reveal">
                 <span className="mc-tag">Variante revelada</span>
                 <strong>{activePrompt.section_title}</strong>
-                <p>Sequência: {activePrompt.expected_moves_san.join(" · ")}</p>
+                <p>
+                  Sequência: <ChessLine line={activePrompt.expected_moves_san.join(" ")} iconSize={12} />
+                </p>
               </div>
             )}
 

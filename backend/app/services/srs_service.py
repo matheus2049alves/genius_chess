@@ -1016,8 +1016,7 @@ async def _resolve_review_item(
         op_name = str(c_row["opening_name"]) if c_row["opening_name"] else None
         eco_lbl = f" ({eco_str})" if eco_str else ""
         context = (
-            f"Golpe{eco_lbl}: oponente jogou {c_row['opp_blunder_san']}? — puna a linha! "
-            f"{c_row['short_explanation']}"
+            f"Golpe{eco_lbl}: oponente jogou {c_row['opp_blunder_san']}? — encontre a punição!"
         )
         return ReviewDrillItem(
             id=item_id,
@@ -1042,6 +1041,7 @@ async def _resolve_review_item(
             win_pct_loss=float(c_row["win_pct_gain"]) if c_row["win_pct_gain"] is not None else None,
             line_moves_uci=full_uci,
             line_moves_san=full_san,
+            explanation_why_best=str(c_row["short_explanation"]) if c_row["short_explanation"] else None,
         )
 
     if ref_id.startswith("trail_sec:"):
@@ -1793,8 +1793,8 @@ async def check_drill_move(
                 cp_loss=loss_cp,
                 win_pct_loss=wp_loss,
                 feedback=(
-                    f"Boa alternativa! {submitted_san} mantém a posição "
-                    f"(−{loss_cp} cp). O plano principal aqui é {resolved.best_san}."
+                    f"Boa alternativa! {submitted_san} mantém a posição. "
+                    f"O plano principal aqui é {resolved.best_san}."
                 ),
             )
         return MoveCheckResult(
@@ -1808,8 +1808,8 @@ async def check_drill_move(
             cp_loss=loss_cp,
             win_pct_loss=wp_loss,
             feedback=(
-                f"{submitted_san} perde precisão (−{wp_loss:.1f}% Win / −{loss_cp} cp). "
-                "Tente encontrar um lance mais forte."
+                f"{submitted_san} perde precisão (−{wp_loss:.0f}% de chance). "
+                "Tente outro lance."
             ),
         )
 
@@ -1886,22 +1886,21 @@ async def answer_review_item(
         await db.commit()
 
     submitted_san = _uci_to_san(resolved.fen_before, submitted)
+    interval_label = "1 dia" if new_interval == 1 else f"{new_interval} dias"
     if accepted_alt:
         feedback = (
             f"Boa alternativa! {submitted_san} mantém a posição; o plano principal é "
-            f"{resolved.best_san}. Próxima revisão em {new_interval} dia(s)."
+            f"{resolved.best_san}. Volta em {interval_label}."
         )
     elif correct:
         feedback = (
-            f"Correto! {resolved.best_san} era o melhor lance"
-            + (f" (evita perda de {resolved.cp_loss} cp)." if resolved.cp_loss else ".")
-            + f" Próxima revisão em {new_interval} dia(s)."
+            f"Correto! {resolved.best_san} era o melhor lance. "
+            f"Volta em {interval_label}."
         )
     else:
         feedback = (
-            f"Não foi {submitted_san}. O melhor lance era {resolved.best_san}"
-            + (f" (a jogada da partida perdeu {resolved.cp_loss} cp)." if resolved.cp_loss else ".")
-            + " Item reiniciado para revisão em breve."
+            f"Não foi {submitted_san}. O melhor lance era {resolved.best_san}. "
+            "Volta em breve para revisão."
         )
 
     return ReviewAnswerResult(

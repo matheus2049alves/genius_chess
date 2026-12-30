@@ -1,4 +1,6 @@
 import type { TrailSectionSummary } from "../../api/types";
+import { ChessLine, RichChessText } from "../ChessMove";
+import { pluralPt } from "../../utils/chessNotation";
 
 interface OpeningTrailBarProps {
   trail: TrailSectionSummary[];
@@ -73,21 +75,21 @@ export function OpeningTrailBar({
 
   const kicker =
     selected.status === "completed"
-      ? `Capítulo ${selected.order_index + 1} · ${layerLabel} · ${masteryLabel}${
+      ? `Capítulo ${selected.order_index + 1}${
           selected.best_score !== null
             ? ` · melhor teste ${selected.best_score}/${selected.total_user_moves}`
             : ""
         }`
-      : `Capítulo ${selected.order_index + 1} · ${layerLabel} · teste com ${selected.total_user_moves} lance(s), passa com ${selected.pass_threshold}`;
+      : `Capítulo ${selected.order_index + 1} · teste com ${selected.total_user_moves} ${pluralPt(
+          selected.total_user_moves,
+          "lance",
+          "lances",
+        )} (passa com ${selected.pass_threshold})`;
 
   return (
     <div className="trail-wrap">
       <div className="trail-head">
-        <h3>Capítulos e variantes da abertura</h3>
-        <p>
-          Consulta livre: clique em <strong>qualquer</strong> variante para estudar ou testar na
-          hora. O selo <em>recomendado</em> apenas indica o melhor próximo passo.
-        </p>
+        <h3>Capítulos e variantes</h3>
       </div>
 
       <ol
@@ -129,13 +131,27 @@ export function OpeningTrailBar({
             )}
           </div>
           <p className="sd-kicker">{kicker}</p>
-          <h4>{selected.title}</h4>
-          <p className="sd-line">{selected.line_san}</p>
-          <p className="sd-obj">{selected.objective}</p>
+          <h4>
+            <RichChessText text={selected.title} iconSize={16} />
+          </h4>
+          <p className="sd-line">
+            <ChessLine line={selected.line_san} iconSize={12} />
+          </p>
+          <p className="sd-obj">
+            <RichChessText text={selected.objective} iconSize={13} />
+          </p>
           {selected.needs_relearn && selected.repeated_missed_san.length > 0 && (
             <p className="relearn-banner">
-              Atenção: você errou <strong>{selected.repeated_missed_san.join(", ")}</strong> duas
-              vezes seguidas. Revise a linha em <em>Aprender</em> antes de refazer o teste.
+              Atenção: você errou{" "}
+              <strong>
+                {selected.repeated_missed_san.map((mv, i) => (
+                  <span key={`${mv}-${i}`}>
+                    {i > 0 && ", "}
+                    <ChessLine line={mv} iconSize={12} />
+                  </span>
+                ))}
+              </strong>{" "}
+              duas vezes seguidas. Revise em <em>Aprender</em> antes de refazer o teste.
             </p>
           )}
         </div>
@@ -160,13 +176,8 @@ export function OpeningTrailBar({
       </div>
 
       <p className="srs-note">
-        <span className="srs-chip">Revisão espaçada</span>
-        <span>
-          Seção aprovada volta no <strong>Treino</strong> em 3 dias; reprovada, amanhã. Errando o
-          mesmo lance 2× seguidas, o Genius te traz de volta para revisar a linha.
-        </span>
         <button type="button" className="link-btn" onClick={onGoToDrills}>
-          Ver a fila do Treino
+          Ver revisões no Treino →
         </button>
       </p>
     </div>

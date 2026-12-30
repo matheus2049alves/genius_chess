@@ -8,10 +8,12 @@ import type {
   ReviewKind,
 } from "./api/types";
 import { BrandLogo } from "./components/BrandLogo";
+import { useNotationMode } from "./components/NotationContext";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DrillsScreen } from "./screens/DrillsScreen";
 import { GamesScreen } from "./screens/GamesScreen";
 import { OpeningsScreen } from "./screens/OpeningsScreen";
+import { pluralPt } from "./utils/chessNotation";
 
 type ScreenName = "dashboard" | "games" | "openings" | "drills";
 export type GlobalTimeClass = "rapid" | "blitz" | "rapid,blitz";
@@ -28,6 +30,7 @@ const SCREEN_LABELS: Record<ScreenName, string> = {
 };
 
 export function App() {
+  const { mode: notationMode, setMode: setNotationMode } = useNotationMode();
   const [screen, setScreen] = useState<ScreenName>("dashboard");
   const [drillKindJump, setDrillKindJump] = useState<ReviewKind | "all">("all");
   const [focusedDrill, setFocusedDrill] = useState<ReviewDrillItem | null>(null);
@@ -102,7 +105,9 @@ export function App() {
     try {
       const res = await api.syncGames({ username: USERNAME, months_limit: 12 });
       setSideMsg(
-        res.inserted > 0 ? `${res.inserted} nova(s) sincronizada(s).` : "Tudo atualizado.",
+        res.inserted > 0
+          ? `${res.inserted} ${pluralPt(res.inserted, "nova partida sincronizada", "novas partidas sincronizadas")}.`
+          : "Tudo atualizado.",
       );
       await refreshGlobal();
       setDataRefreshTick((t) => t + 1);
@@ -219,6 +224,35 @@ export function App() {
           </div>
         </div>
 
+        <div className="side-rhythm" role="group" aria-label="Estilo de notação">
+          <span className="pages-label" style={{ marginTop: 12 }}>
+            Notação
+          </span>
+          <div className="side-seg">
+            <button
+              type="button"
+              aria-pressed={notationMode === "figurine"}
+              onClick={() => setNotationMode("figurine")}
+            >
+              Ícones
+            </button>
+            <button
+              type="button"
+              aria-pressed={notationMode === "pt"}
+              onClick={() => setNotationMode("pt")}
+            >
+              PT
+            </button>
+            <button
+              type="button"
+              aria-pressed={notationMode === "en"}
+              onClick={() => setNotationMode("en")}
+            >
+              EN
+            </button>
+          </div>
+        </div>
+
         <p className="pages-label">Estudo</p>
         <nav aria-label="Navegação principal">
           <button
@@ -302,7 +336,7 @@ export function App() {
                   ? "Analisando partidas…"
                   : health?.stockfish_available
                     ? "Pronto"
-                    : "Engine indisponível"}
+                    : "Stockfish offline"}
             </span>
           </div>
         </div>

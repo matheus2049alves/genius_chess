@@ -4,16 +4,18 @@ import type { Key } from "chessground/types";
 import { api } from "../api/client";
 import type { OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind } from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
+import { ChessMove, RichChessText } from "../components/ChessMove";
+import { PromotionBar } from "../components/PromotionBar";
 import {
   KIND_LABELS,
   formatIntervalPt,
-  formatPctDecimal,
   getLegalDests,
   getTurnColor,
   isPromotionMove,
   predictSm2IntervalDays,
   splitUci,
 } from "../utils/chessHelpers";
+import { getPieceNameAtSquarePt, pluralPt } from "../utils/chessNotation";
 
 interface DrillsScreenProps {
   initialKind?: ReviewKind | "all";
@@ -31,7 +33,7 @@ const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
   { value: "all", label: "Todos" },
   { value: "opening_line", label: "Abertura" },
   { value: "tactic", label: "Tática" },
-  { value: "game_blunder", label: "Erro grave" },
+  { value: "game_blunder", label: "Capivarada" },
   { value: "endgame", label: "Final" },
 ];
 
@@ -68,7 +70,7 @@ export function DrillsScreen({
   const [feedback, setFeedback] = useState<{ title: string; tone: "" | "ok" | "no"; body: string }>({
     title: "Sua vez.",
     tone: "",
-    body: "Encontre o melhor lance — arraste a peça ou clique na origem e no destino.",
+    body: "Encontre o melhor lance no tabuleiro.",
   });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +116,7 @@ export function DrillsScreen({
     setFeedback({
       title: "Sua vez.",
       tone: "",
-      body: "Encontre o melhor lance — arraste a peça ou clique na origem e no destino.",
+      body: "Encontre o melhor lance no tabuleiro.",
     });
   }, []);
 
@@ -294,7 +296,7 @@ export function DrillsScreen({
         title: `Isso. ${currentDrill.best_san}.`,
         tone: "ok",
         body: currentDrill.win_pct_loss
-          ? `Evita perda de ${formatPctDecimal(currentDrill.win_pct_loss)} de chance de vitória.${refTxt}`
+          ? `Evita queda de ${Math.round(currentDrill.win_pct_loss)}% na chance de vitória.${refTxt}`
           : `Lance exato.${refTxt}`,
       });
       return;
@@ -365,12 +367,16 @@ export function DrillsScreen({
   const handleHint = useCallback(() => {
     if (!currentDrill || answered || sessionFinished) return;
     setHintShown(true);
+    const pieceName = getPieceNameAtSquarePt(activeFen, activeTargetUci.slice(0, 2));
     setFeedback({
       title: "Dica:",
       tone: "",
-      body: `Mova a peça destacada em dourado (${activeTargetUci.slice(0, 2)}).`,
+      body:
+        pieceName === "peça"
+          ? "Mova a peça destacada em dourado."
+          : `Mova o ${pieceName} destacado em dourado.`,
     });
-  }, [currentDrill, answered, sessionFinished, activeTargetUci]);
+  }, [currentDrill, answered, sessionFinished, activeFen, activeTargetUci]);
 
   const handleGrade = useCallback(
     async (quality: number) => {
@@ -463,10 +469,14 @@ export function DrillsScreen({
                 ? "0"
                 : `${Math.min(completedCount + 1, drills.length)} de ${drills.length}`}
             </strong>{" "}
-            · {activeDueCount} revisão(ões) ativa(s) · {backlogNewCount} inéditos no banco
+            hoje
+            {activeDueCount > 0 &&
+              ` · ${activeDueCount} ${pluralPt(activeDueCount, "revisão", "revisões")}`}
+            {backlogNewCount < 0 && ""}
             {recentIngameCredits > 0 && (
               <span className="credit-pill">
-                ✓ {recentIngameCredits} aplicada(s) em partidas reais
+                ✓ {recentIngameCredits}{" "}
+                {pluralPt(recentIngameCredits, "aplicada em partida", "aplicadas em partidas")}
               </span>
             )}
           </span>
@@ -511,7 +521,7 @@ export function DrillsScreen({
                     className={`drill-prefix-mv${previewPrefixIdx === tok.idx ? " active" : ""}`}
                     onClick={() => setPreviewPrefixIdx(tok.idx)}
                   >
-                    {tok.label}
+                    <ChessMove san={tok.label} iconSize={12} />
                   </button>
                 ))}
                 {previewPrefixIdx !== null && (
@@ -537,20 +547,10 @@ export function DrillsScreen({
               onMove={handleBoardMove}
             />
             {pendingPromo && (
-              <div className="promo-bar">
-                <span>Promover para:</span>
-                {(["q", "r", "b", "n"] as const).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    className="btn ghost"
-                    style={{ minHeight: 30, padding: "2px 10px" }}
-                    onClick={() => evaluatePlayedUci(`${pendingPromo.orig}${pendingPromo.dest}${p}`)}
-                  >
-                    {p.toUpperCase()}
-                  </button>
-                ))}
-              </div>
+              <PromotionBar
+                onSelect={(p) => evaluatePlayedUci(`${pendingPromo.orig}${pendingPromo.dest}${p}`)}
+                onCancel={() => setPendingPromo(null)}
+              />
             )}
             <p className="board-cap">
               <span>{currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}</span>
@@ -576,13 +576,17 @@ export function DrillsScreen({
                   ? "Execute a linha salva"
                   : "Encontre o melhor lance"}
             </h3>
-            <p className="drill-context">{currentDrill.context_text}</p>
+            <p className="drill-context">
+              <RichChessText text={currentDrill.context_text} iconSize={13} />
+            </p>
 
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                {checkingAlt ? "Avaliando alternativa…" : feedback.title}
+                {checkingAlt ? "Avaliando alternativa…" : <RichChessText text={feedback.title} iconSize={14} />}
               </p>
-              <p>{feedback.body}</p>
+              <p>
+                <RichChessText text={feedback.body} iconSize={13} />
+              </p>
             </div>
 
             {answered &&
@@ -598,12 +602,14 @@ export function DrillsScreen({
                   </div>
                   {currentDrill.explanation_why_failed && (
                     <p>
-                      <strong>Erro:</strong> {currentDrill.explanation_why_failed}
+                      <strong>Erro:</strong>{" "}
+                      <RichChessText text={currentDrill.explanation_why_failed} iconSize={13} />
                     </p>
                   )}
                   {currentDrill.explanation_why_best && (
                     <p>
-                      <strong>Melhor:</strong> {currentDrill.explanation_why_best}
+                      <strong>Melhor:</strong>{" "}
+                      <RichChessText text={currentDrill.explanation_why_best} iconSize={13} />
                     </p>
                   )}
                   {(currentDrill.explanation_themes?.length ?? 0) > 0 && (
@@ -733,14 +739,13 @@ export function DrillsScreen({
       <section aria-label="Revisões vindas das aberturas">
         <h3 className="section">Vindo das aberturas</h3>
         <p className="section-note">
-          Cada teste da trilha de Aberturas agenda a seção aqui: aprovada volta em 3 dias,
-          reprovada volta amanhã — junto com os lances que escaparam.
+          Capítulos testados em Aberturas entram automaticamente na sua revisão.
         </p>
 
         {openingTrailReviews.length === 0 ? (
           <p className="muted-inline" style={{ marginTop: 14 }}>
-            Nenhuma seção testada ainda. Complete um teste em <strong>Aberturas</strong> para
-            acompanhar sua revisão espaçada aqui.
+            Nenhum capítulo testado ainda. Complete um teste em <strong>Aberturas</strong> para
+            acompanhar suas revisões aqui.
           </p>
         ) : (
           <ul className="queue-list">
@@ -749,22 +754,29 @@ export function DrillsScreen({
                 item.last_score !== null && item.last_total !== null
                   ? `${item.last_passed ? "aprovado" : "reprovado"} ${item.last_score}/${item.last_total}`
                   : `intervalo ${item.interval_days}d`;
-              const missedTxt =
-                item.missed_moves_san.length > 0
-                  ? ` · errou ${item.missed_moves_san.join(", ")}`
-                  : "";
               return (
                 <li key={item.review_item_id} className={item.due_label === "hoje" ? "current" : ""}>
                   <span className="st">{item.due_label}</span>
                   <span>
-                    {item.opening_name} — Seção {item.section_order} · {item.section_title}
+                    {item.opening_name} — Capítulo {item.section_order} · {item.section_title}
                     {item.needs_relearn && (
                       <span className="relearn-tag">revisar linha</span>
                     )}
                   </span>
                   <span className="kind">
                     {statusTxt}
-                    {missedTxt}
+                    {item.missed_moves_san.length > 0 && (
+                      <>
+                        {" "}
+                        · errou{" "}
+                        {item.missed_moves_san.map((mv, i) => (
+                          <span key={`${mv}-${i}`}>
+                            {i > 0 && ", "}
+                            <ChessMove san={mv} iconSize={12} />
+                          </span>
+                        ))}
+                      </>
+                    )}
                   </span>
                   {onFocusTrailSection && (
                     <button

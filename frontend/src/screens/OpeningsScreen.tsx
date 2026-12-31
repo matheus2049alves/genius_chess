@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type {
   OpeningDetailResponse,
@@ -41,7 +41,42 @@ const RHYTHM_LABELS: Record<GlobalTimeClass, string> = {
   "rapid,blitz": "Rapid + Blitz",
 };
 
-export function OpeningsScreen({
+interface OpeningSelection {
+  openingId: number | null;
+  sectionId: number | null;
+  subtab: SubTabKey;
+}
+
+export function OpeningsScreen(props: OpeningsScreenProps) {
+  const [selection, setSelection] = useState<OpeningSelection>({
+    openingId: null, sectionId: null, subtab: "aprender",
+  });
+  const [side, setSide] = useState<SideFilter>("both");
+  const [period, setPeriod] = useState<Period>("all");
+  return (
+    <OpeningsForRhythm
+      key={props.timeClasses}
+      {...props}
+      selection={selection}
+      setSelection={setSelection}
+      side={side}
+      setSide={setSide}
+      period={period}
+      setPeriod={setPeriod}
+    />
+  );
+}
+
+interface OpeningsForRhythmProps extends OpeningsScreenProps {
+  selection: OpeningSelection;
+  setSelection: React.Dispatch<React.SetStateAction<OpeningSelection>>;
+  side: SideFilter;
+  setSide: (side: SideFilter) => void;
+  period: Period;
+  setPeriod: (period: Period) => void;
+}
+
+function OpeningsForRhythm({
   timeClasses,
   refreshTick,
   onGoToDrills,
@@ -49,15 +84,32 @@ export function OpeningsScreen({
   onFocusRepertoireLine: _onFocusRepertoireLine,
   onFocusCrushingLine,
   onOpenGame,
-}: OpeningsScreenProps) {
-  const [side, setSide] = useState<SideFilter>("both");
-  const [period, setPeriod] = useState<Period>("all");
+  selection,
+  setSelection,
+  side,
+  setSide,
+  period,
+  setPeriod,
+}: OpeningsForRhythmProps) {
+  const { openingId: selectedOpeningId, sectionId: selectedSectionId, subtab } = selection;
+  const initialSelection = useRef(selection);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const setSelectedOpeningId = useCallback((openingId: number | null) => {
+    if (mounted.current) setSelection((previous) => ({ ...previous, openingId }));
+  }, [setSelection]);
+  const setSelectedSectionId = useCallback((sectionId: number | null) => {
+    if (mounted.current) setSelection((previous) => ({ ...previous, sectionId }));
+  }, [setSelection]);
+  const setSubtab = useCallback((tab: SubTabKey) => {
+    if (mounted.current) setSelection((previous) => ({ ...previous, subtab: tab }));
+  }, [setSelection]);
   const [hub, setHub] = useState<OpeningsHubResponse | null>(null);
-  const [selectedOpeningId, setSelectedOpeningId] = useState<number | null>(null);
   const [detail, setDetail] = useState<OpeningDetailResponse | null>(null);
-  const [selectedSectionId, setSelectedSectionId] = useState<number | null>(null);
   const [learnSection, setLearnSection] = useState<SectionLearnResponse | null>(null);
-  const [subtab, setSubtab] = useState<SubTabKey>("aprender");
   const [testMode, setTestMode] = useState(false);
   const [mixedTestMode, setMixedTestMode] = useState(false);
   const [loadingHub, setLoadingHub] = useState(true);
@@ -71,16 +123,20 @@ export function OpeningsScreen({
   const [generatingGolpes, setGeneratingGolpes] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const hubRequest = useRef(0);
+  const detailRequest = useRef(0);
+  const sectionRequest = useRef(0);
   const loadHub = useCallback(async () => {
+    const request = ++hubRequest.current;
     setLoadingHub(true);
     setError(null);
     try {
       const data = await api.getOpeningsHub({ period, side, timeClasses });
-      setHub(data);
+      if (request === hubRequest.current) setHub(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar aberturas.");
+      if (request === hubRequest.current) setError(err instanceof Error ? err.message : "Erro ao carregar aberturas.");
     } finally {
-      setLoadingHub(false);
+      if (request === hubRequest.current) setLoadingHub(false);
     }
   }, [period, side, timeClasses]);
 
@@ -92,6 +148,7 @@ export function OpeningsScreen({
 
   const loadSection = useCallback(
     async (openingId: number, sectionId: number, useExplorer = false) => {
+      const request = ++sectionRequest.current;
       if (useExplorer) setRefreshingExplorer(true);
       else setLoadingSection(true);
       setError(null);
@@ -100,29 +157,34 @@ export function OpeningsScreen({
           useExplorer,
           timeClasses,
         });
-        setLearnSection(secData);
+        if (request === sectionRequest.current) setLearnSection(secData);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erro ao carregar seção.");
+        if (request === sectionRequest.current) setError(err instanceof Error ? err.message : "Erro ao carregar seção.");
       } finally {
-        setLoadingSection(false);
-        setRefreshingExplorer(false);
+        if (request === sectionRequest.current) {
+          setLoadingSection(false);
+          setRefreshingExplorer(false);
+        }
       }
     },
     [timeClasses],
   );
 
   const openOpening = useCallback(
-    async (openingId: number, preferredSectionId?: number | null) => {
+    async (openingId: number, preferredSectionId?: number | null, preferredTab?: SubTabKey) => {
+      const request = ++detailRequest.current;
+      sectionRequest.current++;
       setSelectedOpeningId(openingId);
-      setSubtab(preferredSectionId ? "aprender" : "ideias");
+      setSubtab(preferredTab ?? (preferredSectionId ? "aprender" : "ideias"));
       setTestMode(false);
       setMixedTestMode(false);
       setLoadingDetail(true);
       setError(null);
       try {
         const det = await api.getOpeningDetail(openingId, { period, timeClasses });
+        if (!mounted.current || request !== detailRequest.current) return;
         setDetail(det);
-        if (!preferredSectionId && det.completed_sections > 0) {
+        if (!preferredTab && !preferredSectionId && det.completed_sections > 0) {
           setSubtab("aprender");
         }
         const fallbackSec =
@@ -140,15 +202,24 @@ export function OpeningsScreen({
           setSelectedSectionId(null);
           setLearnSection(null);
         }
-        window.scrollTo({ top: 0 });
+        if (mounted.current && request === detailRequest.current && !preferredTab) {
+          window.scrollTo({ top: 0 });
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erro ao abrir abertura.");
+        if (request === detailRequest.current) setError(err instanceof Error ? err.message : "Erro ao abrir abertura.");
       } finally {
-        setLoadingDetail(false);
+        if (request === detailRequest.current) setLoadingDetail(false);
       }
     },
-    [period, timeClasses, loadSection],
+    [period, timeClasses, loadSection, setSelectedOpeningId, setSelectedSectionId, setSubtab],
   );
+
+  useEffect(() => {
+    const { openingId, sectionId, subtab: previousTab } = initialSelection.current;
+    if (openingId !== null) void openOpening(openingId, sectionId, previousTab);
+    // Restore the selection only when the rhythm-specific view mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSelectSection = (sec: TrailSectionSummary) => {
     setSelectedSectionId(sec.id);
@@ -335,7 +406,10 @@ export function OpeningsScreen({
           type="button"
           className="back-btn"
           onClick={() => {
+            detailRequest.current++;
+            sectionRequest.current++;
             setSelectedOpeningId(null);
+            setSelectedSectionId(null);
             setDetail(null);
             setLearnSection(null);
             setTestMode(false);
@@ -348,7 +422,17 @@ export function OpeningsScreen({
         {error && <div className="alert-inline">{error}</div>}
 
         {loadingDetail || !detail ? (
-          <div className="notice-inline">Carregando trilha da abertura…</div>
+          loadingDetail || !error ? (
+            <div className="notice-inline">Carregando trilha da abertura…</div>
+          ) : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void openOpening(selectedOpeningId, selectedSectionId, subtab)}
+            >
+              Tentar novamente
+            </button>
+          )
         ) : (
           <>
             <div className="opening-head">

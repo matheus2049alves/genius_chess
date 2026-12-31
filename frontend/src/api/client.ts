@@ -124,14 +124,14 @@ export const api = {
       method: "POST",
     }),
 
-  getWeaknesses: (params: { period: Period; side: SideFilter; timeClasses: string }) => {
+  getWeaknesses: (params: { period: Period; side: SideFilter; timeClasses: string; signal?: AbortSignal }) => {
     const qs = new URLSearchParams({
       period: params.period,
       side: params.side,
       time_classes: params.timeClasses,
       top_blunders: "10",
     });
-    return requestJson<WeaknessReport>(`/api/analytics/weaknesses?${qs.toString()}`);
+    return requestJson<WeaknessReport>(`/api/analytics/weaknesses?${qs.toString()}`, { signal: params.signal });
   },
 
   getRecommendations: (params: {
@@ -139,6 +139,7 @@ export const api = {
     side: SideFilter;
     timeClasses: string;
     useExplorer?: boolean;
+    signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({
       period: params.period,
@@ -149,6 +150,7 @@ export const api = {
     if (params.useExplorer) qs.set("use_explorer", "true");
     return requestJson<OpeningRecommendationsReport>(
       `/api/openings/recommendations?${qs.toString()}`,
+      { signal: params.signal },
     );
   },
 
@@ -410,6 +412,7 @@ export const api = {
     kind?: ReviewKind | "all";
     time_class?: string;
     include_extra?: boolean;
+    signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({ daily_goal: String(params.daily_goal ?? 15) });
     if (params.kind && params.kind !== "all") qs.set("kind", params.kind);
@@ -417,11 +420,12 @@ export const api = {
       qs.set("time_class", params.time_class);
     }
     if (params.include_extra) qs.set("include_extra", "true");
-    return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`);
+    return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`, { signal: params.signal });
   },
 
-  focusDrill: (payload: FocusDrillRequest) =>
+  focusDrill: (payload: FocusDrillRequest, signal?: AbortSignal) =>
     requestJson<ReviewDrillItem>("/api/reviews/focus", {
+      signal,
       method: "POST",
       body: JSON.stringify(payload),
     }),

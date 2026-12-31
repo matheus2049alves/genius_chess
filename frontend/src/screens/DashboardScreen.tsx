@@ -115,10 +115,21 @@ export function DashboardScreen({
 }: DashboardScreenProps) {
   const [side, setSide] = useState<SideFilter>("both");
   const [period, setPeriod] = useState<Period>("all");
-  const [report, setReport] = useState<WeaknessReport | null>(null);
-  const [recs, setRecs] = useState<OpeningRecommendationsReport | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const scope = `${timeClasses}/${side}/${period}/${refreshTick}`;
+  const [reportResult, setReportResult] = useState<{
+    scope: string;
+    data?: WeaknessReport;
+    error?: string;
+  } | null>(null);
+  const [recommendations, setRecommendations] = useState<{
+    scope: string;
+    data?: OpeningRecommendationsReport;
+    error?: string;
+  } | null>(null);
+  const report = reportResult?.scope === scope ? reportResult.data ?? null : null;
+  const error = reportResult?.scope === scope ? reportResult.error : undefined;
+  const loading = reportResult?.scope !== scope;
+  const recs = recommendations?.scope === scope ? recommendations.data : undefined;
   const [sortKey, setSortKey] = useState<SortKey>("games");
   const [goal, setGoal] = useState<number>(() => {
     const saved = Number(localStorage.getItem(GOAL_STORAGE_KEY));
@@ -127,27 +138,33 @@ export function DashboardScreen({
   const [editingGoal, setEditingGoal] = useState(false);
   const [goalDraft, setGoalDraft] = useState(String(goal));
 
-  const loadData = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const [wData, rData] = await Promise.all([
-        api.getWeaknesses({ period, side, timeClasses }),
-        api.getRecommendations({ period, side, timeClasses }),
-      ]);
-      setReport(wData);
-      setRecs(rData);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar diagnóstico.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const filters = { period, side, timeClasses, signal };
+    const loadData = async () => {
+      let data: WeaknessReport;
+      try {
+        data = await api.getWeaknesses(filters);
+        if (signal.aborted) return;
+        setReportResult({ scope, data });
+      } catch (err) {
+        if (!signal.aborted) {
+          setReportResult({ scope, error: err instanceof Error ? err.message : "Erro ao carregar diagnóstico." });
+        }
+        return;
+      }
+      if (!data.games_analyzed || data.repeated_opening_mistakes?.length) return;
+      try {
+        const suggestions = await api.getRecommendations(filters);
+        if (!signal.aborted) setRecommendations({ scope, data: suggestions });
+      } catch {
+        if (!signal.aborted) setRecommendations({ scope, error: "Sugestões de abertura indisponíveis." });
+      }
+    };
     void loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeClasses, side, period, refreshTick]);
+    return () => controller.abort();
+  }, [scope, period, side, timeClasses]);
 
   const handleSaveGoal = () => {
     const parsed = Number(goalDraft);
@@ -222,11 +239,11 @@ export function DashboardScreen({
 
   const summaryLede = report
     ? report.games_analyzed === 0
-      ? "Sincronize e analise partidas para gerar seu diagnóstico."
+      ? "Nenhuma partida analisada neste filtro."
       : `${report.games_analyzed} ${pluralPt(report.games_analyzed, "partida", "partidas")} em ${getRhythmLabel(timeClasses)} · precisão média ${
           report.overall_accuracy_pct !== null ? formatPctDecimal(report.overall_accuracy_pct) : "n/d"
         }.`
-    : "Carregando diagnóstico…";
+    : error ? "Diagnóstico indisponível." : "Carregando diagnóstico…";
 
   return (
     <section aria-label="Diagnóstico de fraquezas">
@@ -341,29 +358,24 @@ export function DashboardScreen({
         </div>
       </div>
 
-      {focusHeadline && (
-        <div className="focus-banner">
-          <div>
-            <span className="focus-eyebrow">Foco de hoje</span>
-            <p>{focusHeadline}</p>
-          </div>
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              onGoToDrills(
-                verdicts?.worst === "endgame"
-                  ? "endgame"
-                  : verdicts?.worst === "opening"
-                    ? "opening_line"
-                    : "tactic",
-              )
-            }
-          >
-            Iniciar treino de hoje
-          </button>
+      <div className="focus-banner">
+        <div>
+          <span className="focus-eyebrow">Foco de hoje</span>
+          <p>{focusHeadline ?? "Abra o treino do ritmo selecionado."}</p>
         </div>
-      )}
+        <button
+          type="button"
+          className="btn"
+          onClick={() => {
+            if (!focusHeadline) onGoToDrills();
+            else if (verdicts?.worst === "endgame") onGoToDrills("endgame");
+            else if (verdicts?.worst === "opening") onGoToDrills("opening_line");
+            else onGoToDrills("tactic");
+          }}
+        >
+          Iniciar treino de hoje
+        </button>
+      </div>
 
       {error && <div className="alert-inline">{error}</div>}
 
@@ -715,6 +727,9 @@ export function DashboardScreen({
 
             <hr className="rule" />
             <h3 className="section">Erros que mais custaram pontos</h3>
+            {recommendations?.scope === scope && recommendations.error && (
+              <p className="section-note">{recommendations.error}</p>
+            )}
             {repeatedMistakes.length === 0 && level1Errors.length === 0 && topBlunders.length === 0 ? (
               <div className="notice-inline">Nenhum erro crítico registrado neste filtro.</div>
             ) : (

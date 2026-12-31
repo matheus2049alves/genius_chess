@@ -4,7 +4,6 @@ import type {
   AnalysisStatusResponse,
   FocusDrillRequest,
   HealthResponse,
-  ReviewDrillItem,
   ReviewKind,
 } from "./api/types";
 import { BrandLogo } from "./components/BrandLogo";
@@ -33,8 +32,12 @@ const SCREEN_LABELS: Record<ScreenName, string> = {
 export function App() {
   const { mode: notationMode, setMode: setNotationMode } = useNotationMode();
   const [screen, setScreen] = useState<ScreenName>("dashboard");
-  const [drillKindJump, setDrillKindJump] = useState<ReviewKind | "all">("all");
-  const [focusedDrill, setFocusedDrill] = useState<ReviewDrillItem | null>(null);
+  const [drillEntry, setDrillEntry] = useState<{
+    id: number;
+    kind?: ReviewKind;
+    focus?: FocusDrillRequest;
+    timeClasses?: GlobalTimeClass;
+  }>({ id: 0 });
   const [timeClasses, setTimeClasses] = useState<GlobalTimeClass>(() => {
     const saved = localStorage.getItem(TIME_CLASS_KEY);
     if (saved === "rapid" || saved === "blitz" || saved === "rapid,blitz") return saved;
@@ -108,6 +111,9 @@ export function App() {
   }, [isAnalyzingNow]);
 
   const handleSetTimeClass = (next: GlobalTimeClass) => {
+    if (next !== timeClasses && drillEntry.focus) {
+      setDrillEntry((entry) => ({ id: entry.id + 1 }));
+    }
     setTimeClasses(next);
     localStorage.setItem(TIME_CLASS_KEY, next);
   };
@@ -164,6 +170,9 @@ export function App() {
   };
 
   const navigate = (target: ScreenName) => {
+    if (screen === "drills" && target !== "drills") {
+      setDrillEntry((entry) => ({ id: entry.id + 1 }));
+    }
     setScreen(target);
     window.scrollTo({ top: 0 });
   };
@@ -189,20 +198,13 @@ export function App() {
   };
 
   const handleGoToDrills = (kind?: ReviewKind) => {
-    setFocusedDrill(null);
-    setDrillKindJump(kind ?? "all");
+    setDrillEntry((entry) => ({ id: entry.id + 1, kind }));
     navigate("drills");
   };
 
-  const handleFocusDrill = async (payload: FocusDrillRequest) => {
-    try {
-      const item = await api.focusDrill(payload);
-      setFocusedDrill(item);
-      setDrillKindJump("all");
-      navigate("drills");
-    } catch {
-      handleGoToDrills();
-    }
+  const handleFocusDrill = (focus: FocusDrillRequest) => {
+    setDrillEntry((entry) => ({ id: entry.id + 1, focus, timeClasses }));
+    navigate("drills");
   };
 
   const statusText = apiError
@@ -445,12 +447,11 @@ export function App() {
           )}
           {screen === "drills" && (
             <DrillsScreen
-              initialKind={drillKindJump}
+              key={drillEntry.id}
+              initialKind={drillEntry.kind}
               timeClasses={timeClasses}
-              focusedDrill={focusedDrill}
+              focusTarget={drillEntry.timeClasses === timeClasses ? drillEntry.focus : undefined}
               dailyGoal={DAILY_GOAL}
-              onKindConsumed={() => setDrillKindJump("all")}
-              onFocusConsumed={() => setFocusedDrill(null)}
               onOpenGame={openGameFromScreen}
               onGoToOpenings={() => navigate("openings")}
               onFocusTrailSection={(sectionId) =>

@@ -238,7 +238,7 @@ async def test_hub_detail_learn_test_relearn_and_srs_integration(tmp_path: Path)
                 assert focus_resp.status_code == 200
                 assert focus_resp.json()["ref_id"] == f"trail_sec:{sec0_id}"
 
-                # 8) Crédito automático em partida real quando joga 1...c5 na Siciliana
+                # 8) Jogar apenas 1...c5 não comprova reencontro com um capítulo da Siciliana
                 async with get_db(db_path) as db:
                     cur_new = await db.execute(
                         """
@@ -265,7 +265,7 @@ async def test_hub_detail_learn_test_relearn_and_srs_integration(tmp_path: Path)
                     await db.commit()
 
                 credited = await credit_reviews_from_game(db_path, new_gid)
-                assert credited >= 1
+                assert credited == 0
 
                 # 9) Explorar + adicionar Caro-Kann ao repertório + arquivar
                 exp_resp = await api.get("/api/openings/explore?q=caro&side=black")

@@ -241,3 +241,75 @@ async def test_acceptable_alternatives_and_ingame_credit(tmp_path: Path) -> None
         assert ans.json()["correct"] is True
         assert ans.json()["accepted_as_alternative"] is True
         assert ans.json()["streak"] == 2  # 1 do crédito em partida + 1 do answer
+
+
+async def test_chapter_credit_requires_the_players_discriminating_move(tmp_path: Path) -> None:
+    path = tmp_path / "chapter_credit.db"
+    await init_db(path)
+    async with get_db(path) as db:
+        opening = await db.execute(
+            """
+            INSERT INTO repertoire_openings(slug, side, name, root_moves_uci)
+            VALUES ('test', 'white', 'Teste', '["e2e4"]')
+            """
+        )
+        sections = []
+        for idx, (moves, offset) in enumerate([
+            ('["e2e4", "e7e5", "g1f3"]', 0),
+            ('["e2e4", "e7e6", "d2d4", "d7d5", "b1c3"]', 3),
+        ]):
+            result = await db.execute(
+                """
+                INSERT INTO opening_trail_sections(
+                    opening_id, order_index, title, short_title, start_fen,
+                    moves_uci_json, critical_ply_offset
+                ) VALUES (?, ?, 'Capítulo', 'Cap.', ?, ?, ?)
+                """,
+                (opening.lastrowid, idx, chess.STARTING_FEN, moves, offset),
+            )
+            sections.append(result.lastrowid)
+            await db.execute(
+                """
+                INSERT INTO review_items(kind, ref_id, due_at)
+                VALUES ('opening_line', ?, '2026-01-01T00:00:00Z')
+                """,
+                (f"trail_sec:{result.lastrowid}",),
+            )
+
+        game_ids = []
+        for idx, sans in enumerate([["e4", "d6"], ["e4", "e6", "d4", "d5", "Nc3"]]):
+            result = await db.execute(
+                """
+                INSERT INTO games (
+                    source, external_id, pgn_raw, white, black, user_color,
+                    time_class, result, played_at, analysis_status
+                ) VALUES ('chesscom', ?, '', 'User', 'Opp', 'white',
+                          'rapid', '1-0', '2026-01-02T12:00:00Z', 'done')
+                """,
+                (f"credit-{idx}",),
+            )
+            game_ids.append(result.lastrowid)
+            board = chess.Board()
+            for ply, san in enumerate(sans, start=1):
+                fen, is_user_move = board.fen(), board.turn == chess.WHITE
+                move = board.push_san(san).uci()
+                await db.execute(
+                    """
+                    INSERT INTO game_moves(
+                        game_id, ply, phase, fen_before, played_uci, best_uci, cp_loss, is_user_move
+                    ) VALUES (?, ?, 'opening', ?, ?, ?, 0, ?)
+                    """,
+                    (result.lastrowid, ply, fen, move, move, is_user_move),
+                )
+        await db.commit()
+
+    assert await credit_reviews_from_game(path, game_ids[0]) == 0
+    assert await credit_reviews_from_game(path, game_ids[1]) == 1
+    async with get_db(path) as db:
+        row = await (
+            await db.execute(
+                "SELECT r.ref_id, c.ply FROM srs_ingame_credits c "
+                "JOIN review_items r ON c.review_item_id = r.id"
+            )
+        ).fetchone()
+        assert tuple(row) == (f"trail_sec:{sections[1]}", 5)

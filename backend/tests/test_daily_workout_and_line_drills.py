@@ -240,3 +240,65 @@ async def test_daily_progress_persists_across_sessions(tmp_path: Path) -> None:
             ).json()
             assert ds_extra["completed_today"] == 2
             assert len(ds_extra["items"]) == 1
+
+
+async def test_daily_queue_resolves_shared_positions_in_the_selected_rhythm(tmp_path: Path) -> None:
+    path = tmp_path / "rhythms.db"
+    await init_db(path)
+    board = chess.Board()
+    board.push_san("e4")
+    board.push_san("e5")
+    pos_ref = f"pos:white:{normalize_fen_key(board)}"
+    line = await create_repertoire_line(
+        path, side="white", name="Italiana", moves_uci=["e2e4", "e7e5", "g1f3"],
+    )
+    async with get_db(path) as db:
+        move_ids = []
+        game_ids = []
+        for idx, (rhythm, after) in enumerate([("rapid", -300), ("rapid", 10), ("blitz", -300)], 1):
+            game = await db.execute(
+                """
+                INSERT INTO games (
+                    source, external_id, pgn_raw, white, black, user_color,
+                    time_class, result, played_at, analysis_status
+                ) VALUES ('chesscom', ?, '1. e4 e5 2. Qh5', 'User', 'Opp', 'white',
+                          ?, '0-1', ?, 'done')
+                """,
+                (f"rhythm-{idx}", rhythm, f"2026-01-0{idx}T12:00:00Z"),
+            )
+            game_ids.append(game.lastrowid)
+            move = await db.execute(
+                """
+                INSERT INTO game_moves (
+                    game_id, ply, phase, fen_before, played_uci, best_uci,
+                    eval_before_cp, eval_after_cp, cp_loss, is_user_move
+                ) VALUES (?, 3, 'opening', ?, 'd1h5', 'g1f3', 20, ?, ?, 1)
+                """,
+                (game.lastrowid, board.fen(), after, 20 - after),
+            )
+            move_ids.append(move.lastrowid)
+        await db.executemany(
+            """
+            INSERT INTO review_items(kind, ref_id, due_at, streak)
+            VALUES ('opening_line', ?, '2026-01-01T00:00:00Z', ?)
+            """,
+            [
+                (pos_ref, 1), (f"move:{move_ids[0]}", 0), (f"move:{move_ids[2]}", 1),
+                ("move:99999", 1), (f"rep_line:{line.id}", 0),
+            ],
+        )
+        await db.commit()
+
+    rapid = await get_daily_workout_session(path, time_class="rapid", daily_goal=4)
+    assert rapid.active_due_count == 1
+    assert rapid.items[0].ref_id == pos_ref
+    assert rapid.items[0].game_id == game_ids[0]
+    assert rapid.items[0].occurrences_count == 1
+    assert [item.game_id for item in rapid.items] == [game_ids[0], None, game_ids[0]]
+
+    blitz = await get_daily_workout_session(path, time_class="blitz", daily_goal=4)
+    assert blitz.active_due_count == 2
+    assert {item.game_id for item in blitz.items} == {None, game_ids[2]}
+
+    both = await get_daily_workout_session(path, time_class="rapid,blitz", daily_goal=3)
+    assert {item.game_id for item in both.items} == {None, game_ids[0], game_ids[2]}

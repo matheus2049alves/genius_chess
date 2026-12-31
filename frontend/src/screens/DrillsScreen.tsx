@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess } from "chess.js";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind } from "../api/types";
+import type { FocusDrillRequest, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind } from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import { ChessMove, RichChessText } from "../components/ChessMove";
 import { PromotionBar } from "../components/PromotionBar";
@@ -20,10 +20,8 @@ import { getPieceNameAtSquarePt, pluralPt } from "../utils/chessNotation";
 interface DrillsScreenProps {
   initialKind?: ReviewKind | "all";
   timeClasses: string;
-  focusedDrill?: ReviewDrillItem | null;
+  focusTarget?: FocusDrillRequest;
   dailyGoal?: number;
-  onKindConsumed?: () => void;
-  onFocusConsumed?: () => void;
   onOpenGame: (gameId: number, ply?: number) => void;
   onGoToOpenings?: () => void;
   onFocusTrailSection?: (sectionId: number) => void;
@@ -41,23 +39,23 @@ const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
 export function DrillsScreen({
   initialKind = "all",
   timeClasses,
-  focusedDrill = null,
+  focusTarget,
   dailyGoal = 15,
-  onKindConsumed,
-  onFocusConsumed,
   onOpenGame,
   onGoToOpenings,
   onFocusTrailSection,
   onCompletedTodayChange,
 }: DrillsScreenProps) {
   const [kindFilter, setKindFilter] = useState<ReviewKind | "all">(initialKind);
+  const [focus, setFocus] = useState(focusTarget);
+  const [request, setRequest] = useState({ attempt: 0, extra: false });
+  const [sessionError, setSessionError] = useState<string | null>(null);
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
   const [openingTrailReviews, setOpeningTrailReviews] = useState<OpeningTrailReviewSummary[]>([]);
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [recentIngameCredits, setRecentIngameCredits] = useState(0);
   const [completedToday, setCompletedToday] = useState(0);
-  const [baseCompletedToday, setBaseCompletedToday] = useState(0);
   const [isExtraBatch, setIsExtraBatch] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [doneIds, setDoneIds] = useState<Record<number, boolean>>({});
@@ -79,7 +77,13 @@ export function DrillsScreen({
     body: "Encontre o melhor lance no tabuleiro.",
   });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
-  const [loading, setLoading] = useState(true);
+  const sessionKey = useMemo(
+    () => ({ dailyGoal, kindFilter, timeClasses, focus, request }),
+    [dailyGoal, kindFilter, timeClasses, focus, request],
+  );
+  const [settledSession, setSettledSession] = useState<typeof sessionKey | null>(null);
+  const loading = settledSession !== sessionKey;
+  const sessionSignal = useRef<AbortSignal | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,14 +105,6 @@ export function DrillsScreen({
 
   useEffect(() => () => clearTimers(), []);
 
-  useEffect(() => {
-    if (initialKind) {
-      setKindFilter(initialKind);
-      onKindConsumed?.();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialKind]);
-
   const resetDrillState = useCallback(() => {
     clearTimers();
     setAnswered(false);
@@ -129,61 +125,66 @@ export function DrillsScreen({
     });
   }, []);
 
-  const loadSession = useCallback(
-    async (
-      targetKind: ReviewKind | "all",
-      prependItem?: ReviewDrillItem | null,
-      includeExtra = false,
-    ) => {
-      setError(null);
-      setLoading(true);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    sessionSignal.current = signal;
+    const { dailyGoal, kindFilter, timeClasses, focus, request } = sessionKey;
+    setSubmitting(false);
+    setSessionError(null);
+    setError(null);
+    setDrills([]);
+    resetDrillState();
+
+    const loadSession = async () => {
       try {
+        const focusedItem = focus ? await api.focusDrill(focus, signal) : null;
+        if (signal.aborted) return;
         const session = await api.getDailySession({
           daily_goal: dailyGoal,
-          kind: targetKind,
+          kind: kindFilter,
           time_class: timeClasses,
-          include_extra: includeExtra,
+          include_extra: request.extra,
+          signal,
         });
+        if (signal.aborted) return;
         const doneToday = session.completed_today ?? 0;
-        let items = session.items;
-        if (prependItem) {
-          items = [prependItem, ...session.items.filter((it) => it.id !== prependItem.id)].slice(
-            0,
-            Math.max(1, session.items.length),
-          );
-        }
+        const items = focusedItem
+          ? [focusedItem, ...session.items.filter((item) => item.id !== focusedItem.id)].slice(
+              0, Math.max(1, session.items.length),
+            )
+          : session.items;
         setDrills(items);
         setOpeningTrailReviews(session.opening_trail_reviews ?? []);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
         setRecentIngameCredits(session.recent_ingame_credits ?? 0);
         setCompletedToday(doneToday);
-        setBaseCompletedToday(doneToday);
-        setIsExtraBatch(Boolean(includeExtra));
+        setIsExtraBatch(request.extra);
         onCompletedTodayChange?.(doneToday);
         setCurrentIdx(0);
         setDoneIds({});
-        resetDrillState();
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erro ao carregar treino do dia.");
+        if (!signal.aborted) {
+          setSessionError(err instanceof Error ? err.message : "Erro ao carregar treino do dia.");
+        }
       } finally {
-        setLoading(false);
+        if (!signal.aborted) setSettledSession(sessionKey);
       }
-    },
-    [dailyGoal, timeClasses, resetDrillState, onCompletedTodayChange],
-  );
+    };
 
-  useEffect(() => {
-    if (focusedDrill) {
-      void loadSession("all", focusedDrill);
-      onFocusConsumed?.();
-    } else {
-      void loadSession(kindFilter);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kindFilter, timeClasses, focusedDrill?.id]);
+    queueMicrotask(() => {
+      if (!signal.aborted) void loadSession();
+    });
+    return () => controller.abort();
+  }, [sessionKey, resetDrillState, onCompletedTodayChange]);
 
-  const currentDrill = drills[currentIdx] ?? null;
+  const startExtraBatch = () => {
+    setFocus(undefined);
+    setRequest((previous) => ({ attempt: previous.attempt + 1, extra: true }));
+  };
+
+  const currentDrill = loading ? null : drills[currentIdx] ?? null;
   const doneInBatch = Object.keys(doneIds).length;
   const goalMetIdle = !loading && drills.length === 0 && completedToday >= dailyGoal;
   const sessionFinished = goalMetIdle || (drills.length > 0 && doneInBatch >= drills.length);
@@ -335,12 +336,14 @@ export function DrillsScreen({
     return currentDrill.best_uci;
   }, [currentDrill, isFullLine, lineStep]);
 
+  const boardTurn = getTurnColor(activeFen);
+  const boardCanPlay = Boolean(
+    currentDrill && boardFen && boardTurn === currentDrill.user_color &&
+    !answered && !sessionFinished && !previewEntry && !checkingAlt,
+  );
   const legalDests = useMemo(
-    () =>
-      currentDrill && activeFen && !answered && !sessionFinished && !previewEntry
-        ? getLegalDests(activeFen)
-        : new Map<Key, Key[]>(),
-    [currentDrill, activeFen, answered, sessionFinished, previewEntry],
+    () => boardCanPlay ? getLegalDests(activeFen) : new Map<Key, Key[]>(),
+    [boardCanPlay, activeFen],
   );
 
   const evaluatePlayedUci = async (uci: string) => {
@@ -390,9 +393,11 @@ export function DrillsScreen({
     }
 
     if (!isFullLine) {
+      const signal = sessionSignal.current;
       setCheckingAlt(true);
       try {
         const check = await api.checkDrillMove(currentDrill.id, uci);
+        if (signal?.aborted) return;
         if (check.correct) {
           setAcceptedAltUci(uci);
           setAnswered(true);
@@ -412,9 +417,10 @@ export function DrillsScreen({
         });
         return;
       } catch {
+        if (signal?.aborted) return;
         // Fallback para mensagem padrão caso checagem remota/engine falhe
       } finally {
-        setCheckingAlt(false);
+        if (!signal?.aborted) setCheckingAlt(false);
       }
     }
 
@@ -427,7 +433,7 @@ export function DrillsScreen({
   };
 
   const handleBoardMove = (orig: Key, dest: Key) => {
-    if (!currentDrill || answered || sessionFinished || previewEntry) return;
+    if (!boardCanPlay) return;
     if (isPromotionMove(activeFen, orig, dest)) {
       setPendingPromo({ orig, dest });
       return;
@@ -468,6 +474,7 @@ export function DrillsScreen({
   const handleGrade = useCallback(
     async (quality: number) => {
       if (!currentDrill || !answered || submitting) return;
+      const signal = sessionSignal.current;
       setSubmitting(true);
       setError(null);
       try {
@@ -481,8 +488,9 @@ export function DrillsScreen({
           quality_override: quality,
         });
         const nextCompleted = ans.completed_today ?? completedToday + 1;
-        setCompletedToday(nextCompleted);
         onCompletedTodayChange?.(nextCompleted);
+        if (signal?.aborted) return;
+        setCompletedToday(nextCompleted);
         const updatedDone = { ...doneIds, [currentDrill.id]: true };
         setDoneIds(updatedDone);
 
@@ -497,15 +505,19 @@ export function DrillsScreen({
           resetDrillState();
         } else {
           setFeedback({
-            title: "Meta de hoje concluída.",
+            title: nextCompleted >= dailyGoal ? "Meta de hoje concluída." : "Fim da fila neste filtro.",
             tone: "ok",
-            body: "Excelente sessão! Amanhã preparamos o próximo pacote curado.",
+            body: nextCompleted >= dailyGoal
+              ? "Excelente sessão! Amanhã preparamos o próximo pacote curado."
+              : "Você concluiu todos os exercícios deste bloco. Troque a categoria ou o ritmo para continuar.",
           });
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Erro ao registrar revisão.");
+        if (!signal?.aborted) {
+          setError(err instanceof Error ? err.message : "Erro ao registrar revisão.");
+        }
       } finally {
-        setSubmitting(false);
+        if (!signal?.aborted) setSubmitting(false);
       }
     },
     [
@@ -520,6 +532,7 @@ export function DrillsScreen({
       currentIdx,
       resetDrillState,
       completedToday,
+      dailyGoal,
       onCompletedTodayChange,
     ],
   );
@@ -588,9 +601,7 @@ export function DrillsScreen({
 
   const sessionTotal = isExtraBatch
     ? drills.length
-    : drills.length > 0
-      ? baseCompletedToday + drills.length
-      : dailyGoal;
+    : dailyGoal;
   const progressPct = isExtraBatch
     ? drills.length > 0
       ? Math.round((doneInBatch / drills.length) * 100)
@@ -617,13 +628,13 @@ export function DrillsScreen({
                 <strong>
                   {completedToday}/{sessionTotal}
                 </strong>{" "}
-                hoje
+                hoje · meta global
               </>
             )}
-            {activeDueCount > 0 &&
-              ` · ${activeDueCount} ${pluralPt(activeDueCount, "revisão", "revisões")}`}
-            {backlogNewCount < 0 && ""}
-            {recentIngameCredits > 0 && (
+            {!loading && !sessionError && (
+              <> · {activeDueCount} {pluralPt(activeDueCount, "revisão", "revisões")} e {backlogNewCount} {pluralPt(backlogNewCount, "inédito", "inéditos")} no filtro</>
+            )}
+            {!loading && !sessionError && recentIngameCredits > 0 && (
               <span className="credit-pill">
                 ✓ {recentIngameCredits}{" "}
                 {pluralPt(recentIngameCredits, "aplicada em partida", "aplicadas em partidas")}
@@ -638,7 +649,11 @@ export function DrillsScreen({
               key={f.value}
               type="button"
               aria-pressed={kindFilter === f.value}
-              onClick={() => setKindFilter(f.value)}
+              onClick={() => {
+                setFocus(undefined);
+                setKindFilter(f.value);
+                if (request.extra) setRequest({ attempt: 0, extra: false });
+              }}
             >
               {f.label}
             </button>
@@ -654,6 +669,17 @@ export function DrillsScreen({
 
       {loading ? (
         <div className="notice-inline">Preparando sessão do dia…</div>
+      ) : sessionError ? (
+        <div className="alert-inline" role="alert">
+          <p>{sessionError}</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setRequest((previous) => ({ ...previous, attempt: previous.attempt + 1 }))}
+          >
+            Tentar novamente
+          </button>
+        </div>
       ) : goalMetIdle ? (
         <div className="notice-inline healthy drill-goal-done">
           <span>
@@ -662,7 +688,7 @@ export function DrillsScreen({
           <button
             type="button"
             className="btn"
-            onClick={() => void loadSession(kindFilter, null, true)}
+            onClick={startExtraBatch}
           >
             Fazer mais {dailyGoal} exercícios
           </button>
@@ -677,8 +703,8 @@ export function DrillsScreen({
             <ChessBoard
               fen={activeFen}
               orientation={currentDrill.user_color}
-              interactive={!answered && !sessionFinished && !previewEntry && !(isFullLine && getTurnColor(activeFen) !== currentDrill.user_color)}
-              turnColor={getTurnColor(activeFen)}
+              interactive={boardCanPlay}
+              turnColor={boardTurn}
               dests={legalDests}
               arrows={previewEntry ? [] : arrows}
               hintSquare={previewEntry ? null : hintSquare}
@@ -696,7 +722,7 @@ export function DrillsScreen({
               <span>
                 {currentDrill.opponent
                   ? `vs ${currentDrill.opponent}`
-                  : currentDrill.opening_name || "Repertório"}
+                  : `${currentDrill.opening_name || "Repertório"} · sem ritmo`}
               </span>
             </p>
             {prefixTokens.length > 0 && (
@@ -967,7 +993,7 @@ export function DrillsScreen({
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => void loadSession(kindFilter, null, true)}
+                  onClick={startExtraBatch}
                 >
                   Fazer mais {dailyGoal} exercícios
                 </button>

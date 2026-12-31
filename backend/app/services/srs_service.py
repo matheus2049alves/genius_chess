@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -704,37 +705,54 @@ async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
             except ValueError:
                 continue
 
-        # 4) trail_sec:<section_id> (qualquer posição do usuário na seção da trilha)
+        # 4) Capítulos. Compare também com capítulos que ainda não estão no SRS.
         ts_rows = await (
             await db.execute(
                 """
                 SELECT r.id, r.ref_id, r.ease, r.interval_days, r.streak, r.due_at,
-                       s.start_fen, s.moves_uci_json, o.side
-                FROM review_items r
-                JOIN opening_trail_sections s ON r.ref_id = ('trail_sec:' || s.id)
+                       s.start_fen, s.moves_uci_json, s.critical_ply_offset
+                FROM opening_trail_sections s
                 JOIN repertoire_openings o ON o.id = s.opening_id
-                WHERE o.side = ? AND (r.due_at <= ? OR r.streak > 0)
+                LEFT JOIN review_items r ON r.ref_id = ('trail_sec:' || s.id)
+                    AND (r.due_at <= ? OR r.streak > 0)
+                WHERE o.side = ?
                 """,
-                (uc, now_iso),
+                (now_iso, uc),
             )
         ).fetchall()
         target_chess_color = chess.WHITE if uc == "white" else chess.BLACK
-        for r in ts_rows:
+        initial_key = normalize_fen_key(chess.Board())
+        chapter_decisions: list[tuple[Any, list[tuple[int, str, str]]]] = []
+        chapters_by_decision: Counter[tuple[str, str]] = Counter()
+        for row in ts_rows:
+            decisions: list[tuple[int, str, str]] = []
             try:
-                sb = chess.Board(str(r["start_fen"]))
-                sec_moves = [str(u) for u in json.loads(str(r["moves_uci_json"]))]
-                for u in sec_moves:
-                    mv = chess.Move.from_uci(u)
-                    if mv not in sb.legal_moves:
-                        break
-                    if sb.turn == target_chess_color:
-                        fk = normalize_fen_key(sb)
-                        if fk in accurate_by_fk and accurate_by_fk[fk][1] == u.lower():
-                            candidate_items.append((r, fk))
-                            break
-                    sb.push(mv)
+                board = chess.Board(str(row["start_fen"]))
+                moves = json.loads(str(row["moves_uci_json"]))
+                if not isinstance(moves, list):
+                    continue
+                for idx, uci in enumerate(moves):
+                    move = chess.Move.from_uci(str(uci))
+                    if move not in board.legal_moves:
+                        raise ValueError("Lance ilegal no capítulo")
+                    if board.turn == target_chess_color:
+                        decisions.append((idx, normalize_fen_key(board), move.uci()))
+                    board.push(move)
             except (ValueError, TypeError):
                 continue
+
+            chapters_by_decision.update({(key, uci) for _, key, uci in decisions})
+            if row["id"] is not None:
+                chapter_decisions.append((row, decisions))
+
+        for row, decisions in chapter_decisions:
+            offset = max(0, int(row["critical_ply_offset"] or 0))
+            for idx, key, uci in decisions:
+                if idx < offset or key == initial_key or chapters_by_decision[key, uci] > 1:
+                    continue
+                if key in accurate_by_fk and accurate_by_fk[key][1] == uci:
+                    candidate_items.append((row, key))
+                break
 
         for item_row, fk in candidate_items:
             item_id = int(item_row["id"])
@@ -767,9 +785,18 @@ async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
     return credited
 
 
+def _qualifies_opening_review(
+    phase: str, before: int | None, after: int | None, loss: int | None, color: str
+) -> bool:
+    return _classify_move_drill_kind(
+        phase, to_user_pov(before, color), loss or 0, to_user_pov(after, color)
+    ) == "opening_line"
+
+
 async def _resolve_review_item(
     db: Any,
     row: Any,
+    time_classes: tuple[str, ...] | None = None,
 ) -> ReviewDrillItem | None:
     item_id = int(row["id"])
     kind = str(row["kind"])
@@ -785,9 +812,12 @@ async def _resolve_review_item(
             return None
         target_color = parts[1]
         target_fk = parts[2]
+        rhythm_condition = ""
+        if time_classes:
+            rhythm_condition = f"AND g.time_class IN ({','.join('?' for _ in time_classes)})"
         occ_rows = await (
             await db.execute(
-                """
+                f"""
                 SELECT
                     m.id AS move_id, m.game_id, m.fen_before, m.played_uci, m.best_uci, m.cp_loss,
                     m.eval_before_cp, m.eval_after_cp, m.phase, m.ply,
@@ -798,12 +828,20 @@ async def _resolve_review_item(
                   AND m.is_user_move = 1
                   AND m.best_uci IS NOT NULL
                   AND m.played_uci != m.best_uci
-                  AND m.fen_before LIKE ?
-                ORDER BY g.played_at DESC, m.cp_loss DESC
+                  AND m.fen_before >= ? AND m.fen_before < ?
+                  {rhythm_condition}
+                ORDER BY g.played_at DESC, m.cp_loss DESC, m.id DESC
                 """,
-                (target_color, f"{target_fk}%"),
+                (target_color, target_fk + " ", target_fk + "!", *(time_classes or ())),
             )
         ).fetchall()
+        occ_rows = [
+            occurrence for occurrence in occ_rows
+            if _qualifies_opening_review(
+                occurrence["phase"], occurrence["eval_before_cp"], occurrence["eval_after_cp"],
+                occurrence["cp_loss"], target_color,
+            )
+        ]
         if not occ_rows:
             return None
         m_row = occ_rows[0]
@@ -907,7 +945,7 @@ async def _resolve_review_item(
                 SELECT
                     m.game_id, m.fen_before, m.played_uci, m.best_uci, m.cp_loss,
                     m.eval_before_cp, m.eval_after_cp, m.phase, m.ply,
-                    g.user_color, g.white, g.black, g.eco, g.opening_name, g.played_at, g.pgn_raw
+                    g.user_color, g.white, g.black, g.eco, g.opening_name, g.played_at, g.pgn_raw, g.time_class
                 FROM game_moves m
                 JOIN games g ON g.id = m.game_id
                 WHERE m.id = ?
@@ -915,7 +953,11 @@ async def _resolve_review_item(
                 (move_id,),
             )
         ).fetchone()
-        if m_row is None or not m_row["best_uci"]:
+        if (
+            m_row is None
+            or not m_row["best_uci"]
+            or (time_classes and m_row["time_class"] not in time_classes)
+        ):
             return None
         game_id = int(m_row["game_id"])
         ply = int(m_row["ply"])
@@ -1330,138 +1372,96 @@ async def get_daily_workout_session(
     now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     today_local = _local_today_iso()
     goal = max(1, min(50, daily_goal))
-    tc_filter = time_class.strip().lower() if time_class and time_class not in {"all", "rapid,blitz"} else None
-
-    selected_rows: list[Any] = []
-    selected_ids: set[int] = set()
+    rhythm = time_class.strip().lower() if time_class else ""
+    time_classes = (rhythm,) if rhythm in {"rapid", "blitz"} else ("rapid", "blitz")
+    rhythm_slots = ",".join("?" for _ in time_classes)
 
     async with get_db(db_path) as db:
         completed_today = await _count_completed_today(db, today_local)
         target_fetch = goal if include_extra else max(0, goal - completed_today)
 
-        active_due_count = int(
-            (
-                await (
-                    await db.execute(
-                        "SELECT COUNT(*) FROM review_items WHERE streak > 0 AND due_at <= ?",
-                        (now_iso,),
-                    )
-                ).fetchone()
-            )[0]
-        )
-        backlog_new_count = int(
-            (
-                await (
-                    await db.execute(
-                        "SELECT COUNT(*) FROM review_items WHERE streak = 0 AND due_at <= ?",
-                        (now_iso,),
-                    )
-                ).fetchone()
-            )[0]
-        )
-
-        # 1) Revisões já estudadas vencidas hoje (streak > 0)
-        if target_fetch > 0:
-            conds = ["streak > 0", "due_at <= ?"]
-            params: list[Any] = [now_iso]
-            if kind in VALID_KINDS:
-                conds.append("kind = ?")
-                params.append(kind)
-            params.append(target_fetch)
-            active_rows = await (
-                await db.execute(
-                    f"""
+        await db.create_function("qualifies_opening_review", 5, _qualifies_opening_review)
+        candidates = await (
+            await db.execute(
+                f"""
+                WITH due AS (
                     SELECT id, kind, ref_id, ease, interval_days, due_at, streak
                     FROM review_items
-                    WHERE {' AND '.join(conds)}
-                    ORDER BY due_at ASC, id ASC
-                    LIMIT ?
-                    """,
-                    params,
+                    WHERE due_at <= ? AND (? IS NULL OR kind = ?)
+                ),
+                position_dates AS (
+                    SELECT d.id, MAX(g.played_at) AS played_at
+                    FROM due d
+                    CROSS JOIN game_moves m INDEXED BY idx_game_moves_fen_before
+                      ON m.fen_before >= substr(d.ref_id, 11) || ' '
+                     AND m.fen_before < substr(d.ref_id, 11) || '!'
+                    CROSS JOIN games g ON g.id = m.game_id AND g.user_color = substr(d.ref_id, 5, 5)
+                    WHERE d.ref_id LIKE 'pos:%'
+                      AND g.time_class IN ({rhythm_slots})
+                      AND m.is_user_move = 1 AND m.best_uci IS NOT NULL
+                      AND m.played_uci != m.best_uci
+                      AND qualifies_opening_review(
+                          m.phase, m.eval_before_cp, m.eval_after_cp, m.cp_loss, g.user_color
+                      )
+                    GROUP BY d.id
                 )
-            ).fetchall()
-            for r in active_rows:
-                selected_rows.append(r)
-                selected_ids.add(int(r["id"]))
+                SELECT d.*, COALESCE(g.played_at, p.played_at) AS played_at,
+                       CASE
+                           WHEN d.streak > 0 THEN 0
+                           WHEN g.id IS NULL AND p.id IS NULL THEN 1
+                           ELSE 2
+                       END AS priority
+                FROM due d
+                LEFT JOIN game_moves m ON d.ref_id LIKE 'move:%'
+                                     AND m.id = CAST(substr(d.ref_id, 6) AS INTEGER)
+                                     AND d.ref_id = 'move:' || m.id
+                LEFT JOIN games g ON g.id = m.game_id AND g.time_class IN ({rhythm_slots})
+                LEFT JOIN position_dates p ON p.id = d.id
+                WHERE (g.id IS NOT NULL AND m.best_uci IS NOT NULL AND m.is_user_move = 1)
+                   OR p.id IS NOT NULL
+                   OR (d.ref_id LIKE 'trail_sec:%' AND EXISTS (
+                       SELECT 1 FROM opening_trail_sections s
+                       WHERE s.id = CAST(substr(d.ref_id, 11) AS INTEGER)
+                         AND d.ref_id = 'trail_sec:' || s.id
+                   ))
+                   OR (d.ref_id LIKE 'rep_line:%' AND EXISTS (
+                       SELECT 1 FROM repertoire_lines l
+                       WHERE l.id = CAST(substr(d.ref_id, 10) AS INTEGER)
+                         AND d.ref_id = 'rep_line:' || l.id
+                   ))
+                   OR (d.ref_id LIKE 'crushing:%' AND EXISTS (
+                       SELECT 1 FROM crushing_lines c
+                       WHERE c.id = CAST(substr(d.ref_id, 10) AS INTEGER)
+                         AND d.ref_id = 'crushing:' || c.id
+                   ))
+                ORDER BY priority, CASE WHEN d.streak > 0 THEN d.due_at END,
+                         played_at DESC, d.due_at, d.id
+                """,
+                (
+                    now_iso, kind if kind in VALID_KINDS else None, kind,
+                    *time_classes, *time_classes,
+                ),
+            )
+        ).fetchall()
+        active_due_count = sum(row["streak"] > 0 for row in candidates)
+        backlog_new_count = len(candidates) - active_due_count
 
-        # 2) Trilhas de aberturas, linhas completas de repertório e golpes pendentes
-        if len(selected_rows) < target_fetch and (kind is None or kind == "opening_line"):
-            rem = target_fetch - len(selected_rows)
-            rep_rows = await (
-                await db.execute(
-                    """
-                    SELECT id, kind, ref_id, ease, interval_days, due_at, streak
-                    FROM review_items
-                    WHERE (
-                        ref_id LIKE 'trail_sec:%'
-                        OR ref_id LIKE 'rep_line:%'
-                        OR ref_id LIKE 'crushing:%'
-                    )
-                      AND streak = 0 AND due_at <= ?
-                    ORDER BY id ASC
-                    LIMIT ?
-                    """,
-                    (now_iso, rem),
-                )
-            ).fetchall()
-            for r in rep_rows:
-                if int(r["id"]) not in selected_ids:
-                    selected_rows.append(r)
-                    selected_ids.add(int(r["id"]))
-
-        # 3) Erros inéditos de abertura deduplicados (`pos:`) + demais fases (`move:`)
-        if len(selected_rows) < target_fetch and (kind is None or kind == "opening_line"):
-            rem = target_fetch - len(selected_rows)
-            pos_rows = await (
-                await db.execute(
-                    """
-                    SELECT id, kind, ref_id, ease, interval_days, due_at, streak
-                    FROM review_items
-                    WHERE ref_id LIKE 'pos:%' AND streak = 0 AND due_at <= ?
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (now_iso, rem),
-                )
-            ).fetchall()
-            for r in pos_rows:
-                if len(selected_rows) >= target_fetch:
-                    break
-                if int(r["id"]) not in selected_ids:
-                    selected_rows.append(r)
-                    selected_ids.add(int(r["id"]))
-
-        if len(selected_rows) < target_fetch:
-            rem = target_fetch - len(selected_rows)
-            m_conds = ["r.streak = 0", "r.due_at <= ?", "r.ref_id LIKE 'move:%'"]
-            m_params: list[Any] = [now_iso]
-            if kind in VALID_KINDS:
-                m_conds.append("r.kind = ?")
-                m_params.append(kind)
-            if tc_filter in {"rapid", "blitz"}:
-                m_conds.append("g.time_class = ?")
-                m_params.append(tc_filter)
-            m_params.append(rem * 3)
-            new_rows = await (
-                await db.execute(
-                    f"""
-                    SELECT r.id, r.kind, r.ref_id, r.ease, r.interval_days, r.due_at, r.streak
-                    FROM review_items r
-                    JOIN game_moves m ON r.ref_id = ('move:' || m.id)
-                    JOIN games g ON g.id = m.game_id
-                    WHERE {' AND '.join(m_conds)}
-                    ORDER BY g.played_at DESC, m.cp_loss DESC
-                    LIMIT ?
-                    """,
-                    m_params,
-                )
-            ).fetchall()
-            for r in new_rows:
-                if len(selected_rows) >= target_fetch:
-                    break
-                if int(r["id"]) not in selected_ids:
-                    selected_rows.append(r)
-                    selected_ids.add(int(r["id"]))
+        items: list[ReviewDrillItem] = []
+        repeated_games: list[ReviewDrillItem] = []
+        seen_games: set[int] = set()
+        for row in candidates:
+            if len(items) >= target_fetch:
+                break
+            resolved = await _resolve_review_item(db, row, time_classes)
+            if resolved is None:
+                continue
+            if resolved.game_id is not None:
+                if resolved.game_id in seen_games:
+                    repeated_games.append(resolved)
+                    continue
+                seen_games.add(resolved.game_id)
+            items.append(resolved)
+        items.extend(repeated_games[:target_fetch - len(items)])
 
         cutoff_30d = (datetime.now(tz=UTC) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
         recent_ingame_credits = int(
@@ -1554,12 +1554,6 @@ async def get_daily_workout_session(
                     repeated_missed_san=rep_sans,
                 )
             )
-
-        items: list[ReviewDrillItem] = []
-        for row in selected_rows:
-            resolved = await _resolve_review_item(db, row)
-            if resolved is not None:
-                items.append(resolved)
 
     return DailySessionResult(
         daily_goal=goal,
@@ -1666,7 +1660,7 @@ async def focus_or_create_drill(
                         m.best_uci, g.user_color
                     FROM game_moves m
                     JOIN games g ON g.id = m.game_id
-                    WHERE m.game_id = ? AND m.ply = ?
+                    WHERE m.game_id = ? AND m.ply = ? AND m.is_user_move = 1
                     """,
                     (game_id, ply),
                 )

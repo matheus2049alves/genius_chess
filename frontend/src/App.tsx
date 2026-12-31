@@ -31,7 +31,9 @@ const SCREEN_LABELS: Record<ScreenName, string> = {
 
 export function App() {
   const { mode: notationMode, setMode: setNotationMode } = useNotationMode();
-  const [screen, setScreen] = useState<ScreenName>("dashboard");
+  const [screen, setScreen] = useState<ScreenName>(() =>
+    sessionStorage.getItem("lotus.resume-drills") === "1" ? "drills" : "dashboard",
+  );
   const [drillEntry, setDrillEntry] = useState<{
     id: number;
     kind?: ReviewKind;
@@ -173,6 +175,7 @@ export function App() {
     if (screen === "drills" && target !== "drills") {
       setDrillEntry((entry) => ({ id: entry.id + 1 }));
     }
+    sessionStorage.setItem("lotus.resume-drills", target === "drills" ? "1" : "0");
     setScreen(target);
     window.scrollTo({ top: 0 });
   };

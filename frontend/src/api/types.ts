@@ -516,6 +516,9 @@ export interface OpeningTrailReviewSummary {
   missed_moves_san: string[];
   needs_relearn: boolean;
   repeated_missed_san: string[];
+  encounters_correct?: number;
+  encounters_incorrect?: number;
+  encounters_indeterminate?: number;
 }
 
 export interface DailySessionResponse {
@@ -524,7 +527,9 @@ export interface DailySessionResponse {
   backlog_new_count: number;
   items: ReviewDrillItem[];
   recent_ingame_credits?: number;
+  recent_legacy_ingame_credits?: number;
   opening_trail_reviews?: OpeningTrailReviewSummary[];
+  presentation?: DrillPresentation | null;
   completed_today?: number;
 }
 
@@ -928,6 +933,7 @@ export interface SectionLearnResponse {
   layer?: string;
   mastery_state?: string;
   contrast_note?: ContrastNote | null;
+  study_version?: string | null;
 }
 
 export interface ExpandBranchResponse {
@@ -1027,6 +1033,7 @@ export interface SectionTestSubmitRequest {
   score: number;
   total: number;
   missed_moves: MissedMoveInput[];
+  study_version?: string | null;
 }
 
 export interface SectionTestSubmitResponse {
@@ -1069,4 +1076,56 @@ export interface ExploreOpeningsResponse {
   total: number;
   rating_band: string | null;
   items: ExploreOpeningCard[];
+}
+
+export type DrillAttemptAction = "move" | "hint" | "reveal";
+export type DrillClassification = "independent" | "assisted" | "corrected" | "revealed" | "unverified";
+
+export interface DrillPresentationState {
+  next_sequence: number;
+  line_step: number;
+  hint_shown: boolean;
+  used_hint: boolean;
+  had_error: boolean;
+  revealed: boolean;
+  solved: boolean;
+  alternative: boolean;
+  first_outcome: "correct" | "incorrect" | "unavailable" | null;
+  last_outcome: "correct" | "incorrect" | "unavailable" | "hint" | "reveal" | null;
+  feedback: string;
+}
+
+export interface DrillPresentation {
+  id: string;
+  item: ReviewDrillItem;
+  state: DrillPresentationState;
+}
+
+export interface DrillPresentationRequest {
+  id: string;
+  session_id: string;
+  item_id: number;
+  origin: "daily" | "focus" | "extra";
+  rhythm: string;
+  game_id: number | null;
+  ply: number | null;
+}
+
+export interface DrillAttemptRequest {
+  sequence: number;
+  action: DrillAttemptAction;
+  active_ms: number;
+  played_uci?: string;
+}
+
+export interface DrillCompletion {
+  id: number;
+  classification: DrillClassification;
+  quality: number;
+  ease: number;
+  interval_days: number;
+  streak: number;
+  due_at: string;
+  due_date: string;
+  completed_today: number;
 }

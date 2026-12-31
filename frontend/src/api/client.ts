@@ -3,6 +3,11 @@ import type {
   CrushingGenerateResponse,
   CrushingLineItem,
   DailySessionResponse,
+  DrillAttemptRequest,
+  DrillCompletion,
+  DrillPresentation,
+  DrillPresentationRequest,
+  DrillPresentationState,
   ExpandBranchResponse,
   ExploreOpeningsResponse,
   FocusDrillRequest,
@@ -412,6 +417,8 @@ export const api = {
     kind?: ReviewKind | "all";
     time_class?: string;
     include_extra?: boolean;
+    session_id?: string;
+    resume_item_id?: number;
     signal?: AbortSignal;
   }) => {
     const qs = new URLSearchParams({ daily_goal: String(params.daily_goal ?? 15) });
@@ -420,6 +427,8 @@ export const api = {
       qs.set("time_class", params.time_class);
     }
     if (params.include_extra) qs.set("include_extra", "true");
+    if (params.session_id) qs.set("session_id", params.session_id);
+    if (params.resume_item_id !== undefined) qs.set("resume_item_id", String(params.resume_item_id));
     return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`, { signal: params.signal });
   },
 
@@ -428,6 +437,24 @@ export const api = {
       signal,
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  presentDrill: (payload: DrillPresentationRequest) =>
+    requestJson<DrillPresentation>("/api/reviews/presentations", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  recordDrillAttempt: (id: string, payload: DrillAttemptRequest) =>
+    requestJson<DrillPresentationState>(`/api/reviews/presentations/${id}/attempts`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  completeDrill: (id: string, quality: number) =>
+    requestJson<DrillCompletion>(`/api/reviews/presentations/${id}/completion`, {
+      method: "PUT",
+      body: JSON.stringify({ quality }),
     }),
 
   checkDrillMove: (itemId: number, playedUci: string) =>

@@ -492,6 +492,7 @@ class SectionLearnResponse(BaseModel):
     layer: str = "trunk"
     mastery_state: str = "unseen"
     contrast_note: ContrastNoteResponse | None = None
+    study_version: str | None = None
 
 
 class MissedMoveInput(BaseModel):
@@ -503,6 +504,7 @@ class SectionTestSubmitRequest(BaseModel):
     score: int
     total: int
     missed_moves: list[MissedMoveInput] = []
+    study_version: str | None = None
 
 
 class SectionTestSubmitResponse(BaseModel):

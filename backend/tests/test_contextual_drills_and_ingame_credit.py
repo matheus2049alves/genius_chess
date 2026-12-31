@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from uuid import uuid4
 
 import chess
 import httpx
@@ -17,6 +19,7 @@ from app.services.srs_service import (
     generate_review_items,
     get_daily_workout_session,
     get_due_reviews,
+    study_version,
 )
 
 
@@ -163,7 +166,9 @@ async def test_acceptable_alternatives_and_ingame_credit(tmp_path: Path) -> None
                 source, external_id, pgn_raw, white, black, user_color,
                 time_class, result, eco, opening_name, played_at, analysis_status, analyzed_at
             ) VALUES (
-                'chesscom', 'new-g', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3',
+                'chesscom', 'new-g',
+                '[UTCDate "2026.12.28"]' || char(10) || '[UTCTime "11:55:00"]' || char(10) || char(10)
+                    || '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3',
                 'Drunk_Magnus77', 'Opp2', 'white', 'rapid', '1-0',
                 'C50', 'Italian Game', '2026-12-28T12:00:00Z', 'done', '2026-12-28T12:01:00Z'
             )
@@ -223,11 +228,29 @@ async def test_acceptable_alternatives_and_ingame_credit(tmp_path: Path) -> None
         assert chk_bad.status_code == 200
         assert chk_bad.json()["correct"] is False
 
-        # Crédito automático em partida real + idempotência
-        c1 = await credit_reviews_from_game(db_path, g2)
-        assert c1 == 1
-        c2 = await credit_reviews_from_game(db_path, g2)
-        assert c2 == 0
+        assert await credit_reviews_from_game(db_path, g2) == 0  # Sem estudo, não há crédito.
+        presentation_id = str(uuid4())
+        started = await api_client.put(
+            "/api/reviews/presentations",
+            json={"id": presentation_id, "session_id": str(uuid4()), "item_id": item_id,
+                  "origin": "daily", "rhythm": "rapid", "game_id": g1, "ply": 7},
+        )
+        assert started.status_code == 200
+        endpoint = f"/api/reviews/presentations/{presentation_id}"
+        assert (await api_client.put(f"{endpoint}/attempts", json={
+            "sequence": 1, "action": "move", "played_uci": "c2c3",
+        })).status_code == 200
+        assert (await api_client.put(f"{endpoint}/completion", json={"quality": 4})).status_code == 200
+        async with get_db(db_path) as db:
+            # A partida começou antes do treino, embora tenha terminado depois dele.
+            await db.execute("UPDATE review_completions SET completed_at = '2026-12-28T11:57:00Z'")
+            await db.commit()
+        assert await credit_reviews_from_game(db_path, g2) == 0
+        async with get_db(db_path) as db:
+            await db.execute("UPDATE review_completions SET completed_at = '2026-12-28T11:54:00Z'")
+            await db.commit()
+        assert await credit_reviews_from_game(db_path, g2) == 1
+        assert await credit_reviews_from_game(db_path, g2) == 0
 
         session = await get_daily_workout_session(db_path, daily_goal=15)
         assert session.recent_ingame_credits == 1
@@ -240,7 +263,7 @@ async def test_acceptable_alternatives_and_ingame_credit(tmp_path: Path) -> None
         assert ans.status_code == 200
         assert ans.json()["correct"] is True
         assert ans.json()["accepted_as_alternative"] is True
-        assert ans.json()["streak"] == 2  # 1 do crédito em partida + 1 do answer
+        assert ans.json()["streak"] == 3  # Treino, crédito em partida e resposta legada.
 
 
 async def test_chapter_credit_requires_the_players_discriminating_move(tmp_path: Path) -> None:
@@ -268,43 +291,77 @@ async def test_chapter_credit_requires_the_players_discriminating_move(tmp_path:
                 (opening.lastrowid, idx, chess.STARTING_FEN, moves, offset),
             )
             sections.append(result.lastrowid)
-            await db.execute(
+            item = await db.execute(
                 """
                 INSERT INTO review_items(kind, ref_id, due_at)
                 VALUES ('opening_line', ?, '2026-01-01T00:00:00Z')
                 """,
                 (f"trail_sec:{result.lastrowid}",),
             )
+            await db.execute(
+                """
+                INSERT INTO opening_section_tests(
+                    section_id, score, total, pass_threshold, passed, srs_review_item_id,
+                    study_version, created_at
+                ) VALUES (?, 3, 3, 2, 1, ?, ?, '2026-01-02T11:00:00Z')
+                """,
+                (result.lastrowid, item.lastrowid, study_version(chess.STARTING_FEN, json.loads(moves), offset)),
+            )
 
         game_ids = []
-        for idx, sans in enumerate([["e4", "d6"], ["e4", "e6", "d4", "d5", "Nc3"]]):
+        lines = [["e4", "d6"], ["e4", "e6", "d4", "d5", "Nc3"], ["e4", "e6", "d4", "d5", "a3"],
+                 ["e4", "e6", "d4", "d5", "Nc3"]]
+        for idx, sans in enumerate(lines):
+            pgn = '[UTCDate "2026.01.02"]\n[UTCTime "11:30:00"]\n\n' if idx != 3 else ""
             result = await db.execute(
                 """
                 INSERT INTO games (
                     source, external_id, pgn_raw, white, black, user_color,
                     time_class, result, played_at, analysis_status
-                ) VALUES ('chesscom', ?, '', 'User', 'Opp', 'white',
+                ) VALUES ('chesscom', ?, ?, 'User', 'Opp', 'white',
                           'rapid', '1-0', '2026-01-02T12:00:00Z', 'done')
                 """,
-                (f"credit-{idx}",),
+                (f"credit-{idx}", pgn),
             )
             game_ids.append(result.lastrowid)
             board = chess.Board()
             for ply, san in enumerate(sans, start=1):
                 fen, is_user_move = board.fen(), board.turn == chess.WHITE
                 move = board.push_san(san).uci()
+                best, loss = ("b1c3", 200) if idx == 2 and ply == 5 else (move, 0)
                 await db.execute(
                     """
                     INSERT INTO game_moves(
                         game_id, ply, phase, fen_before, played_uci, best_uci, cp_loss, is_user_move
-                    ) VALUES (?, ?, 'opening', ?, ?, ?, 0, ?)
+                    ) VALUES (?, ?, 'opening', ?, ?, ?, ?, ?)
                     """,
-                    (result.lastrowid, ply, fen, move, move, is_user_move),
+                    (result.lastrowid, ply, fen, move, best, loss, is_user_move),
                 )
+        duplicate = await db.execute(
+            """
+            INSERT INTO review_items (kind, ref_id, due_at)
+            SELECT 'opening_line', 'move:' || id, '2026-01-01T00:00:00Z'
+            FROM game_moves WHERE game_id = ? AND ply = 5
+            """,
+            (game_ids[2],),
+        )
+        await db.execute(
+            """
+            INSERT INTO review_logs (review_item_id, kind, quality, correct, reviewed_at, reviewed_date)
+            VALUES (?, 'opening_line', 4, 1, '2026-01-02T11:00:00Z', '2026-01-02')
+            """,
+            (duplicate.lastrowid,),
+        )
         await db.commit()
 
     assert await credit_reviews_from_game(path, game_ids[0]) == 0
     assert await credit_reviews_from_game(path, game_ids[1]) == 1
+    assert await credit_reviews_from_game(path, game_ids[1]) == 0
+    assert await credit_reviews_from_game(path, game_ids[2]) == 0
+    assert await credit_reviews_from_game(path, game_ids[3]) == 0
+    summary = await get_daily_workout_session(path)
+    assert {section.section_id: (section.encounters_correct, section.encounters_incorrect, section.encounters_indeterminate)
+            for section in summary.opening_trail_reviews} == {sections[0]: (0, 0, 0), sections[1]: (1, 1, 1)}
     async with get_db(path) as db:
         row = await (
             await db.execute(
@@ -313,3 +370,31 @@ async def test_chapter_credit_requires_the_players_discriminating_move(tmp_path:
             )
         ).fetchone()
         assert tuple(row) == (f"trail_sec:{sections[1]}", 5)
+        encounters = await (await db.execute(
+            "SELECT outcome, awarded FROM review_ingame_encounters WHERE game_id = ? ORDER BY awarded DESC",
+            (game_ids[1],),
+        )).fetchall()
+        assert [tuple(event) for event in encounters] == [("correct", 1), ("correct", 0)]
+
+        original = await (await db.execute("SELECT * FROM games WHERE id = ?", (game_ids[1],))).fetchone()
+        moves = await (await db.execute(
+            "SELECT ply, phase, fen_before, played_uci, best_uci, cp_loss, is_user_move "
+            "FROM game_moves WHERE game_id = ?",
+            (game_ids[1],),
+        )).fetchall()
+        await db.execute("DELETE FROM games WHERE id = ?", (original["id"],))
+        fields = ("source", "external_id", "pgn_raw", "white", "black", "user_color", "time_class", "result", "played_at")
+        imported = await db.execute(
+            "INSERT INTO games (source, external_id, pgn_raw, white, black, user_color, time_class, result, played_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            tuple(original[field] for field in fields),
+        )
+        await db.executemany(
+            "INSERT INTO game_moves(game_id, ply, phase, fen_before, played_uci, best_uci, cp_loss, is_user_move) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(imported.lastrowid, *move) for move in moves],
+        )
+        await db.commit()
+
+    assert await credit_reviews_from_game(path, imported.lastrowid) == 0
+    assert (await get_daily_workout_session(path)).recent_ingame_credits == 1

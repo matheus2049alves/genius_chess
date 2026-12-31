@@ -36,7 +36,8 @@ docs/
 │   ├── 0017-hybrid-branching-repertoire-and-unlocked-mastery.md
 │   ├── 0018-repertoire-coverage-gap-audit.md
 │   ├── 0019-active-recall-interleaved-branches-and-sparring.md
-│   └── 0020-openings-quiescence-free-analysis-and-move-judgments.md
+│   ├── 0020-openings-quiescence-free-analysis-and-move-judgments.md
+│   └── 0021-durable-drill-attempts.md
 └── sprints/                                   # Relatórios de entrega e evidências por sprint
     ├── sprint-00-01-report.md
     ├── sprint-02-report.md
@@ -58,7 +59,8 @@ docs/
     ├── sprint-18-report.md
     ├── sprint-19-report.md
     ├── sprint-20-report.md
-    └── sprint-21-report.md
+    ├── sprint-21-report.md
+    └── sprint-22-report.md
 ```
 
 ## Fluxo de Engenharia

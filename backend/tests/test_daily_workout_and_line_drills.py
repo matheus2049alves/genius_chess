@@ -302,3 +302,54 @@ async def test_daily_queue_resolves_shared_positions_in_the_selected_rhythm(tmp_
 
     both = await get_daily_workout_session(path, time_class="rapid,blitz", daily_goal=3)
     assert {item.game_id for item in both.items} == {None, game_ids[0], game_ids[2]}
+
+
+async def test_failed_review_due_next_local_morning_before_new_cards(tmp_path, monkeypatch) -> None:
+    import time
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from app.services import review_presentations, srs_service
+
+    class Clock(datetime):
+        current = datetime(2026, 12, 31, 2, 50, tzinfo=UTC)  # 23h50 de 30/12 em São Paulo.
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current.astimezone(tz) if tz else cls.current.astimezone().replace(tzinfo=None)
+
+    try:
+        with monkeypatch.context() as clock:
+            clock.setenv("TZ", "America/Sao_Paulo")
+            time.tzset()
+            clock.setattr(review_presentations, "datetime", Clock)
+            clock.setattr(srs_service, "datetime", Clock)
+            path = tmp_path / "morning.db"
+            await init_db(path)
+            async with get_db(path) as db:
+                await db.executemany(
+                    "INSERT INTO repertoire_lines (side, name, root_fen, moves_uci_json) VALUES ('white', ?, ?, ?)",
+                    [(f"Linha {idx}", chess.STARTING_FEN, '["d2d4"]') for idx in range(221)],
+                )
+                await db.execute(
+                    "INSERT INTO review_items (kind, ref_id, due_at) "
+                    "SELECT 'opening_line', 'rep_line:' || id, '2026-12-27T12:00:00Z' FROM repertoire_lines"
+                )
+                await db.commit()
+            pid, sid = str(uuid4()), str(uuid4())
+            await review_presentations.start_presentation(path, "user", pid, sid, 221, "daily", "rapid", None, None)
+            await review_presentations.record_attempt(path, "user", pid, 1, "reveal", None)
+            result = await review_presentations.complete_presentation(path, "user", pid, 1)
+            assert result["classification"] == "revealed"
+            assert result["due_at"] == "2026-12-31T03:00:00Z"
+            assert result["due_date"] == "2026-12-31"
+            assert result["completed_today"] == 1
+
+            Clock.current = datetime(2026, 12, 31, 11, tzinfo=UTC)
+            morning = await srs_service.get_daily_workout_session(path, daily_goal=1, time_class="rapid")
+            assert morning.items[0].id == 221
+            assert morning.active_due_count == 1
+            assert morning.backlog_new_count == 220
+            assert morning.completed_today == 0
+    finally:
+        time.tzset()

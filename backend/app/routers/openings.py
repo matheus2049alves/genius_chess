@@ -337,6 +337,7 @@ async def post_section_test_result(
             score=payload.score,
             total=payload.total,
             missed_moves=[m.model_dump() for m in payload.missed_moves],
+            presented_version=payload.study_version,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

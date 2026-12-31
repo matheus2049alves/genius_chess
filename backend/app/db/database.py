@@ -61,6 +61,13 @@ async def init_db(db_path: Path) -> None:
                     f"ALTER TABLE opening_trail_sections ADD COLUMN {col_name} {col_def};"
                 )
 
+        test_cols = {
+            str(row[1])
+            for row in await (await db.execute("PRAGMA table_info(opening_section_tests);")).fetchall()
+        }
+        if "study_version" not in test_cols:
+            await db.execute("ALTER TABLE opening_section_tests ADD COLUMN study_version TEXT;")
+
         # Desbloqueio global das seções legadas e backfill de mastery_state
         await db.execute(
             """

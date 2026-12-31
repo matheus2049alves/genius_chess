@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -9,6 +10,12 @@ from app.schemas.reviews import (
     DailySessionResponse,
     FocusDrillRequest,
     OpeningTrailReviewSummaryResponse,
+    PresentationAttemptRequest,
+    PresentationCompleteRequest,
+    PresentationCompletionResponse,
+    PresentationResponse,
+    PresentationStartRequest,
+    PresentationStateResponse,
     ReviewAnswerRequest,
     ReviewAnswerResponse,
     ReviewDrillItemResponse,
@@ -18,6 +25,13 @@ from app.schemas.reviews import (
     ReviewMoveCheckRequest,
     ReviewMoveCheckResponse,
     ReviewStatsResponse,
+)
+from app.services.review_presentations import (
+    ReviewConflict,
+    complete_presentation,
+    record_attempt,
+    resume_presentation,
+    start_presentation,
 )
 from app.services.srs_service import (
     answer_review_item,
@@ -76,6 +90,8 @@ async def daily_session(
     kind: Literal["opening_line", "tactic", "game_blunder", "endgame"] | None = Query(default=None),
     time_class: str | None = Query(default=None),
     include_extra: bool = Query(default=False),
+    session_id: UUID | None = None,
+    resume_item_id: int | None = Query(default=None),
 ) -> DailySessionResponse:
     settings = request.app.state.settings
     session = await get_daily_workout_session(
@@ -85,12 +101,21 @@ async def daily_session(
         time_class=time_class,
         include_extra=include_extra,
     )
+    presentation = None
+    if session_id:
+        rhythm = time_class if time_class in ("rapid", "blitz") else "rapid,blitz"
+        presentation = await resume_presentation(
+            settings.database_path, settings.chesscom_default_username.casefold(),
+            str(session_id), rhythm, kind if resume_item_id is None else None, resume_item_id,
+        )
     return DailySessionResponse(
+        presentation=presentation,
         daily_goal=session.daily_goal,
         active_due_count=session.active_due_count,
         backlog_new_count=session.backlog_new_count,
         items=[ReviewDrillItemResponse(**asdict(i)) for i in session.items],
         recent_ingame_credits=session.recent_ingame_credits,
+        recent_legacy_ingame_credits=session.recent_legacy_ingame_credits,
         opening_trail_reviews=[
             OpeningTrailReviewSummaryResponse(**asdict(t)) for t in session.opening_trail_reviews
         ],
@@ -118,6 +143,56 @@ async def focus_drill(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ReviewDrillItemResponse(**asdict(item))
+
+
+def _presentation_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(404, detail=str(exc))
+    if isinstance(exc, ReviewConflict):
+        return HTTPException(409, detail=str(exc))
+    return HTTPException(400, detail=str(exc))
+
+
+@router.put("/presentations", response_model=PresentationResponse)
+async def present_drill(payload: PresentationStartRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    try:
+        return await start_presentation(
+            settings.database_path, settings.chesscom_default_username.casefold(),
+            str(payload.id), str(payload.session_id), payload.item_id,
+            payload.origin, payload.rhythm, payload.game_id, payload.ply,
+        )
+    except (LookupError, ValueError) as exc:
+        raise _presentation_error(exc) from exc
+
+
+@router.put("/presentations/{presentation_id}/attempts", response_model=PresentationStateResponse)
+async def observe_attempt(presentation_id: UUID, payload: PresentationAttemptRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    engine = (
+        getattr(request.app.state, "interactive_engine", None)
+        if getattr(request.app.state, "engine_ready_to_run", False)
+        else None
+    )
+    try:
+        return await record_attempt(
+            settings.database_path, settings.chesscom_default_username.casefold(),
+            str(presentation_id), payload.sequence, payload.action, payload.played_uci, payload.active_ms, engine,
+        )
+    except (LookupError, ValueError) as exc:
+        raise _presentation_error(exc) from exc
+
+
+@router.put("/presentations/{presentation_id}/completion", response_model=PresentationCompletionResponse)
+async def finish_drill(presentation_id: UUID, payload: PresentationCompleteRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    try:
+        return await complete_presentation(
+            settings.database_path, settings.chesscom_default_username.casefold(),
+            str(presentation_id), payload.quality,
+        )
+    except (LookupError, ValueError) as exc:
+        raise _presentation_error(exc) from exc
 
 
 @router.post("/{item_id}/check-move", response_model=ReviewMoveCheckResponse)

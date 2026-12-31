@@ -56,7 +56,7 @@ from app.services.repertoire_coverage import (
     compute_opening_coverage,
     compute_section_step_personal_stats,
 )
-from app.services.srs_service import compute_sm2_next
+from app.services.srs_service import _local_due_at, compute_sm2_next, study_version
 from app.services.weakness_report import (
     DEFAULT_TIME_CLASSES,
     fetch_player_ratings,
@@ -352,6 +352,7 @@ class SectionLearnData:
     layer: str = "trunk"
     mastery_state: str = "unseen"
     contrast_note: ContrastNote | None = None
+    study_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -650,22 +651,23 @@ async def _upgrade_opening_sections_to_v2(
     )
 
     if is_legacy_empty:
-        # Verifica se havia testes ou SRS vinculados antes de limpar
         old_ids = [int(r["id"]) for r in existing_rows]
         had_completed = any(str(r["status"]) == "completed" for r in existing_rows)
         ph = ",".join("?" for _ in old_ids)
-        tests_cnt = int(
-            (
-                await (
-                    await db.execute(
-                        f"SELECT COUNT(*) FROM opening_section_tests WHERE section_id IN ({ph})",
-                        old_ids,
-                    )
-                ).fetchone()
-            )[0]
-        )
-        if tests_cnt == 0:
-            # Remove referências SRS antigas órfãs? Mantém se houver, apenas desvincula se vazio
+        linked = await (
+            await db.execute(
+                f"""
+                SELECT EXISTS (
+                    SELECT 1 FROM opening_section_tests WHERE section_id IN ({ph})
+                ) OR EXISTS (
+                    SELECT 1 FROM review_items
+                    WHERE ref_id IN (SELECT 'trail_sec:' || id FROM opening_trail_sections WHERE id IN ({ph}))
+                )
+                """,
+                (*old_ids, *old_ids),
+            )
+        ).fetchone()
+        if not linked[0]:
             await db.execute(
                 f"DELETE FROM opening_trail_sections WHERE id IN ({ph})",
                 old_ids,
@@ -2011,6 +2013,9 @@ async def get_section_learn_data(
         layer=str(sec_row["layer"] or "trunk"),
         mastery_state=str(sec_row["mastery_state"] or "unseen"),
         contrast_note=contrast_obj,
+        study_version=study_version(
+            sec_row["start_fen"], json.loads(sec_row["moves_uci_json"]), sec_row["critical_ply_offset"],
+        ),
     )
 
 
@@ -2021,6 +2026,7 @@ async def submit_section_test_result(
     score: int,
     total: int,
     missed_moves: Sequence[dict[str, str]],
+    presented_version: str | None = None,
 ) -> SectionTestSubmitResult:
     now_dt = datetime.now(tz=UTC)
     now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2034,6 +2040,13 @@ async def submit_section_test_result(
         ).fetchone()
         if sec_row is None:
             raise LookupError(f"Seção {section_id} não encontrada.")
+
+        if presented_version is not None:
+            current_version = study_version(
+                sec_row["start_fen"], json.loads(sec_row["moves_uci_json"]), sec_row["critical_ply_offset"],
+            )
+            if presented_version != current_version:
+                raise ValueError("O capítulo foi atualizado. Reabra o teste.")
 
         effective_total = max(1, total)
         clamped_score = max(0, min(effective_total, score))
@@ -2147,7 +2160,7 @@ async def submit_section_test_result(
             if existing_srs is None:
                 due_days = 3
                 new_ease, new_streak = 2.5, 1
-                due_at = (now_dt + timedelta(days=due_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                due_at = _local_due_at(now_dt.astimezone().date(), due_days)
                 cur_srs = await db.execute(
                     """
                     INSERT INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
@@ -2166,7 +2179,7 @@ async def submit_section_test_result(
                     now=now_dt,
                 )
                 due_days = max(3, sm2_int)
-                due_at = (now_dt + timedelta(days=due_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                due_at = _local_due_at(now_dt.astimezone().date(), due_days)
                 await db.execute(
                     """
                     UPDATE review_items
@@ -2178,7 +2191,7 @@ async def submit_section_test_result(
             srs_label = f"em {due_days} dias"
         else:
             due_days = 1
-            due_at = (now_dt + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            due_at = _local_due_at(now_dt.astimezone().date(), due_days)
             if existing_srs is None:
                 cur_srs = await db.execute(
                     """
@@ -2206,8 +2219,8 @@ async def submit_section_test_result(
             INSERT INTO opening_section_tests (
                 section_id, score, total, pass_threshold, passed,
                 missed_moves_json, needs_relearn, repeated_missed_json,
-                unlocked_next_section_id, srs_review_item_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                unlocked_next_section_id, srs_review_item_id, study_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 section_id,
@@ -2220,6 +2233,7 @@ async def submit_section_test_result(
                 json.dumps(repeated_missed_san, ensure_ascii=False),
                 unlocked_next_id,
                 srs_item_id,
+                presented_version,
             ),
         )
 

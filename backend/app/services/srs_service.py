@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,9 @@ class OpeningTrailReviewSummary:
     missed_moves_san: list[str] = field(default_factory=list)
     needs_relearn: bool = False
     repeated_missed_san: list[str] = field(default_factory=list)
+    encounters_correct: int = 0
+    encounters_incorrect: int = 0
+    encounters_indeterminate: int = 0
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,7 @@ class DailySessionResult:
     backlog_new_count: int
     items: list[ReviewDrillItem]
     recent_ingame_credits: int = 0
+    recent_legacy_ingame_credits: int = 0
     opening_trail_reviews: list[OpeningTrailReviewSummary] = field(default_factory=list)
     completed_today: int = 0
 
@@ -131,6 +136,7 @@ class MoveCheckResult:
     cp_loss: int | None
     win_pct_loss: float | None
     feedback: str
+    validation_available: bool = True
 
 
 @dataclass(frozen=True)
@@ -161,6 +167,36 @@ class ReviewStats:
     by_kind_total: dict[str, int]
     by_kind_due: dict[str, int]
     completed_today: int = 0
+
+
+# Also used by startup maintenance, where streak zero can mean a failed review.
+_STUDIED_SQL = """(
+    r.streak > 0
+    OR EXISTS (SELECT 1 FROM review_logs l WHERE l.review_item_id = r.id)
+    OR EXISTS (SELECT 1 FROM opening_section_tests t WHERE t.srs_review_item_id = r.id)
+    OR EXISTS (SELECT 1 FROM srs_ingame_credits c WHERE c.review_item_id = r.id)
+    OR EXISTS (SELECT 1 FROM review_ingame_encounters e WHERE e.review_item_id = r.id)
+)"""
+
+
+_PROTECTED_SQL = f"""(
+    {_STUDIED_SQL}
+    OR EXISTS (SELECT 1 FROM review_presentations p WHERE p.review_item_id = r.id)
+)"""
+
+
+def study_version(fen: str, moves: list[str], offset: int = 0) -> str:
+    snapshot = json.dumps([fen, moves, offset], separators=(",", ":"))
+    return hashlib.sha256(snapshot.encode()).hexdigest()
+
+
+def _utc_stamp(now: datetime) -> str:
+    return now.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def _local_due_at(day: date, interval: int) -> str:
+    midnight = datetime.combine(day + timedelta(days=interval), time.min)
+    return midnight.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _local_today_iso() -> str:
@@ -282,9 +318,10 @@ async def prune_noisy_untouched_reviews(db_path: Path) -> int:
     """Remove apenas drills nunca estudados (streak=0) sem queda real de Win% ou rep:<id>:<ply> antigos."""
     to_delete: list[int] = []
     async with get_db(db_path) as db:
+        await db.execute("BEGIN IMMEDIATE")
         move_rows = await (
             await db.execute(
-                """
+                f"""
                 SELECT
                     r.id AS item_id,
                     m.phase,
@@ -295,7 +332,7 @@ async def prune_noisy_untouched_reviews(db_path: Path) -> int:
                 FROM review_items r
                 JOIN game_moves m ON r.ref_id = ('move:' || m.id)
                 JOIN games g ON g.id = m.game_id
-                WHERE r.streak = 0
+                WHERE NOT {_PROTECTED_SQL}
                 """
             )
         ).fetchall()
@@ -313,7 +350,9 @@ async def prune_noisy_untouched_reviews(db_path: Path) -> int:
                 to_delete.append(int(row["item_id"]))
 
         legacy_rep_rows = await (
-            await db.execute("SELECT id FROM review_items WHERE streak = 0 AND ref_id LIKE 'rep:%'")
+            await db.execute(
+                f"SELECT id FROM review_items r WHERE r.ref_id LIKE 'rep:%' AND NOT {_PROTECTED_SQL}"
+            )
         ).fetchall()
         for row in legacy_rep_rows:
             to_delete.append(int(row["id"]))
@@ -416,14 +455,15 @@ async def deduplicate_untouched_opening_reviews(db_path: Path) -> int:
     migrated = 0
     to_delete: list[int] = []
     async with get_db(db_path) as db:
+        await db.execute("BEGIN IMMEDIATE")
         rows = await (
             await db.execute(
-                """
+                f"""
                 SELECT r.id AS item_id, r.due_at, m.fen_before, g.user_color
                 FROM review_items r
                 JOIN game_moves m ON r.ref_id = ('move:' || m.id)
                 JOIN games g ON g.id = m.game_id
-                WHERE r.kind = 'opening_line' AND r.streak = 0
+                WHERE r.kind = 'opening_line' AND NOT {_PROTECTED_SQL}
                 """
             )
         ).fetchall()
@@ -603,184 +643,271 @@ async def generate_review_items_for_game(db_path: Path, game_id: int) -> int:
     return inserted
 
 
-async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
-    """Dá crédito SM-2 (quality=4) se o usuário acertou em partida real uma posição já no SRS."""
-    now_iso = datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    credited = 0
+def _game_started_at(game: Any) -> datetime | None:
+    """Chess.com UTCDate/UTCTime are the start tags. played_at may be the end."""
+    headers = chess.pgn.read_headers(io.StringIO(game["pgn_raw"]))
+    if not headers:
+        return None
+    utc_time = headers.get("UTCTime", "")
+    if headers.get("StartTime", utc_time) != utc_time:
+        return None
+    try:
+        started = datetime.strptime(
+            f"{headers.get('UTCDate', '')} {utc_time}", "%Y.%m.%d %H:%M:%S",
+        ).replace(tzinfo=UTC)
+        played = datetime.fromisoformat(game["played_at"])
+        return started if played.tzinfo is not None and started <= played else None
+    except ValueError:
+        return None
 
-    async with get_db(db_path) as db:
-        game_row = await (
-            await db.execute("SELECT user_color FROM games WHERE id = ?", (game_id,))
-        ).fetchone()
-        if game_row is None:
-            return 0
-        uc = str(game_row["user_color"])
 
-        move_rows = await (
+async def _chapter_decisions(db: Any, side: str) -> list[tuple[Any, str, str, str]]:
+    rows = await (
+        await db.execute(
+            """
+            SELECT r.id, s.start_fen, s.moves_uci_json, s.critical_ply_offset
+            FROM opening_trail_sections s
+            JOIN repertoire_openings o ON o.id = s.opening_id
+            LEFT JOIN review_items r ON r.ref_id = ('trail_sec:' || s.id)
+            WHERE o.side = ?
+            """,
+            (side,),
+        )
+    ).fetchall()
+    initial_key = normalize_fen_key(chess.Board())
+    color = side == "white"
+    chapters = []
+    shared: Counter[tuple[str, str]] = Counter()
+    for row in rows:
+        decisions = []
+        try:
+            board = chess.Board(row["start_fen"])
+            moves = json.loads(row["moves_uci_json"])
+            if not isinstance(moves, list):
+                continue
+            for step, uci in enumerate(moves):
+                if board.turn == color:
+                    decisions.append((step, normalize_fen_key(board), uci))
+                board.push_uci(uci)
+        except (ValueError, TypeError):
+            continue
+        shared.update({(key, uci) for _, key, uci in decisions})
+        if row["id"] is not None:
+            chapters.append((row, moves, decisions))
+
+    result = []
+    for row, moves, decisions in chapters:
+        offset = row["critical_ply_offset"]
+        for step, key, uci in decisions:
+            if step >= offset and key != initial_key and shared[key, uci] == 1:
+                version = study_version(row["start_fen"], moves, offset)
+                result.append((row["id"], key, uci, version))
+                break
+    return result
+
+
+async def _decision_study(
+    db: Any, item_id: int, key: str, expected: str | None, version: str | None,
+) -> tuple[list[tuple[str, str | None]], bool]:
+    rows = await (
+        await db.execute(
+            """
+            SELECT p.snapshot_json, p.version, c.completed_at, a.fen
+            FROM review_presentations p
+            JOIN review_completions c ON c.presentation_id = p.id
+            JOIN review_attempts a ON a.presentation_id = p.id AND a.outcome IN ('correct', 'reveal')
+            WHERE p.review_item_id = ?
+            ORDER BY c.completed_at DESC, a.sequence DESC
+            """,
+            (item_id,),
+        )
+    ).fetchall()
+    evidence = []
+    for row in rows:
+        if _fast_fen_key(row["fen"]) != key or (version and row["version"] != version):
+            continue
+        # For chapters, a completed test or an exposed critical decision proves study
+        # of the version. For a position, use the expected move of the actual snapshot.
+        solution = expected if version else json.loads(row["snapshot_json"])["best_uci"]
+        evidence.append((row["completed_at"], solution))
+    if version:
+        tests = await (
             await db.execute(
-                """
-                SELECT ply, fen_before, played_uci, best_uci, eval_before_cp, eval_after_cp, cp_loss
-                FROM game_moves
-                WHERE game_id = ? AND is_user_move = 1
-                ORDER BY ply ASC
-                """,
+                "SELECT created_at, study_version FROM opening_section_tests WHERE srs_review_item_id = ?",
+                (item_id,),
+            )
+        ).fetchall()
+        evidence.extend((row["created_at"], expected) for row in tests if row["study_version"] == version)
+        return evidence, bool(rows or tests)
+
+    legacy = await (
+        await db.execute(
+            """
+            SELECT l.reviewed_at FROM review_logs l
+            LEFT JOIN review_completions c ON c.review_log_id = l.id
+            WHERE l.review_item_id = ? AND c.review_log_id IS NULL
+            """,
+            (item_id,),
+        )
+    ).fetchall()
+    # Grouped positions have no legacy record of the exact occurrence shown.
+    # The log proves prior study of the position, but the response must come
+    # from a matching snapshot or an unambiguous single-position reference.
+    evidence.extend((row["reviewed_at"], expected) for row in legacy)
+    return evidence, bool(rows or legacy)
+
+
+async def _encounter_accuracy(db: Any, move: Any, expected: str | None, side: str) -> str:
+    if not expected:
+        return "indeterminate"
+    if expected == move["played_uci"]:
+        return "correct"
+    before = to_user_pov(move["eval_before_cp"], side)
+    after = to_user_pov(move["eval_after_cp"], side)
+    same_reference = expected == move["best_uci"]
+    if not same_reference:
+        # The stockfish-best move in this game may differ from the studied line.
+        # Require an evaluation for the studied reply before judging equivalence.
+        board = chess.Board(move["fen_before"])
+        board.push_uci(expected)
+        row = await (
+            await db.execute("SELECT eval_cp FROM positions WHERE fen_key = ?", (normalize_fen_key(board),))
+        ).fetchone()
+        before = to_user_pov(row["eval_cp"], side) if row else None
+    if before is None or after is None:
+        if same_reference and move["cp_loss"] is not None:
+            return "correct" if move["cp_loss"] <= ALT_MOVE_MAX_CP_LOSS else "incorrect"
+        return "indeterminate"
+    if not same_reference:
+        close_to_expected = (
+            abs(before - after) <= ALT_MOVE_MAX_CP_LOSS
+            or abs(cp_to_win_pct(before) - cp_to_win_pct(after)) <= ALT_MOVE_MAX_WIN_LOSS
+        )
+        if close_to_expected:
+            return "correct"
+        return "incorrect" if after < before else "indeterminate"
+    if before - after <= ALT_MOVE_MAX_CP_LOSS or compute_win_pct_loss(before, after) <= ALT_MOVE_MAX_WIN_LOSS:
+        return "correct"
+    return "incorrect"
+
+
+async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
+    """Record opportunities after study, awarding at most once per imported decision."""
+    credited = 0
+    async with get_db(db_path) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        game = await (await db.execute("SELECT * FROM games WHERE id = ?", (game_id,))).fetchone()
+        if game is None:
+            return 0
+        side = game["user_color"]
+        started = _game_started_at(game)
+        rows = await (
+            await db.execute(
+                "SELECT * FROM game_moves WHERE game_id = ? AND is_user_move = 1 ORDER BY ply",
                 (game_id,),
             )
         ).fetchall()
+        matched: dict[str, list[Any]] = {}
+        for move in rows:
+            board = chess.Board(move["fen_before"])
+            if board.turn == (side == "white"):
+                matched.setdefault(normalize_fen_key(board), []).append(move)
 
-        accurate_by_fk: dict[str, tuple[int, str]] = {}
-        for mr in move_rows:
-            played_u = str(mr["played_uci"])
-            best_u = str(mr["best_uci"]) if mr["best_uci"] else None
-            eb = to_user_pov(mr["eval_before_cp"], uc)
-            ea = to_user_pov(mr["eval_after_cp"], uc)
-            cp_loss = int(mr["cp_loss"]) if mr["cp_loss"] is not None else 999
-            wp_loss = (
-                compute_win_pct_loss(eb, ea) if (eb is not None and ea is not None) else 99.0
-            )
-            if (best_u and played_u == best_u) or cp_loss <= ALT_MOVE_MAX_CP_LOSS or wp_loss <= ALT_MOVE_MAX_WIN_LOSS:
-                fk = _fast_fen_key(str(mr["fen_before"]))
-                accurate_by_fk.setdefault(fk, (int(mr["ply"]), played_u))
-
-        if not accurate_by_fk:
-            return 0
-
-        candidate_items: list[tuple[Any, str]] = []
-        # 1) pos:<uc>:<fen_key>
-        pos_refs = [f"pos:{uc}:{fk}" for fk in accurate_by_fk]
-        for idx in range(0, len(pos_refs), 450):
-            chunk = pos_refs[idx : idx + 450]
-            ph = ",".join("?" for _ in chunk)
-            rows = await (
-                await db.execute(
-                    f"""
-                    SELECT id, ref_id, ease, interval_days, streak, due_at
-                    FROM review_items
-                    WHERE ref_id IN ({ph}) AND (due_at <= ? OR streak > 0)
-                    """,
-                    [*chunk, now_iso],
+        candidates = await _chapter_decisions(db, side)
+        items = await (
+            await db.execute(
+                f"""
+                SELECT r.id, r.ref_id, m.fen_before, m.best_uci, c.trigger_fen, c.opp_blunder_uci, c.line_uci_json
+                FROM review_items r
+                LEFT JOIN game_moves m ON m.id = CASE WHEN r.ref_id LIKE 'move:%'
+                     THEN CAST(substr(r.ref_id, 6) AS INTEGER) END
+                LEFT JOIN games g ON g.id = m.game_id
+                LEFT JOIN crushing_lines c ON c.id = CASE WHEN r.ref_id LIKE 'crushing:%'
+                     THEN CAST(substr(r.ref_id, 10) AS INTEGER) END
+                WHERE {_STUDIED_SQL} AND (
+                    (m.game_id != ? AND g.user_color = ?)
+                    OR r.ref_id LIKE ?
+                    OR c.side = ?
                 )
-            ).fetchall()
-            for r in rows:
-                fk = str(r["ref_id"]).split(":", 2)[2]
-                candidate_items.append((r, fk))
-
-        # 2) move:<id> de outras partidas
-        m_rows = await (
-            await db.execute(
-                """
-                SELECT r.id, r.ref_id, r.ease, r.interval_days, r.streak, r.due_at, m.fen_before
-                FROM review_items r
-                JOIN game_moves m ON r.ref_id = ('move:' || m.id)
-                WHERE m.game_id != ? AND (r.due_at <= ? OR r.streak > 0)
+                ORDER BY r.id
                 """,
-                (game_id, now_iso),
+                (game_id, side, f"pos:{side}:%", side),
             )
         ).fetchall()
-        for r in m_rows:
-            fk = _fast_fen_key(str(r["fen_before"]))
-            if fk in accurate_by_fk:
-                candidate_items.append((r, fk))
+        for item in items:
+            expected = item["best_uci"]
+            if item["ref_id"].startswith("pos:"):
+                key = item["ref_id"].split(":", 2)[2]
+            elif item["trigger_fen"]:
+                board = chess.Board(item["trigger_fen"])
+                board.push_uci(item["opp_blunder_uci"])
+                key = normalize_fen_key(board)
+                expected = next(iter(json.loads(item["line_uci_json"])), None)
+            else:
+                key = _fast_fen_key(item["fen_before"])
+            if key in matched:
+                candidates.append((item["id"], key, expected, None))
 
-        # 3) crushing:<id> (posição pós-opp_blunder_uci)
-        c_rows = await (
-            await db.execute(
-                """
-                SELECT r.id, r.ref_id, r.ease, r.interval_days, r.streak, r.due_at,
-                       c.trigger_fen, c.opp_blunder_uci
-                FROM review_items r
-                JOIN crushing_lines c ON r.ref_id = ('crushing:' || c.id)
-                WHERE c.side = ? AND (r.due_at <= ? OR r.streak > 0)
-                """,
-                (uc, now_iso),
-            )
-        ).fetchall()
-        for r in c_rows:
-            try:
-                b = chess.Board(str(r["trigger_fen"]))
-                b.push(chess.Move.from_uci(str(r["opp_blunder_uci"])))
-                fk = normalize_fen_key(b)
-                if fk in accurate_by_fk:
-                    candidate_items.append((r, fk))
-            except ValueError:
+        now = datetime.now(UTC)
+        advanced_items: set[int] = set()
+        for item_id, key, expected, version in sorted(candidates):
+            moves = matched.get(key, [])
+            if not moves:
                 continue
-
-        # 4) Capítulos. Compare também com capítulos que ainda não estão no SRS.
-        ts_rows = await (
-            await db.execute(
-                """
-                SELECT r.id, r.ref_id, r.ease, r.interval_days, r.streak, r.due_at,
-                       s.start_fen, s.moves_uci_json, s.critical_ply_offset
-                FROM opening_trail_sections s
-                JOIN repertoire_openings o ON o.id = s.opening_id
-                LEFT JOIN review_items r ON r.ref_id = ('trail_sec:' || s.id)
-                    AND (r.due_at <= ? OR r.streak > 0)
-                WHERE o.side = ?
-                """,
-                (now_iso, uc),
-            )
-        ).fetchall()
-        target_chess_color = chess.WHITE if uc == "white" else chess.BLACK
-        initial_key = normalize_fen_key(chess.Board())
-        chapter_decisions: list[tuple[Any, list[tuple[int, str, str]]]] = []
-        chapters_by_decision: Counter[tuple[str, str]] = Counter()
-        for row in ts_rows:
-            decisions: list[tuple[int, str, str]] = []
-            try:
-                board = chess.Board(str(row["start_fen"]))
-                moves = json.loads(str(row["moves_uci_json"]))
-                if not isinstance(moves, list):
+            evidence, studied = await _decision_study(db, item_id, key, expected, version)
+            if not studied:
+                continue
+            previous = [
+                (datetime.fromisoformat(at), solution) for at, solution in evidence
+                if started and datetime.fromisoformat(at) < started
+            ]
+            if started and evidence and not previous:
+                continue  # All proven study happened after this game began.
+            solution = max(previous, key=lambda event: event[0])[1] if previous else expected
+            for move in moves:
+                outcome = await _encounter_accuracy(db, move, solution, side) if previous else "indeterminate"
+                already_awarded = await (
+                    await db.execute(
+                        """
+                        SELECT 1 FROM srs_ingame_credits WHERE game_id = ? AND ply = ?
+                        UNION ALL
+                        SELECT 1 FROM review_ingame_encounters
+                        WHERE source = ? AND external_id = ? AND ply = ? AND awarded = 1
+                        LIMIT 1
+                        """,
+                        (game_id, move["ply"], game["source"], game["external_id"], move["ply"]),
+                    )
+                ).fetchone()
+                awarded = outcome == "correct" and already_awarded is None and item_id not in advanced_items
+                inserted = await db.execute(
+                    """
+                    INSERT OR IGNORE INTO review_ingame_encounters
+                        (review_item_id, game_id, source, external_id, ply, fen_key, expected_uci,
+                         played_uci, started_at, outcome, awarded, observed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (item_id, game_id, game["source"], game["external_id"], move["ply"], key, solution,
+                     move["played_uci"], _utc_stamp(started) if started else None, outcome, int(awarded), _utc_stamp(now)),
+                )
+                if inserted.rowcount != 1 or not awarded:
                     continue
-                for idx, uci in enumerate(moves):
-                    move = chess.Move.from_uci(str(uci))
-                    if move not in board.legal_moves:
-                        raise ValueError("Lance ilegal no capítulo")
-                    if board.turn == target_chess_color:
-                        decisions.append((idx, normalize_fen_key(board), move.uci()))
-                    board.push(move)
-            except (ValueError, TypeError):
-                continue
-
-            chapters_by_decision.update({(key, uci) for _, key, uci in decisions})
-            if row["id"] is not None:
-                chapter_decisions.append((row, decisions))
-
-        for row, decisions in chapter_decisions:
-            offset = max(0, int(row["critical_ply_offset"] or 0))
-            for idx, key, uci in decisions:
-                if idx < offset or key == initial_key or chapters_by_decision[key, uci] > 1:
-                    continue
-                if key in accurate_by_fk and accurate_by_fk[key][1] == uci:
-                    candidate_items.append((row, key))
-                break
-
-        for item_row, fk in candidate_items:
-            item_id = int(item_row["id"])
-            ply, played_u = accurate_by_fk[fk]
-            ins = await db.execute(
-                """
-                INSERT OR IGNORE INTO srs_ingame_credits (review_item_id, game_id, ply, fen_key, played_uci)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (item_id, game_id, ply, fk, played_u),
-            )
-            if ins.rowcount != 1:
-                continue
-            new_ease, new_interval, new_streak, new_due_at = compute_sm2_next(
-                ease=float(item_row["ease"]),
-                interval_days=int(item_row["interval_days"]),
-                streak=int(item_row["streak"]),
-                quality=4,
-            )
-            await db.execute(
-                """
-                UPDATE review_items
-                SET ease = ?, interval_days = ?, streak = ?, due_at = ?
-                WHERE id = ?
-                """,
-                (new_ease, new_interval, new_streak, new_due_at, item_id),
-            )
-            credited += 1
+                item = await (await db.execute("SELECT * FROM review_items WHERE id = ?", (item_id,))).fetchone()
+                ease, interval, streak, _ = compute_sm2_next(
+                    item["ease"], item["interval_days"], item["streak"], 4, now,
+                )
+                await db.execute(
+                    "UPDATE review_items SET ease = ?, interval_days = ?, streak = ?, due_at = ? WHERE id = ?",
+                    (ease, interval, streak, _local_due_at(now.astimezone().date(), interval), item_id),
+                )
+                await db.execute(
+                    """
+                    INSERT INTO srs_ingame_credits (review_item_id, game_id, ply, fen_key, played_uci)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (item_id, game_id, move["ply"], key, move["played_uci"]),
+                )
+                advanced_items.add(item_id)
+                credited += 1
         await db.commit()
     return credited
 
@@ -797,6 +924,7 @@ async def _resolve_review_item(
     db: Any,
     row: Any,
     time_classes: tuple[str, ...] | None = None,
+    occurrence: tuple[int, int] | None = None,
 ) -> ReviewDrillItem | None:
     item_id = int(row["id"])
     kind = str(row["kind"])
@@ -815,6 +943,7 @@ async def _resolve_review_item(
         rhythm_condition = ""
         if time_classes:
             rhythm_condition = f"AND g.time_class IN ({','.join('?' for _ in time_classes)})"
+        occurrence_condition = "AND m.game_id = ? AND m.ply = ?" if occurrence else ""
         occ_rows = await (
             await db.execute(
                 f"""
@@ -830,9 +959,10 @@ async def _resolve_review_item(
                   AND m.played_uci != m.best_uci
                   AND m.fen_before >= ? AND m.fen_before < ?
                   {rhythm_condition}
+                  {occurrence_condition}
                 ORDER BY g.played_at DESC, m.cp_loss DESC, m.id DESC
                 """,
-                (target_color, target_fk + " ", target_fk + "!", *(time_classes or ())),
+                (target_color, target_fk + " ", target_fk + "!", *(time_classes or ()), *(occurrence or ())),
             )
         ).fetchall()
         occ_rows = [
@@ -1385,8 +1515,8 @@ async def get_daily_workout_session(
             await db.execute(
                 f"""
                 WITH due AS (
-                    SELECT id, kind, ref_id, ease, interval_days, due_at, streak
-                    FROM review_items
+                    SELECT r.*, {_STUDIED_SQL} AS studied
+                    FROM review_items r
                     WHERE due_at <= ? AND (? IS NULL OR kind = ?)
                 ),
                 position_dates AS (
@@ -1407,9 +1537,13 @@ async def get_daily_workout_session(
                 )
                 SELECT d.*, COALESCE(g.played_at, p.played_at) AS played_at,
                        CASE
-                           WHEN d.streak > 0 THEN 0
-                           WHEN g.id IS NULL AND p.id IS NULL THEN 1
-                           ELSE 2
+                           WHEN d.studied AND d.streak = 0 AND (
+                               EXISTS (SELECT 1 FROM review_logs l WHERE l.review_item_id = d.id)
+                               OR EXISTS (SELECT 1 FROM opening_section_tests t WHERE t.srs_review_item_id = d.id)
+                           ) THEN 0
+                           WHEN d.studied THEN 1
+                           WHEN g.id IS NULL AND p.id IS NULL THEN 2
+                           ELSE 3
                        END AS priority
                 FROM due d
                 LEFT JOIN game_moves m ON d.ref_id LIKE 'move:%'
@@ -1434,7 +1568,7 @@ async def get_daily_workout_session(
                        WHERE c.id = CAST(substr(d.ref_id, 10) AS INTEGER)
                          AND d.ref_id = 'crushing:' || c.id
                    ))
-                ORDER BY priority, CASE WHEN d.streak > 0 THEN d.due_at END,
+                ORDER BY priority, CASE WHEN d.studied THEN d.due_at END,
                          played_at DESC, d.due_at, d.id
                 """,
                 (
@@ -1443,7 +1577,7 @@ async def get_daily_workout_session(
                 ),
             )
         ).fetchall()
-        active_due_count = sum(row["streak"] > 0 for row in candidates)
+        active_due_count = sum(row["studied"] for row in candidates)
         backlog_new_count = len(candidates) - active_due_count
 
         items: list[ReviewDrillItem] = []
@@ -1456,7 +1590,7 @@ async def get_daily_workout_session(
             if resolved is None:
                 continue
             if resolved.game_id is not None:
-                if resolved.game_id in seen_games:
+                if row["priority"] != 0 and resolved.game_id in seen_games:
                     repeated_games.append(resolved)
                     continue
                 seen_games.add(resolved.game_id)
@@ -1464,16 +1598,22 @@ async def get_daily_workout_session(
         items.extend(repeated_games[:target_fetch - len(items)])
 
         cutoff_30d = (datetime.now(tz=UTC) - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        recent_ingame_credits = int(
-            (
-                await (
-                    await db.execute(
-                        "SELECT COUNT(*) FROM srs_ingame_credits WHERE credited_at >= ?",
-                        (cutoff_30d,),
-                    )
-                ).fetchone()
-            )[0]
-        )
+        credits = await (
+            await db.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM review_ingame_encounters e
+                     WHERE e.awarded = 1 AND e.observed_at >= ?) AS confirmed,
+                    (SELECT COUNT(*) FROM srs_ingame_credits c
+                     WHERE c.credited_at >= ? AND NOT EXISTS (
+                        SELECT 1 FROM review_ingame_encounters e
+                        WHERE e.review_item_id = c.review_item_id
+                          AND e.game_id = c.game_id AND e.ply = c.ply AND e.awarded = 1
+                     )) AS legacy
+                """,
+                (cutoff_30d, cutoff_30d),
+            )
+        ).fetchone()
 
         # Bloco "Vindo das aberturas" (todos os trail_sec:% agendados)
         trail_srs_rows = await (
@@ -1481,7 +1621,13 @@ async def get_daily_workout_session(
                 """
                 SELECT r.id AS review_item_id, r.due_at, r.interval_days, r.streak,
                        s.id AS section_id, s.opening_id, s.order_index, s.title AS section_title,
-                       o.name AS opening_name, o.side
+                       o.name AS opening_name, o.side,
+                       (SELECT COUNT(*) FROM review_ingame_encounters e
+                        WHERE e.review_item_id = r.id AND e.outcome = 'correct') AS encounters_correct,
+                       (SELECT COUNT(*) FROM review_ingame_encounters e
+                        WHERE e.review_item_id = r.id AND e.outcome = 'incorrect') AS encounters_incorrect,
+                       (SELECT COUNT(*) FROM review_ingame_encounters e
+                        WHERE e.review_item_id = r.id AND e.outcome = 'indeterminate') AS encounters_indeterminate
                 FROM review_items r
                 JOIN opening_trail_sections s ON r.ref_id = ('trail_sec:' || s.id)
                 JOIN repertoire_openings o ON o.id = s.opening_id
@@ -1523,7 +1669,7 @@ async def get_daily_workout_session(
             due_str = str(tr["due_at"])
             try:
                 due_dt = datetime.strptime(due_str, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-                diff_days = (due_dt.date() - now_dt.date()).days
+                diff_days = (due_dt.astimezone().date() - now_dt.astimezone().date()).days
             except ValueError:
                 diff_days = int(tr["interval_days"])
             if diff_days <= 0:
@@ -1552,6 +1698,9 @@ async def get_daily_workout_session(
                     missed_moves_san=missed_sans,
                     needs_relearn=bool(int(lt["needs_relearn"])) if lt is not None else False,
                     repeated_missed_san=rep_sans,
+                    encounters_correct=tr["encounters_correct"],
+                    encounters_incorrect=tr["encounters_incorrect"],
+                    encounters_indeterminate=tr["encounters_indeterminate"],
                 )
             )
 
@@ -1560,7 +1709,8 @@ async def get_daily_workout_session(
         active_due_count=active_due_count,
         backlog_new_count=backlog_new_count,
         items=items,
-        recent_ingame_credits=recent_ingame_credits,
+        recent_ingame_credits=credits["confirmed"],
+        recent_legacy_ingame_credits=credits["legacy"],
         opening_trail_reviews=opening_trail_reviews,
         completed_today=completed_today,
     )
@@ -1727,58 +1877,72 @@ async def check_drill_move(
         if resolved is None:
             raise ValueError(f"Referência do drill {item_id} inválida ou removida.")
 
-        submitted = played_uci.strip().lower()
-        submitted_san = _uci_to_san(resolved.fen_before, submitted)
-        if submitted == resolved.best_uci.lower():
-            return MoveCheckResult(
-                correct=True,
-                exact_best=True,
-                accepted_as_alternative=False,
-                played_uci=submitted,
-                played_san=submitted_san,
-                best_uci=resolved.best_uci,
-                best_san=resolved.best_san,
-                cp_loss=0,
-                win_pct_loss=0.0,
-                feedback=f"Exato! {resolved.best_san} era o melhor lance.",
-            )
+    return await _check_position_move(
+        db_path, resolved.fen_before, resolved.best_uci, resolved.best_san, played_uci, engine,
+    )
 
-        try:
-            board = chess.Board(resolved.fen_before)
-            move = chess.Move.from_uci(submitted)
-            if move not in board.legal_moves:
-                return MoveCheckResult(
-                    correct=False,
-                    exact_best=False,
-                    accepted_as_alternative=False,
-                    played_uci=submitted,
-                    played_san=submitted_san,
-                    best_uci=resolved.best_uci,
-                    best_san=resolved.best_san,
-                    cp_loss=None,
-                    win_pct_loss=None,
-                    feedback="Lance ilegal para esta posição.",
-                )
-            mover_color = board.turn
-            mover_str = "white" if mover_color == chess.WHITE else "black"
-            fk_before = normalize_fen_key(board)
-            board_after = board.copy(stack=False)
-            board_after.push(move)
-            fk_after = normalize_fen_key(board_after)
-        except ValueError:
+
+async def _check_position_move(
+    db_path: Path,
+    fen: str,
+    best_uci: str,
+    best_san: str,
+    played_uci: str,
+    engine: ChessEngine | None,
+) -> MoveCheckResult:
+    submitted = played_uci.strip().lower()
+    submitted_san = _uci_to_san(fen, submitted)
+    if submitted == best_uci.lower():
+        return MoveCheckResult(
+            correct=True,
+            exact_best=True,
+            accepted_as_alternative=False,
+            played_uci=submitted,
+            played_san=submitted_san,
+            best_uci=best_uci,
+            best_san=best_san,
+            cp_loss=0,
+            win_pct_loss=0.0,
+            feedback=f"Exato! {best_san} era o melhor lance.",
+        )
+
+    try:
+        board = chess.Board(fen)
+        move = chess.Move.from_uci(submitted)
+        if move not in board.legal_moves:
             return MoveCheckResult(
                 correct=False,
                 exact_best=False,
                 accepted_as_alternative=False,
                 played_uci=submitted,
                 played_san=submitted_san,
-                best_uci=resolved.best_uci,
-                best_san=resolved.best_san,
+                best_uci=best_uci,
+                best_san=best_san,
                 cp_loss=None,
                 win_pct_loss=None,
-                feedback="Lance inválido.",
+                feedback="Lance ilegal para esta posição.",
             )
+        mover_color = board.turn
+        mover_str = "white" if mover_color == chess.WHITE else "black"
+        fk_before = normalize_fen_key(board)
+        board_after = board.copy(stack=False)
+        board_after.push(move)
+        fk_after = normalize_fen_key(board_after)
+    except ValueError:
+        return MoveCheckResult(
+            correct=False,
+            exact_best=False,
+            accepted_as_alternative=False,
+            played_uci=submitted,
+            played_san=submitted_san,
+            best_uci=best_uci,
+            best_san=best_san,
+            cp_loss=None,
+            win_pct_loss=None,
+            feedback="Lance inválido.",
+        )
 
+    async with get_db(db_path) as db:
         eb_row = await (
             await db.execute("SELECT eval_cp FROM positions WHERE fen_key = ?", (fk_before,))
         ).fetchone()
@@ -1806,13 +1970,13 @@ async def check_drill_move(
                 accepted_as_alternative=True,
                 played_uci=submitted,
                 played_san=submitted_san,
-                best_uci=resolved.best_uci,
-                best_san=resolved.best_san,
+                best_uci=best_uci,
+                best_san=best_san,
                 cp_loss=loss_cp,
                 win_pct_loss=wp_loss,
                 feedback=(
                     f"Boa alternativa! {submitted_san} mantém a posição. "
-                    f"O plano principal aqui é {resolved.best_san}."
+                    f"O plano principal aqui é {best_san}."
                 ),
             )
         return MoveCheckResult(
@@ -1821,8 +1985,8 @@ async def check_drill_move(
             accepted_as_alternative=False,
             played_uci=submitted,
             played_san=submitted_san,
-            best_uci=resolved.best_uci,
-            best_san=resolved.best_san,
+            best_uci=best_uci,
+            best_san=best_san,
             cp_loss=loss_cp,
             win_pct_loss=wp_loss,
             feedback=(
@@ -1837,11 +2001,12 @@ async def check_drill_move(
         accepted_as_alternative=False,
         played_uci=submitted,
         played_san=submitted_san,
-        best_uci=resolved.best_uci,
-        best_san=resolved.best_san,
+        best_uci=best_uci,
+        best_san=best_san,
         cp_loss=None,
         win_pct_loss=None,
-        feedback="Tente novamente — ou peça uma dica para destacar a peça.",
+        feedback="A avaliação deste lance está indisponível. Tente novamente ou peça uma dica.",
+        validation_available=False,
     )
 
 
@@ -1886,13 +2051,14 @@ async def answer_review_item(
     else:
         quality = 1
 
-    new_ease, new_interval, new_streak, new_due_at = compute_sm2_next(
+    new_ease, new_interval, new_streak, _ = compute_sm2_next(
         ease=resolved.ease,
         interval_days=resolved.interval_days,
         streak=resolved.streak,
         quality=quality,
     )
     today_local = _local_today_iso()
+    new_due_at = _local_due_at(date.fromisoformat(today_local), new_interval)
     async with get_db(db_path) as db:
         await db.execute(
             """

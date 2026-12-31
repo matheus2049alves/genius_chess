@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess } from "chess.js";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { FocusDrillRequest, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind } from "../api/types";
+import type {
+  DrillAttemptAction, DrillAttemptRequest, DrillCompletion, DrillPresentation,
+  DrillPresentationRequest, FocusDrillRequest, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind,
+} from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import { ChessMove, RichChessText } from "../components/ChessMove";
 import { PromotionBar } from "../components/PromotionBar";
@@ -36,6 +39,15 @@ const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
   { value: "endgame", label: "Final" },
 ];
 
+function getDrillSessionId(rhythm: string): string {
+  const key = `lotus.drill-session.${rhythm}`;
+  const existing = localStorage.getItem(key);
+  if (existing) return existing;
+  const id = crypto.randomUUID();
+  localStorage.setItem(key, id);
+  return id;
+}
+
 export function DrillsScreen({
   initialKind = "all",
   timeClasses,
@@ -55,27 +67,31 @@ export function DrillsScreen({
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [recentIngameCredits, setRecentIngameCredits] = useState(0);
+  const [legacyCredits, setLegacyCredits] = useState(0);
   const [completedToday, setCompletedToday] = useState(0);
   const [isExtraBatch, setIsExtraBatch] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [doneIds, setDoneIds] = useState<Record<number, boolean>>({});
-  const [answered, setAnswered] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [hadErrorOrReveal, setHadErrorOrReveal] = useState(false);
-  const [hintShown, setHintShown] = useState(false);
-  const [checkingAlt, setCheckingAlt] = useState(false);
-  const [acceptedAltUci, setAcceptedAltUci] = useState<string | null>(null);
+  const [presentation, setPresentation] = useState<DrillPresentation | null>(null);
+  const startRequest = useRef<DrillPresentationRequest | null>(null);
+  const starting = useRef<Promise<DrillPresentation> | null>(null);
+  const requestInFlight = useRef(false);
+  const activeClock = useRef({ since: null as number | null, elapsed: 0 });
+  const [attemptToRetry, setAttemptToRetry] = useState<DrillAttemptRequest | null>(null);
+  const [gradeToRetry, setGradeToRetry] = useState<number | null>(null);
+  const [completion, setCompletion] = useState<DrillCompletion | null>(null);
+  const [recording, setRecording] = useState(false);
+  const state = presentation?.state;
+  const answered = Boolean(state && (state.solved || state.revealed));
+  const hadErrorOrReveal = Boolean(state && (state.had_error || state.revealed));
+  const hintShown = state?.hint_shown ?? false;
+  const unverified = state?.first_outcome === "unavailable";
+  const easyAllowed = !state?.used_hint && !state?.alternative && !unverified;
   const [previewPrefixIdx, setPreviewPrefixIdx] = useState<number | null>(null);
   const [prefixExpanded, setPrefixExpanded] = useState(false);
-  const [lastAttemptUci, setLastAttemptUci] = useState<string | null>(null);
   const [boardFen, setBoardFen] = useState<string | null>(null);
   const [boardLastMove, setBoardLastMove] = useState<[Key, Key] | null>(null);
   const [lineStep, setLineStep] = useState(0);
-  const [feedback, setFeedback] = useState<{ title: string; tone: "" | "ok" | "no"; body: string }>({
-    title: "Sua vez.",
-    tone: "",
-    body: "Encontre o melhor lance no tabuleiro.",
-  });
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
   const sessionKey = useMemo(
     () => ({ dailyGoal, kindFilter, timeClasses, focus, request }),
@@ -107,22 +123,20 @@ export function DrillsScreen({
 
   const resetDrillState = useCallback(() => {
     clearTimers();
-    setAnswered(false);
-    setRevealed(false);
-    setHadErrorOrReveal(false);
-    setHintShown(false);
-    setCheckingAlt(false);
-    setAcceptedAltUci(null);
+    startRequest.current = null;
+    starting.current = null;
+    requestInFlight.current = false;
+    activeClock.current = { since: null, elapsed: 0 };
+    setPresentation(null);
+    setAttemptToRetry(null);
+    setGradeToRetry(null);
+    setCompletion(null);
+    setRecording(false);
     setPreviewPrefixIdx(null);
     setPrefixExpanded(false);
-    setLastAttemptUci(null);
     setPendingPromo(null);
     setLineStep(0);
-    setFeedback({
-      title: "Sua vez.",
-      tone: "",
-      body: "Encontre o melhor lance no tabuleiro.",
-    });
+    setError(null);
   }, []);
 
   useEffect(() => {
@@ -145,20 +159,29 @@ export function DrillsScreen({
           kind: kindFilter,
           time_class: timeClasses,
           include_extra: request.extra,
+          session_id: getDrillSessionId(timeClasses),
+          resume_item_id: focusedItem?.id,
           signal,
         });
         if (signal.aborted) return;
         const doneToday = session.completed_today ?? 0;
-        const items = focusedItem
-          ? [focusedItem, ...session.items.filter((item) => item.id !== focusedItem.id)].slice(
+        const resumed = session.presentation ?? null;
+        const first = resumed?.item ?? focusedItem;
+        const items = first
+          ? [first, ...session.items.filter((item) => item.id !== first.id)].slice(
               0, Math.max(1, session.items.length),
             )
           : session.items;
+        if (resumed) {
+          setLineStep(resumed.state.line_step);
+          setPresentation(resumed);
+        }
         setDrills(items);
         setOpeningTrailReviews(session.opening_trail_reviews ?? []);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
         setRecentIngameCredits(session.recent_ingame_credits ?? 0);
+        setLegacyCredits(session.recent_legacy_ingame_credits ?? 0);
         setCompletedToday(doneToday);
         setIsExtraBatch(request.extra);
         onCompletedTodayChange?.(doneToday);
@@ -339,98 +362,107 @@ export function DrillsScreen({
   const boardTurn = getTurnColor(activeFen);
   const boardCanPlay = Boolean(
     currentDrill && boardFen && boardTurn === currentDrill.user_color &&
-    !answered && !sessionFinished && !previewEntry && !checkingAlt,
+    !answered && !sessionFinished && !previewEntry && !recording && !attemptToRetry,
   );
   const legalDests = useMemo(
     () => boardCanPlay ? getLegalDests(activeFen) : new Map<Key, Key[]>(),
     [boardCanPlay, activeFen],
   );
 
-  const evaluatePlayedUci = async (uci: string) => {
-    if (!currentDrill || answered || sessionFinished || checkingAlt) return;
-    setPreviewPrefixIdx(null);
-    setLastAttemptUci(uci);
-    setPendingPromo(null);
-
-    if (uci.toLowerCase() === activeTargetUci.toLowerCase()) {
-      if (isFullLine && currentDrill.line_moves_uci) {
-        const nextStep = lineStep + 1;
-        if (nextStep < currentDrill.line_moves_uci.length) {
-          setLineStep(nextStep);
-          setFeedback({
-            title: "Certo! Continue a linha.",
-            tone: "ok",
-            body: `Progresso: lance ${nextStep} de ${currentDrill.line_moves_uci.length}.`,
-          });
-          return;
-        }
-        setLineStep(nextStep);
-        setAnswered(true);
-        setRevealed(true);
-        setFeedback({
-          title: "Linha completa!",
-          tone: "ok",
-          body: hadErrorOrReveal
-            ? "Você concluiu a variante com ajuste. Ela volta amanhã para fixar."
-            : "Excelente execução de todo o repertório.",
-        });
-        return;
+  useEffect(() => {
+    if (!boardCanPlay) return;
+    const clock = activeClock.current;
+    const pause = () => {
+      if (clock.since === null) return;
+      clock.elapsed += performance.now() - clock.since;
+      clock.since = null;
+    };
+    const update = () => {
+      if (document.visibilityState === "visible" && document.hasFocus()) {
+        clock.since ??= performance.now();
+      } else {
+        pause();
       }
+    };
+    update();
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("focus", update);
+    window.addEventListener("blur", pause);
+    return () => {
+      pause();
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("focus", update);
+      window.removeEventListener("blur", pause);
+    };
+  }, [boardCanPlay]);
 
-      setAnswered(true);
-      setRevealed(true);
-      const refTxt = currentDrill.refutation_san
-        ? ` Na partida, ${currentDrill.played_san} permitia ${currentDrill.refutation_san}.`
-        : "";
-      setFeedback({
-        title: `Isso. ${currentDrill.best_san}.`,
-        tone: "ok",
-        body: currentDrill.win_pct_loss
-          ? `Evita queda de ${Math.round(currentDrill.win_pct_loss)}% na chance de vitória.${refTxt}`
-          : `Lance exato.${refTxt}`,
+  const getPresentation = useCallback(() => {
+    if (presentation) return Promise.resolve(presentation);
+    if (!currentDrill) throw new Error("Exercício indisponível.");
+    startRequest.current ??= {
+      id: crypto.randomUUID(),
+      session_id: getDrillSessionId(timeClasses),
+      item_id: currentDrill.id,
+      origin: focus && currentIdx === 0 ? "focus" : isExtraBatch ? "extra" : "daily",
+      rhythm: timeClasses,
+      game_id: currentDrill.game_id ?? null,
+      ply: currentDrill.ply ?? null,
+    };
+    if (!starting.current) {
+      const pending = api.presentDrill(startRequest.current).catch((error) => {
+        if (starting.current === pending) starting.current = null;
+        throw error;
       });
-      return;
+      starting.current = pending;
     }
+    return starting.current;
+  }, [currentDrill, currentIdx, focus, isExtraBatch, presentation, timeClasses]);
 
-    if (!isFullLine) {
-      const signal = sessionSignal.current;
-      setCheckingAlt(true);
-      try {
-        const check = await api.checkDrillMove(currentDrill.id, uci);
-        if (signal?.aborted) return;
-        if (check.correct) {
-          setAcceptedAltUci(uci);
-          setAnswered(true);
-          setRevealed(true);
-          setFeedback({
-            title: `Boa alternativa! ${check.played_san}.`,
-            tone: "ok",
-            body: check.feedback,
-          });
-          return;
-        }
-        setHadErrorOrReveal(true);
-        setFeedback({
-          title: "Não é esse.",
-          tone: "no",
-          body: check.feedback,
-        });
-        return;
-      } catch {
-        if (signal?.aborted) return;
-        // Fallback para mensagem padrão caso checagem remota/engine falhe
-      } finally {
-        if (!signal?.aborted) setCheckingAlt(false);
+  useEffect(() => {
+    if (!currentDrill || presentation) return;
+    // Register the exposure while the user studies the board. An action can
+    // retry this request with the same UUID if the connection is interrupted.
+    void getPresentation().catch(() => {});
+  }, [currentDrill, getPresentation, presentation]);
+
+  const saveAttempt = useCallback(async (attempt: DrillAttemptRequest) => {
+    if (!currentDrill || answered || sessionFinished || requestInFlight.current) return;
+    const signal = sessionSignal.current;
+    requestInFlight.current = true;
+    setRecording(true);
+    setError(null);
+    setCompletion(null);
+    setPendingPromo(null);
+    setPreviewPrefixIdx(null);
+    try {
+      const opened = await getPresentation();
+      if (signal?.aborted) return;
+      const next = await api.recordDrillAttempt(opened.id, attempt);
+      if (signal?.aborted) return;
+      setPresentation({ ...opened, state: next });
+      setLineStep(next.line_step);
+      setAttemptToRetry(null);
+    } catch {
+      if (!signal?.aborted) {
+        setAttemptToRetry(attempt);
+        setError("Não foi possível confirmar esta ação. Tente gravar novamente.");
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setRecording(false);
+        requestInFlight.current = false;
       }
     }
+  }, [answered, currentDrill, getPresentation, sessionFinished]);
 
-    setHadErrorOrReveal(true);
-    setFeedback({
-      title: "Não é esse.",
-      tone: "no",
-      body: "Tente novamente — ou peça uma dica para destacar a peça.",
-    });
-  };
+  const recordAction = useCallback((action: DrillAttemptAction, played_uci?: string) => {
+    if (attemptToRetry || requestInFlight.current) return;
+    const clock = activeClock.current;
+    const elapsed = clock.elapsed + (clock.since === null ? 0 : performance.now() - clock.since);
+    clock.since = null;
+    clock.elapsed = 0;
+    void saveAttempt({ sequence: state?.next_sequence ?? 1, action, played_uci, active_ms: Math.round(elapsed) });
+  }, [attemptToRetry, saveAttempt, state?.next_sequence]);
 
   const handleBoardMove = (orig: Key, dest: Key) => {
     if (!boardCanPlay) return;
@@ -438,104 +470,81 @@ export function DrillsScreen({
       setPendingPromo({ orig, dest });
       return;
     }
-    void evaluatePlayedUci(`${orig}${dest}`);
+    recordAction("move", `${orig}${dest}`);
   };
 
-  const handleReveal = useCallback(() => {
-    if (!currentDrill || answered || sessionFinished) return;
-    setAnswered(true);
-    setRevealed(true);
-    setHadErrorOrReveal(true);
-    setLastAttemptUci(currentDrill.played_uci || "a1a1");
-    const refTxt = currentDrill.refutation_san
-      ? ` Sua jogada (${currentDrill.played_san}) permitia ${currentDrill.refutation_san}.`
-      : "";
-    setFeedback({
-      title: `A resposta é ${currentDrill.best_san}.`,
-      tone: "",
-      body: `Esta posição volta amanhã automaticamente.${refTxt}`,
-    });
-  }, [currentDrill, answered, sessionFinished]);
-
   const handleHint = useCallback(() => {
-    if (!currentDrill || answered || sessionFinished) return;
-    setHintShown(true);
-    const pieceName = getPieceNameAtSquarePt(activeFen, activeTargetUci.slice(0, 2));
-    setFeedback({
-      title: "Dica:",
-      tone: "",
-      body:
-        pieceName === "peça"
-          ? "Mova a peça destacada em dourado."
-          : `Mova o ${pieceName} destacado em dourado.`,
-    });
-  }, [currentDrill, answered, sessionFinished, activeFen, activeTargetUci]);
+    if (!hintShown && boardCanPlay) recordAction("hint");
+  }, [boardCanPlay, hintShown, recordAction]);
 
-  const handleGrade = useCallback(
-    async (quality: number) => {
-      if (!currentDrill || !answered || submitting) return;
-      const signal = sessionSignal.current;
-      setSubmitting(true);
-      setError(null);
-      try {
-        const submittedMove =
-          quality >= 3
-            ? acceptedAltUci || currentDrill.best_uci
-            : lastAttemptUci || currentDrill.played_uci || "a1a1";
-        const ans = await api.answerReview(currentDrill.id, {
-          played_uci: submittedMove,
-          used_hint: hintShown,
-          quality_override: quality,
-        });
-        const nextCompleted = ans.completed_today ?? completedToday + 1;
-        onCompletedTodayChange?.(nextCompleted);
-        if (signal?.aborted) return;
-        setCompletedToday(nextCompleted);
-        const updatedDone = { ...doneIds, [currentDrill.id]: true };
-        setDoneIds(updatedDone);
-
-        const nextPendingIdx = drills.findIndex(
-          (item, idx) => idx > currentIdx && !updatedDone[item.id],
-        );
-        const fallbackIdx = drills.findIndex((item) => !updatedDone[item.id]);
-        const targetIdx = nextPendingIdx !== -1 ? nextPendingIdx : fallbackIdx;
-
-        if (targetIdx !== -1) {
-          setCurrentIdx(targetIdx);
-          resetDrillState();
-        } else {
-          setFeedback({
-            title: nextCompleted >= dailyGoal ? "Meta de hoje concluída." : "Fim da fila neste filtro.",
-            tone: "ok",
-            body: nextCompleted >= dailyGoal
-              ? "Excelente sessão! Amanhã preparamos o próximo pacote curado."
-              : "Você concluiu todos os exercícios deste bloco. Troque a categoria ou o ritmo para continuar.",
-          });
-        }
-      } catch (err) {
-        if (!signal?.aborted) {
-          setError(err instanceof Error ? err.message : "Erro ao registrar revisão.");
-        }
-      } finally {
-        if (!signal?.aborted) setSubmitting(false);
+  const handleGrade = useCallback(async (quality: number) => {
+    if (!currentDrill || !presentation || !answered || sessionFinished || requestInFlight.current) return;
+    const signal = sessionSignal.current;
+    requestInFlight.current = true;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const result = await api.completeDrill(presentation.id, gradeToRetry ?? quality);
+      if (signal?.aborted) return;
+      const updatedDone = { ...doneIds, [currentDrill.id]: true };
+      const next = drills.findIndex((item, idx) => idx > currentIdx && !updatedDone[item.id]);
+      const target = next === -1 ? drills.findIndex((item) => !updatedDone[item.id]) : next;
+      if (target !== -1) {
+        resetDrillState();
+        setCurrentIdx(target);
       }
-    },
-    [
-      currentDrill,
-      answered,
-      submitting,
-      acceptedAltUci,
-      lastAttemptUci,
-      hintShown,
-      doneIds,
-      drills,
-      currentIdx,
-      resetDrillState,
-      completedToday,
-      dailyGoal,
-      onCompletedTodayChange,
-    ],
-  );
+      setCompletion(result);
+      setCompletedToday(result.completed_today);
+      onCompletedTodayChange?.(result.completed_today);
+      setDoneIds(updatedDone);
+      setGradeToRetry(null);
+    } catch {
+      if (!signal?.aborted) {
+        setGradeToRetry(gradeToRetry ?? quality);
+        setError("Não foi possível confirmar o agendamento. Tente gravar novamente.");
+      }
+    } finally {
+      if (!signal?.aborted) {
+        setSubmitting(false);
+        requestInFlight.current = false;
+      }
+    }
+  }, [
+    answered, currentDrill, currentIdx, doneIds, drills, gradeToRetry,
+    onCompletedTodayChange, presentation, resetDrillState, sessionFinished,
+  ]);
+
+  let feedback = { title: "Sua vez.", tone: "", body: "Encontre o melhor lance no tabuleiro." };
+  if (state?.revealed) {
+    const solution = currentDrill?.line_moves_san?.[lineStep] ?? currentDrill?.best_san;
+    feedback = { title: "Resposta revelada", tone: "", body: solution ? `A resposta é ${solution}.` : "" };
+  } else if (state?.solved) {
+    const title = state.had_error ? "Resposta corrigida"
+      : state.used_hint ? "Acerto com dica"
+      : unverified ? "Acerto após validação indisponível"
+      : "Acerto independente na primeira tentativa";
+    const tip = currentDrill?.refutation_san
+      ? ` Na partida, ${currentDrill.played_san} permitia ${currentDrill.refutation_san}.`
+      : "";
+    feedback = {
+      title,
+      tone: "ok",
+      body: isFullLine ? "Linha completa." : `${state.feedback}${tip}`,
+    };
+  } else if (state?.last_outcome === "hint") {
+    const piece = getPieceNameAtSquarePt(boardFen ?? activeFen, activeTargetUci.slice(0, 2));
+    feedback = {
+      title: "Dica de peça",
+      tone: "",
+      body: piece === "peça" ? "Mova a peça destacada em dourado." : `Mova o ${piece} destacado em dourado.`,
+    };
+  } else if (state?.last_outcome === "incorrect") {
+    feedback = { title: "Não é esse.", tone: "no", body: state.feedback };
+  } else if (state?.last_outcome === "unavailable") {
+    feedback = { title: "Validação indisponível", tone: "", body: state.feedback };
+  } else if (state?.last_outcome === "correct") {
+    feedback = { title: "Lance correto", tone: "ok", body: "Continue a linha." };
+  }
 
   // Atalhos de teclado
   useEffect(() => {
@@ -569,7 +578,7 @@ export function DrillsScreen({
         } else if (!hadErrorOrReveal) {
           if (e.key === "1") void handleGrade(3);
           if (e.key === "2") void handleGrade(4);
-          if (e.key === "3") void handleGrade(5);
+          if (e.key === "3" && easyAllowed) void handleGrade(5);
         }
       }
     };
@@ -581,6 +590,7 @@ export function DrillsScreen({
     answered,
     submitting,
     hadErrorOrReveal,
+    easyAllowed,
     handleHint,
     handleGrade,
     prefixTokens.length,
@@ -590,7 +600,7 @@ export function DrillsScreen({
   ]);
 
   const arrows: BoardArrow[] = [];
-  if (currentDrill && revealed && activeTargetUci) {
+  if (currentDrill && answered && activeTargetUci && (!isFullLine || state?.revealed)) {
     const best = splitUci(activeTargetUci);
     if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
   }
@@ -640,6 +650,9 @@ export function DrillsScreen({
                 {pluralPt(recentIngameCredits, "aplicada em partida", "aplicadas em partidas")}
               </span>
             )}
+            {!loading && !sessionError && legacyCredits > 0 && (
+              <> · {legacyCredits} {pluralPt(legacyCredits, "crédito anterior", "créditos anteriores")}</>
+            )}
           </span>
         </div>
 
@@ -665,7 +678,22 @@ export function DrillsScreen({
         <div className="session-fill" style={{ width: `${progressPct}%` }} />
       </div>
 
-      {error && <div className="alert-inline">{error}</div>}
+      {completion && (
+        <div className="notice-inline healthy" role="status">
+          Revisão salva. Próximo retorno em {completion.due_date.split("-").reverse().join("/")}.
+        </div>
+      )}
+
+      {error && (
+        <div className="alert-inline" role="alert">
+          <p>{error}</p>
+          {attemptToRetry && (
+            <button type="button" className="btn" disabled={recording} onClick={() => void saveAttempt(attemptToRetry)}>
+              Tentar gravar novamente
+            </button>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div className="notice-inline">Preparando sessão do dia…</div>
@@ -713,7 +741,7 @@ export function DrillsScreen({
             />
             {pendingPromo && (
               <PromotionBar
-                onSelect={(p) => evaluatePlayedUci(`${pendingPromo.orig}${pendingPromo.dest}${p}`)}
+                onSelect={(p) => recordAction("move", `${pendingPromo.orig}${pendingPromo.dest}${p}`)}
                 onCancel={() => setPendingPromo(null)}
               />
             )}
@@ -850,7 +878,7 @@ export function DrillsScreen({
 
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
-                {checkingAlt ? "Avaliando alternativa…" : <RichChessText text={feedback.title} iconSize={14} />}
+                {recording ? "Gravando ação…" : <RichChessText text={feedback.title} iconSize={14} />}
               </p>
               <p>
                 <RichChessText text={feedback.body} iconSize={13} />
@@ -892,10 +920,10 @@ export function DrillsScreen({
 
             {!answered && !sessionFinished && (
               <div className="drill-actions">
-                <button type="button" className="btn ghost" onClick={handleHint}>
+                <button type="button" className="btn ghost" disabled={!boardCanPlay || hintShown} onClick={handleHint}>
                   Dica (D)
                 </button>
-                <button type="button" className="btn ghost" onClick={handleReveal}>
+                <button type="button" className="btn ghost" disabled={!boardCanPlay} onClick={() => recordAction("reveal")}>
                   Mostrar resposta
                 </button>
                 {currentDrill.game_id && (
@@ -912,78 +940,46 @@ export function DrillsScreen({
 
             {answered && !sessionFinished && (
               <div className="sm2" style={{ marginTop: 12 }}>
-                {hadErrorOrReveal ? (
-                  <div className="drill-actions">
+                <div className="drill-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={submitting}
+                    onClick={() => void handleGrade(hadErrorOrReveal ? 1 : 4)}
+                  >
+                    {submitting ? "Gravando revisão…" : gradeToRetry !== null ? "Tentar gravar novamente"
+                      : hadErrorOrReveal ? "Continuar" : "Continuar · Bom [Espaço]"}
+                  </button>
+                  {currentDrill.game_id && (
                     <button
                       type="button"
-                      className="btn"
-                      disabled={submitting}
-                      onClick={() => void handleGrade(1)}
+                      className="btn ghost"
+                      onClick={() => onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)}
                     >
-                      Continuar (volta amanhã) →
+                      Ver na partida
                     </button>
-                    {currentDrill.game_id && (
+                  )}
+                </div>
+                {!hadErrorOrReveal && gradeToRetry === null && (
+                  <div className="sm2-row" style={{ gridTemplateColumns: `repeat(${easyAllowed ? 3 : 2}, 1fr)` }}>
+                    {[
+                      { label: "1 · Difícil", q: 3 },
+                      { label: "2 · Bom", q: 4 },
+                      ...(easyAllowed ? [{ label: "3 · Fácil", q: 5 }] : []),
+                    ].map((opt) => (
                       <button
+                        key={opt.label}
                         type="button"
-                        className="btn ghost"
-                        onClick={() =>
-                          onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)
-                        }
-                      >
-                        Ver na partida
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <p>Acertou de primeira · escolha o próximo intervalo</p>
-                    <div className="drill-actions" style={{ marginBottom: 10 }}>
-                      <button
-                        type="button"
-                        className="btn"
                         disabled={submitting}
-                        onClick={() => void handleGrade(4)}
+                        onClick={() => void handleGrade(opt.q)}
                       >
-                        Continuar · Bom [Espaço]
+                        {opt.label}
+                        <small>{formatIntervalPt(predictSm2IntervalDays(
+                          currentDrill.ease, currentDrill.interval_days, currentDrill.streak, opt.q,
+                        ))}</small>
                       </button>
-                      {currentDrill.game_id && (
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          onClick={() =>
-                            onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)
-                          }
-                        >
-                          Ver na partida
-                        </button>
-                      )}
-                    </div>
-                    <div className="sm2-row" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
-                      {[
-                        { label: "1 · Difícil", q: 3 },
-                        { label: "2 · Bom", q: 4 },
-                        { label: "3 · Fácil", q: 5 },
-                      ].map((opt) => {
-                        const days = predictSm2IntervalDays(
-                          currentDrill.ease,
-                          currentDrill.interval_days,
-                          currentDrill.streak,
-                          opt.q,
-                        );
-                        return (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            disabled={submitting}
-                            onClick={() => void handleGrade(opt.q)}
-                          >
-                            {opt.label}
-                            <small>{formatIntervalPt(days)}</small>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -1022,6 +1018,14 @@ export function DrillsScreen({
                 item.last_score !== null && item.last_total !== null
                   ? `${item.last_passed ? "aprovado" : "reprovado"} ${item.last_score}/${item.last_total}`
                   : `intervalo ${item.interval_days}d`;
+              const correct = item.encounters_correct ?? 0;
+              const incorrect = item.encounters_incorrect ?? 0;
+              const indeterminate = item.encounters_indeterminate ?? 0;
+              const encounters = [
+                correct ? `${correct} ${pluralPt(correct, "acerto", "acertos")}` : null,
+                incorrect ? `${incorrect} ${pluralPt(incorrect, "erro", "erros")}` : null,
+                indeterminate ? `${indeterminate} ${pluralPt(indeterminate, "indeterminado", "indeterminados")}` : null,
+              ].filter(Boolean).join(", ");
               return (
                 <li key={item.review_item_id} className={item.due_label === "hoje" ? "current" : ""}>
                   <span className="st">{item.due_label}</span>
@@ -1045,6 +1049,9 @@ export function DrillsScreen({
                         ))}
                       </>
                     )}
+                  </span>
+                  <span className="kind">
+                    {encounters ? `Em partidas · ${encounters}` : "Ainda sem reencontro registrado"}
                   </span>
                   {onFocusTrailSection && (
                     <button

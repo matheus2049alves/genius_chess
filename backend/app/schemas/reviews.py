@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 ReviewKind = Literal["opening_line", "tactic", "game_blunder", "endgame"]
 
@@ -73,6 +74,9 @@ class OpeningTrailReviewSummaryResponse(BaseModel):
     missed_moves_san: list[str] = Field(default_factory=list)
     needs_relearn: bool = False
     repeated_missed_san: list[str] = Field(default_factory=list)
+    encounters_correct: int = 0
+    encounters_incorrect: int = 0
+    encounters_indeterminate: int = 0
 
 
 class DailySessionResponse(BaseModel):
@@ -81,8 +85,10 @@ class DailySessionResponse(BaseModel):
     backlog_new_count: int
     items: list[ReviewDrillItemResponse]
     recent_ingame_credits: int = 0
+    recent_legacy_ingame_credits: int = 0
     opening_trail_reviews: list[OpeningTrailReviewSummaryResponse] = Field(default_factory=list)
     completed_today: int = 0
+    presentation: PresentationResponse | None = None
 
 
 class ReviewMoveCheckRequest(BaseModel):
@@ -100,6 +106,7 @@ class ReviewMoveCheckResponse(BaseModel):
     cp_loss: int | None = None
     win_pct_loss: float | None = None
     feedback: str
+    validation_available: bool = True
 
 
 class FocusDrillRequest(BaseModel):
@@ -147,3 +154,62 @@ class ReviewStatsResponse(BaseModel):
     by_kind_total: dict[str, int]
     by_kind_due: dict[str, int]
     completed_today: int = 0
+
+
+class PresentationStartRequest(BaseModel):
+    id: UUID
+    session_id: UUID
+    item_id: int
+    origin: Literal["daily", "focus", "extra"]
+    rhythm: Literal["rapid", "blitz", "rapid,blitz"]
+    game_id: int | None = None
+    ply: int | None = None
+
+
+class PresentationAttemptRequest(BaseModel):
+    sequence: int = Field(ge=1)
+    action: Literal["move", "hint", "reveal"]
+    active_ms: int = Field(default=0, ge=0)
+    played_uci: str | None = Field(default=None, pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+
+    @model_validator(mode="after")
+    def check_action(self) -> Self:
+        if (self.action == "move") != (self.played_uci is not None):
+            raise ValueError("Informe o lance apenas ao jogar.")
+        return self
+
+
+class PresentationStateResponse(BaseModel):
+    next_sequence: int
+    line_step: int
+    hint_shown: bool
+    used_hint: bool
+    had_error: bool
+    revealed: bool
+    solved: bool
+    alternative: bool
+    first_outcome: Literal["correct", "incorrect", "unavailable"] | None
+    last_outcome: Literal["correct", "incorrect", "unavailable", "hint", "reveal"] | None
+    feedback: str
+
+
+class PresentationResponse(BaseModel):
+    id: str
+    item: ReviewDrillItemResponse
+    state: PresentationStateResponse
+
+
+class PresentationCompleteRequest(BaseModel):
+    quality: int = Field(ge=0, le=5)
+
+
+class PresentationCompletionResponse(BaseModel):
+    id: int
+    classification: Literal["independent", "assisted", "corrected", "revealed", "unverified"]
+    quality: int
+    ease: float
+    interval_days: int
+    streak: int
+    due_at: str
+    due_date: str
+    completed_today: int

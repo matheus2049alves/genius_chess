@@ -141,3 +141,81 @@ async def test_reviews_api_endpoints(tmp_path: Path) -> None:
             assert ans.status_code == 200
             assert ans.json()["correct"] is True
             assert ans.json()["streak"] == 1
+
+
+async def test_presentation_logs_each_decision_and_retries_completion_atomically(tmp_path: Path) -> None:
+    import asyncio
+    from uuid import uuid4
+
+    import aiosqlite
+    import pytest
+
+    from app.services.review_presentations import complete_presentation
+
+    path = tmp_path / "presentations.db"
+    await init_db(path)
+    await create_repertoire_line(
+        path, side="white", name="Linha", moves_uci=["d2d4", "d7d5", "c1f4"],
+    )
+    await generate_review_items(path)
+    item = (await get_due_reviews(path))[0]
+    setting = Settings(database_path=path, auto_analyze_on_startup=False)
+    app = create_app(settings=setting, engine=FakeEngine())
+    presentation_id, session_id = str(uuid4()), str(uuid4())
+
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test",
+    ) as api:
+        payload = {
+            "id": presentation_id, "session_id": session_id, "item_id": item.id,
+            "origin": "daily", "rhythm": "rapid",
+        }
+        assert (await api.put("/api/reviews/presentations", json=payload)).status_code == 200
+        url = f"/api/reviews/presentations/{presentation_id}"
+        events = [
+            {"sequence": 1, "action": "move", "played_uci": "e2e4", "active_ms": 3700},
+            {"sequence": 2, "action": "move", "played_uci": "d2d4"},
+            {"sequence": 3, "action": "hint"},
+            {"sequence": 4, "action": "move", "played_uci": "c1f4"},
+        ]
+        repeats = await asyncio.gather(*[api.put(f"{url}/attempts", json=events[0]) for _ in range(2)])
+        assert all(reply.json()["first_outcome"] == "incorrect" for reply in repeats)
+        resumed = await api.get("/api/reviews/daily-session", params={"time_class": "rapid", "session_id": session_id})
+        assert resumed.json()["presentation"]["state"]["next_sequence"] == 2
+        halfway = await api.put(f"{url}/attempts", json=events[1])
+        assert halfway.json()["line_step"] == 2
+        assert halfway.json()["solved"] is False
+        assert (await api.put(f"{url}/attempts", json=events[2])).json()["used_hint"] is True
+        assert (await api.put(f"{url}/attempts", json=events[3])).json()["solved"] is True
+
+        async with get_db(path) as db:
+            await db.executescript(
+                "CREATE TRIGGER reject_completion BEFORE INSERT ON review_completions "
+                "BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;"
+            )
+        with pytest.raises(aiosqlite.IntegrityError, match="simulated write failure"):
+            await complete_presentation(path, setting.chesscom_default_username.casefold(), presentation_id, 5)
+        async with get_db(path) as db:
+            assert (await (await db.execute("SELECT COUNT(*) FROM review_logs")).fetchone())[0] == 0
+            assert (await (await db.execute("SELECT ease FROM review_items")).fetchone())[0] == 2.5
+            await db.execute("DROP TRIGGER reject_completion")
+            await db.commit()
+
+        replies = await asyncio.gather(*[
+            api.put(f"{url}/completion", json={"quality": 5}) for _ in range(2)
+        ])
+        assert replies[0].json() == replies[1].json()
+        assert replies[0].json()["classification"] == "corrected"
+        assert replies[0].json()["quality"] == 1
+        assert replies[0].json()["completed_today"] == 1
+
+    async with get_db(path) as db:
+        logs = await (await db.execute("SELECT quality, correct FROM review_logs")).fetchall()
+        assert [tuple(row) for row in logs] == [(1, 1)]
+        events = await (await db.execute(
+            "SELECT played_uci, outcome, line_step, active_ms FROM review_attempts ORDER BY sequence",
+        )).fetchall()
+        assert [tuple(row) for row in events] == [
+            ("e2e4", "incorrect", 0, 3700), ("d2d4", "correct", 0, 0),
+            (None, "hint", 2, 0), ("c1f4", "correct", 2, 0),
+        ]

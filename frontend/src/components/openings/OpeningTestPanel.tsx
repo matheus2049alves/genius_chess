@@ -140,6 +140,7 @@ export function OpeningTestPanel({
           score: finalScore,
           total: totalUserMoves,
           missed_moves: finalMissed,
+          study_version: section.study_version,
         });
         setResult(res);
         setBusy(false);
@@ -151,7 +152,7 @@ export function OpeningTestPanel({
         setSubmitting(false);
       }
     },
-    [section.opening_id, section.section_id, totalUserMoves, onTestSubmitted],
+    [section.opening_id, section.section_id, section.study_version, totalUserMoves, onTestSubmitted],
   );
 
   const recordRealError = useCallback(

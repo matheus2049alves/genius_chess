@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS srs_ingame_credits (
     UNIQUE (review_item_id, game_id, ply)
 );
 
+CREATE INDEX IF NOT EXISTS idx_srs_ingame_credits_game_ply ON srs_ingame_credits (game_id, ply);
 CREATE INDEX IF NOT EXISTS idx_srs_ingame_credits_at ON srs_ingame_credits (credited_at DESC);
 
 -- Sprint 13: Cursos de aberturas, trilhas sequenciais e histórico de testes
@@ -242,6 +243,7 @@ CREATE TABLE IF NOT EXISTS opening_section_tests (
     repeated_missed_json     TEXT NOT NULL DEFAULT '[]',
     unlocked_next_section_id INTEGER REFERENCES opening_trail_sections(id) ON DELETE SET NULL,
     srs_review_item_id       INTEGER REFERENCES review_items(id) ON DELETE SET NULL,
+    study_version            TEXT,
     created_at               TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
@@ -262,3 +264,71 @@ CREATE TABLE IF NOT EXISTS review_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_review_logs_date ON review_logs (reviewed_date);
+
+CREATE INDEX IF NOT EXISTS idx_review_logs_item ON review_logs (review_item_id, reviewed_at);
+CREATE INDEX IF NOT EXISTS idx_opening_section_tests_srs ON opening_section_tests (srs_review_item_id);
+
+CREATE TABLE IF NOT EXISTS review_presentations (
+    id              TEXT PRIMARY KEY,
+    session_id      TEXT NOT NULL,
+    profile         TEXT NOT NULL,
+    review_item_id  INTEGER NOT NULL REFERENCES review_items(id) ON DELETE CASCADE,
+    origin          TEXT NOT NULL CHECK (origin IN ('daily', 'focus', 'extra')),
+    rhythm          TEXT NOT NULL,
+    time_class      TEXT,
+    game_id         INTEGER,
+    ply             INTEGER,
+    ref_id          TEXT NOT NULL,
+    version         TEXT NOT NULL,
+    snapshot_json   TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    created_date    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_presentations_item ON review_presentations (review_item_id);
+CREATE INDEX IF NOT EXISTS idx_review_presentations_session ON review_presentations
+    (profile, session_id, rhythm, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS review_attempts (
+    presentation_id TEXT NOT NULL REFERENCES review_presentations(id) ON DELETE CASCADE,
+    sequence         INTEGER NOT NULL CHECK (sequence > 0),
+    action           TEXT NOT NULL CHECK (action IN ('move', 'hint', 'reveal')),
+    line_step        INTEGER NOT NULL,
+    fen              TEXT NOT NULL,
+    played_uci       TEXT,
+    outcome          TEXT NOT NULL CHECK (outcome IN ('correct', 'incorrect', 'unavailable', 'hint', 'reveal')),
+    alternative      INTEGER NOT NULL CHECK (alternative IN (0, 1)),
+    feedback         TEXT NOT NULL,
+    active_ms        INTEGER NOT NULL CHECK (active_ms >= 0),
+    occurred_at      TEXT NOT NULL,
+    occurred_date    TEXT NOT NULL,
+    PRIMARY KEY (presentation_id, sequence)
+);
+
+CREATE TABLE IF NOT EXISTS review_completions (
+    presentation_id TEXT PRIMARY KEY REFERENCES review_presentations(id) ON DELETE CASCADE,
+    review_log_id   INTEGER NOT NULL UNIQUE REFERENCES review_logs(id) ON DELETE CASCADE,
+    classification  TEXT NOT NULL CHECK (classification IN ('independent', 'assisted', 'corrected', 'revealed', 'unverified')),
+    completed_at    TEXT NOT NULL,
+    due_date        TEXT NOT NULL,
+    result_json     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_ingame_encounters (
+    review_item_id  INTEGER NOT NULL REFERENCES review_items(id) ON DELETE CASCADE,
+    game_id         INTEGER REFERENCES games(id) ON DELETE SET NULL,
+    source          TEXT NOT NULL,
+    external_id     TEXT NOT NULL,
+    ply             INTEGER NOT NULL,
+    fen_key         TEXT NOT NULL,
+    expected_uci    TEXT,
+    played_uci      TEXT NOT NULL,
+    started_at      TEXT,
+    outcome         TEXT NOT NULL CHECK (outcome IN ('correct', 'incorrect', 'indeterminate')),
+    awarded         INTEGER NOT NULL CHECK (awarded IN (0, 1)),
+    observed_at     TEXT NOT NULL,
+    PRIMARY KEY (review_item_id, source, external_id, ply)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_review_encounters_award
+    ON review_ingame_encounters (source, external_id, ply) WHERE awarded = 1;

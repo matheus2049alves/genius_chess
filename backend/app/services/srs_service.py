@@ -28,7 +28,7 @@ from app.services.middlegame_decisions import (
     middlegame_decisions,
 )
 from app.services.move_explainer import explain_drill_position
-from app.services.pgn_parser import normalize_fen_key
+from app.services.pgn_parser import game_started_at, normalize_fen_key
 from app.services.weakness_report import lookup_refutations_batch, to_user_pov
 
 ALT_MOVE_MAX_CP_LOSS = 25
@@ -651,24 +651,6 @@ async def generate_review_items_for_game(db_path: Path, game_id: int) -> int:
     return inserted
 
 
-def _game_started_at(game: Any) -> datetime | None:
-    """Chess.com UTCDate/UTCTime are the start tags. played_at may be the end."""
-    headers = chess.pgn.read_headers(io.StringIO(game["pgn_raw"]))
-    if not headers:
-        return None
-    utc_time = headers.get("UTCTime", "")
-    if headers.get("StartTime", utc_time) != utc_time:
-        return None
-    try:
-        started = datetime.strptime(
-            f"{headers.get('UTCDate', '')} {utc_time}", "%Y.%m.%d %H:%M:%S",
-        ).replace(tzinfo=UTC)
-        played = datetime.fromisoformat(game["played_at"])
-        return started if played.tzinfo is not None and started <= played else None
-    except ValueError:
-        return None
-
-
 async def _chapter_decisions(db: Any, side: str) -> list[tuple[Any, str, str, str]]:
     rows = await (
         await db.execute(
@@ -808,7 +790,7 @@ async def credit_reviews_from_game(db_path: Path, game_id: int) -> int:
         if game is None:
             return 0
         side = game["user_color"]
-        started = _game_started_at(game)
+        started = game_started_at(game)
         rows = await (
             await db.execute(
                 "SELECT * FROM game_moves WHERE game_id = ? AND is_user_move = 1 ORDER BY ply",

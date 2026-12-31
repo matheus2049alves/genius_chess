@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from uuid import uuid4
 
 import chess
 import httpx
+import pytest
 
 from app.config import Settings
 from app.db.database import get_db, init_db
@@ -11,6 +14,14 @@ from app.main import create_app
 from app.services.engine import FakeEngine, PositionEval
 from app.services.move_judgment import classify_game_move
 from app.services.pgn_parser import normalize_fen_key
+from app.services.review_presentations import (
+    complete_presentation,
+    predict_reply,
+    record_attempt,
+    resume_presentation,
+    start_presentation,
+)
+from app.services.srs_service import focus_or_create_drill
 
 
 def test_classify_game_move_categories() -> None:
@@ -338,3 +349,75 @@ async def test_game_detail_enrichment_and_position_endpoint(tmp_path: Path) -> N
             # 5) Invalid FEN returns 422
             r_bad = await api.post("/api/analysis/position", json={"fen": "not-a-valid-fen"})
             assert r_bad.status_code == 422
+
+
+@pytest.mark.parametrize("source", ["cached", "interactive", "historical", None])
+async def test_reply_prediction_uses_position_after_original_move(tmp_path, source):
+    path = tmp_path / "reply.db"
+    await init_db(path)
+    board = chess.Board()
+    for san in ("e4", "e5"):
+        board.push_san(san)
+    before = board.fen()
+    board.push_san("Qh5")
+    after = board.fen()
+    async with get_db(path) as db:
+        cursor = await db.execute(
+            """
+            INSERT INTO games(source, external_id, pgn_raw, white, black, user_color,
+                              time_class, result, played_at, analysis_status)
+            VALUES ('chesscom','reply','1. e4 e5 2. Qh5 Nc6 1-0','Player','Rival','white',
+                    'rapid','1-0','2026-12-20T12:00:00Z','done')
+            """
+        )
+        game_id = cursor.lastrowid
+        await db.executemany(
+            """
+            INSERT INTO game_moves(game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move)
+            VALUES (?, ?, 'middlegame', ?, ?, ?, 0, ?, ?, ?)
+            """,
+            [(game_id, 3, before, "d1h5", "g1f3", -350, 350, 1),
+             (game_id, 4, after, "b8c6", "g8f6" if source == "historical" else None, 0, 0, 0)],
+        )
+        await db.execute(
+            "INSERT INTO positions(fen_key, best_move_uci, eval_cp, pv_uci) VALUES (?, ?, -350, ?)",
+            (normalize_fen_key(board), "g8f6" if source == "cached" else "a1a2",
+             "g8f6 h5e5" if source == "cached" else None),
+        )
+        await db.commit()
+    item = await focus_or_create_drill(path, game_id=game_id, ply=3)
+    pid, session = str(uuid4()), str(uuid4())
+    await start_presentation(path, "player", pid, session, item.id, "focus", "rapid", game_id, 3)
+    with pytest.raises(ValueError, match="primeira escolha"):
+        await predict_reply(path, "player", pid, "g7g6")
+    state = await record_attempt(path, "player", pid, 1, "move", "g1f3")
+    assert state["solved"] and not state["reply_prediction"]
+
+    calls = []
+
+    class Engine(FakeEngine):
+        async def analyze(self, position):
+            calls.append(position.fen())
+            if source == "historical":
+                await asyncio.sleep(1)
+            return PositionEval(-350, None, "g8f6")
+
+    engine = Engine() if source else None
+    with pytest.raises(ValueError, match="ilegal"):
+        await predict_reply(path, "player", pid, "f1c4", engine)
+    result = await predict_reply(path, "player", pid, "g7g6", engine, timeout=.01)
+    assert result == {
+        "predicted_uci": "g7g6", "predicted_san": "g6", "played_san": "Nc6",
+        "engine_san": "Nf6" if source else None, "engine_source": source,
+    }
+    assert calls == ([after] if source in ("interactive", "historical") else [])
+    assert await predict_reply(path, "player", pid, "g7g6", engine) == result
+    restored = await resume_presentation(path, "player", session, "rapid", None, item.id)
+    assert restored["state"]["reply_prediction"] == result
+    completion = await complete_presentation(path, "player", pid, 4)
+    assert completion["classification"] == "independent"
+    async with get_db(path) as db:
+        stored = await (await db.execute("SELECT fen FROM review_reply_predictions")).fetchone()
+        assert stored["fen"] == after
+        assert (await (await db.execute("SELECT COUNT(*) FROM review_attempts")).fetchone())[0] == 1

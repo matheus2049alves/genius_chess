@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type {
   DecisionGameScope,
+  DecisionRhythm,
   FocusSeriesRequest,
   OpeningRecommendationsReport,
   Period,
@@ -12,6 +13,7 @@ import type { GlobalTimeClass } from "../App";
 import { ChessLine, ChessMove } from "../components/ChessMove";
 import { MiddlegameFocusPanel } from "../components/MiddlegameFocusPanel";
 import { MovePhaseAccuracyChart } from "../components/MovePhaseAccuracyChart";
+import { HistoricalProgress, TrainingCyclePanel } from "../components/ProgressPanels";
 import {
   formatDecimalPt,
   formatEvalPawns,
@@ -32,6 +34,7 @@ interface DashboardScreenProps {
   onSideChange: (side: SideFilter) => void;
   onPeriodChange: (period: Period) => void;
   onFocusSeries: (request: FocusSeriesRequest) => void;
+  onOpenCase: (gameId: number, ply: number, rhythm: DecisionRhythm) => void;
   onOpenDecisionGames: (scope: DecisionGameScope) => void;
   onGoToDrills: (kind?: "opening_line" | "tactic" | "game_blunder" | "endgame") => void;
   onFocusGameMove: (gameId: number, ply: number) => void;
@@ -117,7 +120,7 @@ export function DashboardScreen({
   username,
   timeClasses,
   refreshTick,
-  side, period, onSideChange, onPeriodChange, onFocusSeries, onOpenDecisionGames,
+  side, period, onSideChange, onPeriodChange, onFocusSeries, onOpenDecisionGames, onOpenCase,
   onGoToDrills,
   onFocusGameMove,
   onOpenGame,
@@ -232,7 +235,6 @@ export function DashboardScreen({
   const repeatedMistakes = report?.repeated_opening_mistakes ?? [];
   const openingFocus = report?.opening_focus ?? [];
   const topBlunders = report?.top_blunders.slice(0, 4) ?? [];
-  const trend = report?.trend_30d;
 
   const focusHeadline = useMemo(() => {
     if (!report || report.games_analyzed === 0 || report.middlegame_focus) return null;
@@ -304,15 +306,6 @@ export function DashboardScreen({
             {username}
             {altRating && <span className="alt-rating"> · {altRating}</span>}
           </p>
-          {trend && trend.accuracy_delta !== null && (
-            <p className="trend-line">
-              <span className={trend.accuracy_delta >= 0 ? "eval-pos" : "eval-neg"}>
-                {trend.accuracy_delta >= 0 ? "▲" : "▼"}{" "}
-                {formatDecimalPt(Math.abs(trend.accuracy_delta))} pp precisão
-              </span>{" "}
-              nos últimos 30 dias ({trend.recent_games} jogos)
-            </p>
-          )}
           <div className="goal">
             <div className="goal-track">
               <div className="goal-fill" style={{ width: `${progressPct}%` }} />
@@ -396,10 +389,15 @@ export function DashboardScreen({
       )}
 
       {report?.middlegame_focus?.map((focus) => (
-        <MiddlegameFocusPanel key={focus.rhythm} focus={focus}
-          onTrain={onFocusSeries} onOpenGames={onOpenDecisionGames} />
+        <div key={focus.rhythm}>
+          <MiddlegameFocusPanel focus={focus} onTrain={onFocusSeries} onOpenGames={onOpenDecisionGames} />
+          <HistoricalProgress focus={focus} onOpenGames={onOpenDecisionGames} />
+        </div>
       ))}
 
+      <hr className="rule" />
+      <TrainingCyclePanel focus={report?.middlegame_focus ?? []} onOpenGames={onOpenDecisionGames}
+        onOpenCase={onOpenCase} refresh={refreshTick} />
       <hr className="rule" />
       <h3 className="section">Desempenho por fase</h3>
 

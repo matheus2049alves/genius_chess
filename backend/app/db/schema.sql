@@ -332,3 +332,28 @@ CREATE TABLE IF NOT EXISTS review_ingame_encounters (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_review_encounters_award
     ON review_ingame_encounters (source, external_id, ply) WHERE awarded = 1;
+
+CREATE TABLE IF NOT EXISTS progress_cycles (
+    id              TEXT PRIMARY KEY,
+    profile         TEXT NOT NULL,
+    rhythm          TEXT NOT NULL,
+    time_control    TEXT NOT NULL,
+    theme           TEXT NOT NULL,
+    question        TEXT NOT NULL,
+    metric_version  INTEGER NOT NULL,
+    started_at      TEXT NOT NULL,
+    baseline_json   TEXT NOT NULL,
+    closed_at       TEXT,
+    result_json     TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_progress_cycles_active
+    ON progress_cycles (profile) WHERE closed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS review_reply_predictions (
+    presentation_id TEXT PRIMARY KEY REFERENCES review_presentations(id) ON DELETE CASCADE,
+    fen             TEXT NOT NULL,
+    predicted_uci   TEXT,
+    comparison_json TEXT NOT NULL,
+    occurred_at     TEXT NOT NULL
+);

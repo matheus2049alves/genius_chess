@@ -197,6 +197,18 @@ class PresentationAttemptRequest(BaseModel):
         return self
 
 
+class ReplyPredictionRequest(BaseModel):
+    played_uci: str | None = Field(default=None, pattern=r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+
+
+class ReplyComparisonResponse(BaseModel):
+    predicted_uci: str | None
+    predicted_san: str | None
+    played_san: str | None
+    engine_san: str | None
+    engine_source: Literal["cached", "interactive", "historical"] | None
+
+
 class PresentationStateResponse(BaseModel):
     next_sequence: int
     line_step: int
@@ -209,6 +221,7 @@ class PresentationStateResponse(BaseModel):
     first_outcome: Literal["correct", "incorrect", "unavailable"] | None
     last_outcome: Literal["correct", "incorrect", "unavailable", "hint", "reveal"] | None
     feedback: str
+    reply_prediction: ReplyComparisonResponse | None = None
 
 
 class PresentationResponse(BaseModel):

@@ -3,14 +3,17 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.schemas.analytics import (
+    ProgressCycleRequest,
+    ProgressCycleResponse,
     SnapshotCreateRequest,
     SnapshotItemResponse,
     SnapshotListResponse,
     WeaknessReportResponse,
 )
+from app.services.training_progress import create_cycle, list_cycles
 from app.services.weakness_report import (
     build_weakness_report,
     list_weakness_snapshots,
@@ -76,3 +79,20 @@ async def get_snapshots(
     )
     items = [SnapshotItemResponse(**asdict(item)) for item in rows]
     return SnapshotListResponse(total=len(items), items=items)
+
+@router.get("/progress-cycles", response_model=list[ProgressCycleResponse])
+async def get_progress_cycles(request: Request) -> list[dict]:
+    settings = request.app.state.settings
+    return await list_cycles(settings.database_path, settings.chesscom_default_username.casefold())
+
+
+@router.put("/progress-cycles", response_model=ProgressCycleResponse)
+async def start_progress_cycle(payload: ProgressCycleRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    try:
+        return await create_cycle(
+            settings.database_path, settings.chesscom_default_username.casefold(),
+            payload.id, payload.theme, payload.question, payload.rhythm, payload.time_control, payload.started_at,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

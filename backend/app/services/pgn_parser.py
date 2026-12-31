@@ -264,3 +264,22 @@ def parse_chesscom_game(raw: dict[str, Any], target_username: str) -> ParsedGame
         opening_name=opening_name,
         played_at=played_at,
     )
+
+
+def game_started_at(game: Any, headers: chess.pgn.Headers | None = None) -> datetime | None:
+    """Chess.com UTCDate/UTCTime are the start tags. played_at may be the end."""
+    if headers is None:
+        headers = chess.pgn.read_headers(io.StringIO(game["pgn_raw"]))
+    if not headers:
+        return None
+    utc_time = headers.get("UTCTime", "")
+    if headers.get("StartTime", utc_time) != utc_time:
+        return None
+    try:
+        started = datetime.strptime(
+            f"{headers.get('UTCDate', '')} {utc_time}", "%Y.%m.%d %H:%M:%S",
+        ).replace(tzinfo=UTC)
+        played = datetime.fromisoformat(game["played_at"])
+        return started if played.tzinfo is not None and started <= played else None
+    except ValueError:
+        return None

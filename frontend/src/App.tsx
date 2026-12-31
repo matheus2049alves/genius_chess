@@ -457,6 +457,7 @@ export function App() {
               onPeriodChange={setDashboardPeriod}
               onFocusSeries={startBlindSeries}
               onOpenDecisionGames={openDecisionGames}
+              onOpenCase={startBlindPosition}
               timeClasses={timeClasses}
               refreshTick={dataRefreshTick}
               onGoToDrills={handleGoToDrills}

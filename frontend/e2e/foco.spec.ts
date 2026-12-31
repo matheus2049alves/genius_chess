@@ -18,6 +18,9 @@ const item: ReviewDrillItem = {
 async function mockDashboard(page: Page) {
   await page.route((url) => url.pathname.startsWith("/api/"), async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/analytics/progress-cycles" || path === "/api/reviews/retention") {
+      return route.fulfill({ json: [] });
+    }
     if (path.endsWith("/weaknesses")) {
       await route.fulfill({ json: {
         games_analyzed: 1,

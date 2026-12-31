@@ -32,6 +32,9 @@ async function openDrill(page: Page) {
 
   await page.route((url) => url.pathname.startsWith("/api/"), async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/analytics/progress-cycles" || path === "/api/reviews/retention") {
+      return route.fulfill({ json: [] });
+    }
     if (path.endsWith("/daily-session")) {
       await route.fulfill({ json: {
         items: completed ? [] : [item], active_due_count: 0, backlog_new_count: 1,

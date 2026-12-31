@@ -1,6 +1,7 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from statistics import median
 from typing import Any, Literal
 
 import chess
@@ -126,6 +127,55 @@ class ThemeSummary:
 
 
 @dataclass(frozen=True)
+class BlockRate:
+    opportunities: int
+    drops: int
+    affected_games: int
+    exposed_games: int
+    rate_pct: float | None
+    examples: list[DecisionLocation]
+
+
+@dataclass(frozen=True)
+class ProgressBlock:
+    game_ids: list[int]
+    own_rating: float | None
+    opponent_rating: float | None
+    overall: BlockRate
+    themes: dict[Theme, BlockRate]
+
+
+def block_rate(decisions: list[Decision]) -> BlockRate:
+    drops = [d for d in decisions if d.evaluation.severe]
+    return BlockRate(
+        len(decisions), len(drops), len({d.game_id for d in drops}),
+        len({d.game_id for d in decisions}),
+        round(100 * len(drops) / len(decisions), 2) if decisions else None,
+        [DecisionLocation(d.game_id, d.ply, d.trainable) for d in drops],
+    )
+
+
+def progress_block(
+    ids: Sequence[int], decisions_by_game: Mapping[int, list[Decision]],
+    ratings: Mapping[int, tuple[int | None, int | None]],
+    themes: Sequence[Theme] = THEMES,
+) -> ProgressBlock:
+    decisions = [d for game_id in ids for d in decisions_by_game.get(game_id, ())]
+    own, rivals = [], []
+    for game_id in ids:
+        player, rival = ratings.get(game_id, (None, None))
+        if player is not None:
+            own.append(player)
+        if rival is not None:
+            rivals.append(rival)
+    return ProgressBlock(
+        list(ids), median(own) if own else None, median(rivals) if rivals else None,
+        block_rate(decisions),
+        {theme: block_rate([d for d in decisions if d.matches(theme)]) for theme in themes},
+    )
+
+
+@dataclass(frozen=True)
 class MiddlegameFocus:
     rhythm: str
     game_ids: list[int]
@@ -134,10 +184,12 @@ class MiddlegameFocus:
     drops: int
     recommended_theme: Theme | None
     themes: list[ThemeSummary]
+    progress_blocks: list[ProgressBlock] = field(default_factory=list)
 
 
 def summarize_focus(
     rhythm: str, game_ids: Sequence[int], decisions_by_game: Mapping[int, list[Decision]],
+    ratings: Mapping[int, tuple[int | None, int | None]] | None = None,
 ) -> MiddlegameFocus:
     game_ids = list(game_ids[:60])
     recent = set(game_ids[:30])
@@ -176,4 +228,5 @@ def summarize_focus(
     return MiddlegameFocus(
         rhythm, game_ids, [len(recent), len(game_ids) - len(recent)], len(decisions), len(drops),
         best.theme if best else None, themes,
+        [progress_block(ids, decisions_by_game, ratings or {}) for ids in (game_ids[30:], game_ids[:30])],
     )

@@ -23,6 +23,10 @@ import type {
   OpeningsHubResponse,
   Period,
   PositionAnalysisResponse,
+  ProgressCycle,
+  ProgressCycleRequest,
+  ReplyComparison,
+  RetentionWindow,
   RepertoireLine,
   ReviewAnswerResponse,
   ReviewDrillItem,
@@ -73,6 +77,22 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getProgressCycles: (signal: AbortSignal) =>
+    requestJson<ProgressCycle[]>("/api/analytics/progress-cycles", { signal }),
+
+  startProgressCycle: (payload: ProgressCycleRequest) =>
+    requestJson<ProgressCycle>("/api/analytics/progress-cycles", {
+      method: "PUT", body: JSON.stringify(payload),
+    }),
+
+  getRetention: (rhythm: string, signal: AbortSignal) =>
+    requestJson<RetentionWindow[]>(`/api/reviews/retention?rhythm=${encodeURIComponent(rhythm)}`, { signal }),
+
+  predictReply: (id: string, played_uci: string | null) =>
+    requestJson<ReplyComparison>(`/api/reviews/presentations/${id}/reply`, {
+      method: "PUT", body: JSON.stringify({ played_uci }),
+    }),
+
   getHealth: () => requestJson<HealthResponse>("/api/health"),
 
   syncGames: (payload: { username?: string; months_limit?: number; time_classes?: string[] }) =>

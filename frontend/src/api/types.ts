@@ -380,6 +380,54 @@ export interface MiddlegameFocus {
   drops: number;
   recommended_theme: DecisionTheme | null;
   themes: DecisionThemeSummary[];
+  progress_blocks?: ProgressBlock[];
+}
+
+export interface BlockRate {
+  opportunities: number;
+  drops: number;
+  affected_games: number;
+  exposed_games: number;
+  rate_pct: number | null;
+  examples: DecisionLocation[];
+}
+
+export interface ProgressBlock {
+  game_ids: number[];
+  own_rating: number | null;
+  opponent_rating: number | null;
+  overall: BlockRate;
+  themes: Record<DecisionTheme, BlockRate>;
+}
+
+export interface ProgressCycleRequest {
+  id: string;
+  theme: DecisionTheme;
+  question: string;
+  rhythm: DecisionRhythm;
+  time_control: string;
+  started_at: string;
+}
+
+export interface ProgressCycle extends ProgressCycleRequest {
+  metric_version: number;
+  baseline: ProgressBlock & { analyzed_games: number };
+  followup: (ProgressBlock & { analyzed_games: number }) | null;
+  closed_at: string | null;
+  last_game_started_at: string | null;
+  unverified_starts: number;
+  exact_encounters: number;
+  exact_drops: number;
+  guidance: "insufficient" | "keep" | "reduce" | "new_examples" | "guided" | "version_unavailable";
+}
+
+export interface RetentionWindow {
+  min_days: number;
+  max_days: number | null;
+  independent: number;
+  reviewed: number;
+  pending: number;
+  too_early: number;
 }
 
 export interface FocusSeriesRequest {
@@ -403,7 +451,8 @@ export type BlindDrillEntry = {
 
 export interface DecisionGameScope {
   rhythm: DecisionRhythm;
-  theme: DecisionTheme;
+  theme?: DecisionTheme;
+  label?: string;
   examples: DecisionLocation[];
 }
 
@@ -1161,6 +1210,15 @@ export interface DrillPresentationState {
   first_outcome: "correct" | "incorrect" | "unavailable" | null;
   last_outcome: "correct" | "incorrect" | "unavailable" | "hint" | "reveal" | null;
   feedback: string;
+  reply_prediction?: ReplyComparison | null;
+}
+
+export interface ReplyComparison {
+  predicted_uci: string | null;
+  predicted_san: string | null;
+  played_san: string | null;
+  engine_san: string | null;
+  engine_source: "cached" | "interactive" | "historical" | null;
 }
 
 export interface DrillPresentation {

@@ -9,6 +9,8 @@ import type {
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import { ChessMove, RichChessText } from "../components/ChessMove";
 import { DECISION_THEME_LABELS } from "../components/MiddlegameFocusPanel";
+import { GuidedReply, ReplyResult, replyFen } from "../components/GuidedReply";
+import { RetentionPanel } from "../components/ProgressPanels";
 import { PromotionBar } from "../components/PromotionBar";
 import {
   KIND_LABELS,
@@ -99,6 +101,7 @@ export function DrillsScreen({
   const [gradeToRetry, setGradeToRetry] = useState<number | null>(null);
   const [completion, setCompletion] = useState<DrillCompletion | null>(null);
   const [recording, setRecording] = useState(false);
+  const [replyBypassed, setReplyBypassed] = useState<string | null>(null);
   const state = presentation?.state;
   const answered = Boolean(state && (state.solved || state.revealed));
   const blindLocked = Boolean(blindEntry && !state?.had_error && !state?.solved && !state?.revealed);
@@ -393,6 +396,10 @@ export function DrillsScreen({
   }
 
   const previewEntry = previewPrefixIdx !== null ? prefixTokens[previewPrefixIdx] ?? null : null;
+  const guidedFen = useMemo(() => blindEntry && state?.first_outcome ? replyFen(currentDrill) : null,
+    [blindEntry, currentDrill, state?.first_outcome]);
+  const replyPending = Boolean(guidedFen && presentation && !sessionFinished && !state?.reply_prediction &&
+    replyBypassed !== presentation.id);
   const activeFen = previewEntry ? previewEntry.fen : (boardFen ?? currentDrill?.fen_before ?? "");
   const effectiveLastMove = previewEntry ? previewEntry.lastMove : boardLastMove;
   const activeTargetUci = useMemo(() => {
@@ -406,7 +413,7 @@ export function DrillsScreen({
   const boardTurn = getTurnColor(activeFen);
   const boardCanPlay = Boolean(
     currentDrill && boardFen && boardTurn === currentDrill.user_color &&
-    !answered && !sessionFinished && !previewEntry && !recording && !attemptToRetry,
+    !answered && !replyPending && !sessionFinished && !previewEntry && !recording && !attemptToRetry,
   );
   const legalDests = useMemo(
     () => boardCanPlay ? getLegalDests(activeFen) : new Map<Key, Key[]>(),
@@ -572,7 +579,7 @@ export function DrillsScreen({
       : state.used_hint ? "Acerto com dica"
       : unverified ? "Acerto após validação indisponível"
       : "Acerto independente na primeira tentativa";
-    const tip = currentDrill?.refutation_san
+    const tip = !guidedFen && currentDrill?.refutation_san
       ? ` Na partida, ${currentDrill.played_san} permitia ${currentDrill.refutation_san}.`
       : "";
     feedback = {
@@ -600,7 +607,7 @@ export function DrillsScreen({
 
   // Atalhos de teclado
   useEffect(() => {
-    if (!currentDrill || sessionFinished) return undefined;
+    if (!currentDrill || sessionFinished || replyPending) return undefined;
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
@@ -638,6 +645,7 @@ export function DrillsScreen({
     return () => window.removeEventListener("keydown", onKey);
   }, [
     blindEntry,
+    replyPending,
     currentDrill,
     sessionFinished,
     answered,
@@ -785,6 +793,13 @@ export function DrillsScreen({
         <div className="notice-inline healthy">
           {blindEntry ? "Nenhuma posição está disponível neste recorte." : "Nenhum exercício pendente neste filtro. Troque a categoria ou o ritmo na barra lateral."}
         </div>
+      ) : replyPending && guidedFen && presentation ? (
+        <GuidedReply key={presentation.id} fen={guidedFen} item={currentDrill} presentationId={presentation.id}
+          onDone={(reply) => {
+            if (!reply) setReplyBypassed(presentation.id);
+            else setPresentation((current) => current?.id === presentation.id
+              ? { ...current, state: { ...current.state, reply_prediction: reply } } : current);
+          }} />
       ) : (
         <div className="drill-compact-grid">
           <div>
@@ -953,6 +968,8 @@ export function DrillsScreen({
               </div>
             )}
 
+            {state?.reply_prediction && <ReplyResult result={state.reply_prediction} />}
+
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
                 {recording ? "Gravando ação…" : <RichChessText text={feedback.title} iconSize={14} />}
@@ -1077,6 +1094,7 @@ export function DrillsScreen({
       )}
 
       {!blindEntry && <>
+      <RetentionPanel rhythm={timeClasses} completedToday={completedToday} />
       <hr className="rule" />
       <section aria-label="Revisões vindas das aberturas">
         <h3 className="section">Vindo das aberturas</h3>

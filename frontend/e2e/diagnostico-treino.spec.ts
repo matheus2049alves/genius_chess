@@ -55,6 +55,8 @@ async function mockFlow(page: Page) {
           }] : [],
         } });
       }
+      case "/api/analytics/progress-cycles":
+        return route.fulfill({ json: [] });
       case "/api/games":
         expect(url.searchParams.getAll("ids")).toEqual(["2", "3"]);
         expect(url.searchParams.has("eco")).toBe(false);
@@ -85,6 +87,10 @@ async function mockFlow(page: Page) {
         presentation = { id: route.request().postDataJSON().id, item, state };
         return route.fulfill({ json: presentation });
       default:
+        if (url.pathname.endsWith("/reply")) {
+          state.reply_prediction = { predicted_uci: null, predicted_san: null, played_san: "Dh5+", engine_san: null, engine_source: null };
+          return route.fulfill({ json: state.reply_prediction });
+        }
         if (url.pathname.endsWith("/attempts")) {
           attemptRequests++;
           expect(route.request().postDataJSON()).toMatchObject({ action: "move", played_uci: "e7e5" });
@@ -149,6 +155,7 @@ test("a série curta conserva a posição na recarga e só mostra a solução ap
   expect(flow.seriesRequests()).toBe(1);
   await page.waitForFunction(() => document.querySelector("cg-board")?.querySelector("square.last-move"));
   await playE5(page);
+  await region.getByRole("button", { name: "Pular previsão" }).click();
   await expect(region.getByText("Acerto independente na primeira tentativa")).toBeVisible();
   await expect(region.getByText("Revisão devida de outro tema")).toBeVisible();
   await region.getByRole("button", { name: "Abrir análise livre" }).click();

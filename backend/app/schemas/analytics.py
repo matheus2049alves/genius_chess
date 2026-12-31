@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from typing import Literal
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints
 
-from app.services.middlegame_decisions import MiddlegameFocus
+from app.services.middlegame_decisions import BlockRate, MiddlegameFocus, Theme
 
 
 class OpeningEcoStatResponse(BaseModel):
@@ -251,3 +253,39 @@ class SnapshotItemResponse(BaseModel):
 class SnapshotListResponse(BaseModel):
     total: int
     items: list[SnapshotItemResponse]
+
+
+class ProgressCycleRequest(BaseModel):
+    id: UUID
+    theme: Theme
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
+    rhythm: Literal["rapid", "blitz"]
+    time_control: str = Field(pattern=r"^[1-9][0-9]{0,5}\+(0|[1-9][0-9]{0,3})$")
+    started_at: AwareDatetime
+
+
+class CycleBlock(BaseModel):
+    game_ids: list[int]
+    own_rating: float | None
+    opponent_rating: float | None
+    overall: BlockRate
+    themes: dict[Theme, BlockRate]
+    analyzed_games: int
+
+
+class ProgressCycleResponse(BaseModel):
+    id: UUID
+    theme: Theme
+    question: str
+    rhythm: Literal["rapid", "blitz"]
+    time_control: str
+    started_at: datetime
+    metric_version: int
+    baseline: CycleBlock
+    followup: CycleBlock | None
+    closed_at: datetime | None
+    last_game_started_at: datetime | None
+    unverified_starts: int
+    exact_encounters: int
+    exact_drops: int
+    guidance: Literal["insufficient", "keep", "reduce", "new_examples", "guided", "version_unavailable"]

@@ -5412,3 +5412,51 @@ td.num {
 .decision-blind-status {
   margin-block: 12px;
 }
+
+.progress-section {
+  margin-block: 1rem;
+}
+.progress-section summary {
+  cursor: pointer;
+}
+.progress-section p {
+  margin-block: .5rem;
+}
+.progress-table-wrap {
+  overflow-x: auto;
+  margin-block: .75rem;
+}
+.progress-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.progress-table th,
+.progress-table td {
+  padding: .6rem;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.progress-table td small,
+.progress-table td button {
+  display: block;
+}
+.progress-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .75rem;
+  margin-block: .75rem;
+  align-items: end;
+}
+.progress-form label {
+  display: grid;
+  gap: .25rem;
+}
+.progress-form :is(input, select) {
+  width: 100%;
+  color: inherit;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  padding: .5rem;
+}

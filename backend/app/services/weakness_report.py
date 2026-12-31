@@ -962,6 +962,7 @@ async def build_weakness_report(
     impulsive_blunders = 0
     blunder_times: list[float] = []
 
+    game_elos = {}
     for game_id, game in games_by_id.items():
         user_color = str(game["user_color"])
         outcome = extract_user_outcome(str(game["result"]), user_color)
@@ -1043,6 +1044,7 @@ async def build_weakness_report(
             bucket["name_counter"][opening_name] += 1
         user_elo = pgn_meta.white_elo if user_color == "white" else pgn_meta.black_elo
         opp_elo = pgn_meta.black_elo if user_color == "white" else pgn_meta.white_elo
+        game_elos[game_id] = (user_elo, opp_elo)
         if user_elo is not None and opp_elo is not None:
             bucket["expected_scores"].append(elo_expected_score(user_elo, opp_elo))
         sample_san = _extract_sample_moves_san(str(game.get("pgn_raw") or ""))
@@ -1629,7 +1631,7 @@ async def build_weakness_report(
         trend_30d=trend_30d,
         time_management=time_management,
         middlegame_focus=[
-            summarize_focus(tc, game_ids_by_rhythm[tc], decisions_by_game) for tc in allowed_time_classes
+            summarize_focus(tc, game_ids_by_rhythm[tc], decisions_by_game, game_elos) for tc in allowed_time_classes
         ],
         opening_focus=opening_focus,
         repeated_opening_mistakes=repeated_opening_mistakes,

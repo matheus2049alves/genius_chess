@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ import chess
 
 from app.db.database import get_db
 from app.services.engine import ChessEngine
+from app.services.pgn_parser import normalize_fen_key
 from app.services.srs_service import (
     ReviewDrillItem,
     _check_position_move,
@@ -39,6 +41,7 @@ class PresentationState:
     first_outcome: str | None = None
     last_outcome: str | None = None
     feedback: str = ""
+    reply_prediction: dict | None = None
 
     @property
     def classification(self) -> str:
@@ -94,6 +97,11 @@ async def _state(db: Any, presentation_id: str, item: ReviewDrillItem) -> Presen
                 state.hint_shown = False
             else:
                 state.solved = True
+    reply = await (await db.execute(
+        "SELECT comparison_json FROM review_reply_predictions WHERE presentation_id = ?", (presentation_id,),
+    )).fetchone()
+    if reply:
+        state.reply_prediction = json.loads(reply["comparison_json"])
     return state
 
 
@@ -323,4 +331,95 @@ async def complete_presentation(
             (presentation["id"], log.lastrowid, classification, _utc_stamp(now), due_date, json.dumps(result)),
         )
         await db.commit()
+        return result
+
+def _legal_move(board: chess.Board, uci: str | None) -> chess.Move | None:
+    if uci:
+        try:
+            move = chess.Move.from_uci(uci)
+            if move in board.legal_moves:
+                return move
+        except ValueError:
+            pass
+    return None
+
+
+async def predict_reply(
+    db_path: Path, profile: str, presentation_id: str, prediction: str | None,
+    engine: ChessEngine | None = None, timeout: float = 1.8,
+) -> dict:
+    async with get_db(db_path) as db:
+        row, item = await _presentation(db, presentation_id, profile)
+        state = await _state(db, presentation_id, item)
+        if state.reply_prediction is not None:
+            if state.reply_prediction["predicted_uci"] != prediction:
+                raise ReviewConflict("A previsão já foi registrada.")
+            return state.reply_prediction
+        if row["origin"] != "focus" or state.first_outcome is None or not item.game_id or not item.ply:
+            raise ValueError("Jogue sua primeira escolha antes de prever a réplica.")
+        board = chess.Board(item.fen_before)
+        original = _legal_move(board, item.played_uci)
+        if original is None:
+            raise ValueError("O lance original da partida está indisponível.")
+        board.push(original)
+        key = normalize_fen_key(board)
+        next_move = await (await db.execute(
+            "SELECT fen_before, played_uci, best_uci FROM game_moves WHERE game_id = ? AND ply = ?",
+            (item.game_id, item.ply + 1),
+        )).fetchone()
+        position = await (await db.execute(
+            "SELECT best_move_uci, pv_uci FROM positions WHERE fen_key = ?", (key,),
+        )).fetchone()
+
+    predicted = _legal_move(board, prediction)
+    if prediction is not None and predicted is None:
+        raise ValueError("Réplica ilegal após o lance original.")
+    played = None
+    historical = None
+    if next_move and normalize_fen_key(chess.Board(next_move["fen_before"])) == key:
+        played = _legal_move(board, next_move["played_uci"])
+        historical = _legal_move(board, next_move["best_uci"])
+    pv = (position["pv_uci"] or "").split() if position else []
+    cached = _legal_move(board, pv[0]) if pv else None
+    suggested = cached
+    source = "cached" if cached else None
+    if suggested is None and engine is not None and not board.is_game_over():
+        try:
+            result = await asyncio.wait_for(engine.analyze(board), timeout=timeout)
+            engine_line = (result.pv_uci or "").split()
+            suggested = _legal_move(board, result.best_move_uci) or (
+                _legal_move(board, engine_line[0]) if engine_line else None
+            )
+            if suggested:
+                source = "interactive"
+        except (chess.engine.EngineError, OSError, TimeoutError):
+            pass
+    if suggested is None:
+        suggested = (_legal_move(board, position["best_move_uci"]) if position else None) or historical
+        if suggested:
+            source = "historical"
+
+    comparison = {
+        "predicted_uci": prediction, "predicted_san": board.san(predicted) if predicted else None,
+        "played_san": board.san(played) if played else None,
+        "engine_san": board.san(suggested) if suggested else None, "engine_source": source,
+    }
+    async with get_db(db_path) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        await _presentation(db, presentation_id, profile)
+        await db.execute(
+            """
+            INSERT OR IGNORE INTO review_reply_predictions
+                (presentation_id, fen, predicted_uci, comparison_json, occurred_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (presentation_id, board.fen(), prediction, json.dumps(comparison), _utc_stamp(datetime.now(UTC))),
+        )
+        saved = await (await db.execute(
+            "SELECT comparison_json FROM review_reply_predictions WHERE presentation_id = ?", (presentation_id,),
+        )).fetchone()
+        await db.commit()
+        result = json.loads(saved["comparison_json"])
+        if result["predicted_uci"] != prediction:
+            raise ReviewConflict("A previsão já foi registrada.")
         return result

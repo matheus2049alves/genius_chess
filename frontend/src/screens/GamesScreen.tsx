@@ -1015,7 +1015,7 @@ export function GamesScreen({
             Partidas · {RHYTHM_LABELS[listRhythm]}
             {ecoFilter ? ` · ${ecoFilter}` : ""}
           </p>
-          <h2 className="title">{decisionScope ? DECISION_THEME_LABELS[decisionScope.theme] : "Suas partidas"}</h2>
+          <h2 className="title">{decisionScope?.label ?? (decisionScope?.theme ? DECISION_THEME_LABELS[decisionScope.theme] : "Suas partidas")}</h2>
           <p className="lede">
             {total} {pluralPt(total, "partida analisada", "partidas analisadas")}.
           </p>

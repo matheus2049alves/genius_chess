@@ -18,6 +18,8 @@ from app.schemas.reviews import (
     PresentationResponse,
     PresentationStartRequest,
     PresentationStateResponse,
+    ReplyComparisonResponse,
+    ReplyPredictionRequest,
     ReviewAnswerRequest,
     ReviewAnswerResponse,
     ReviewDrillItemResponse,
@@ -31,6 +33,7 @@ from app.schemas.reviews import (
 from app.services.review_presentations import (
     ReviewConflict,
     complete_presentation,
+    predict_reply,
     record_attempt,
     resume_presentation,
     start_presentation,
@@ -45,6 +48,7 @@ from app.services.srs_service import (
     get_due_reviews,
     get_review_stats,
 )
+from app.services.training_progress import RetentionWindow, read_retention
 
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
 
@@ -259,3 +263,22 @@ async def submit_review_answer(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return ReviewAnswerResponse(**asdict(result))
+
+@router.get("/retention", response_model=list[RetentionWindow])
+async def review_retention(
+    request: Request, rhythm: Literal["rapid", "blitz", "rapid,blitz"] = "rapid,blitz",
+) -> list[RetentionWindow]:
+    settings = request.app.state.settings
+    return await read_retention(settings.database_path, settings.chesscom_default_username.casefold(), rhythm)
+
+
+@router.put("/presentations/{presentation_id}/reply", response_model=ReplyComparisonResponse)
+async def review_reply(presentation_id: UUID, payload: ReplyPredictionRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    try:
+        return await predict_reply(
+            settings.database_path, settings.chesscom_default_username.casefold(), str(presentation_id),
+            payload.played_uci, request.app.state.interactive_engine if request.app.state.engine_ready_to_run else None,
+        )
+    except (LookupError, ValueError) as exc:
+        raise _presentation_error(exc) from exc

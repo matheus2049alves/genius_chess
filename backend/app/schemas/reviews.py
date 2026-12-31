@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.services.middlegame_decisions import Theme
+
 ReviewKind = Literal["opening_line", "tactic", "game_blunder", "endgame"]
 
 
@@ -107,6 +109,22 @@ class ReviewMoveCheckResponse(BaseModel):
     win_pct_loss: float | None = None
     feedback: str
     validation_available: bool = True
+
+
+class FocusSeriesRequest(BaseModel):
+    rhythm: Literal["rapid", "blitz"]
+    theme: Theme
+    game_ids: list[int] = Field(min_length=1, max_length=60)
+
+
+class FocusSeriesItemResponse(BaseModel):
+    item: ReviewDrillItemResponse
+    reason: Literal["due", "recent"]
+    matches_theme: bool
+
+
+class FocusSeriesResponse(BaseModel):
+    items: list[FocusSeriesItemResponse]
 
 
 class FocusDrillRequest(BaseModel):

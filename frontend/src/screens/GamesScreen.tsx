@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { GameDetail, GameMoveItem, GameSummary } from "../api/types";
+import type { DecisionGameScope, DecisionRhythm, GameDetail, GameMoveItem, GameSummary } from "../api/types";
 import type { GlobalTimeClass } from "../App";
 import { ChessBoard, type BoardArrow, type BoardBadge } from "../components/ChessBoard";
 import { ChessLine, ChessMove } from "../components/ChessMove";
 import { EvalBar } from "../components/EvalBar";
+import { DECISION_THEME_LABELS } from "../components/MiddlegameFocusPanel";
 import { MoveBadge } from "../components/MoveBadge";
 import { PromotionBar } from "../components/PromotionBar";
 import {
@@ -36,6 +37,8 @@ interface GamesScreenProps {
   initialGameId: number | null;
   initialPly: number | null;
   initialEco: string | null;
+  decisionScope?: DecisionGameScope;
+  onBlindReview: (gameId: number, ply: number, rhythm: DecisionRhythm) => void;
   returnToLabel: string | null;
   onReturnToOrigin: () => void;
   onClearSelection: () => void;
@@ -96,6 +99,8 @@ export function GamesScreen({
   initialGameId,
   initialPly,
   initialEco,
+  decisionScope,
+  onBlindReview,
   returnToLabel,
   onReturnToOrigin,
   onClearSelection,
@@ -106,6 +111,7 @@ export function GamesScreen({
   const [ecoFilter, setEcoFilter] = useState<string | null>(initialEco);
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>("all");
   const [selectedGameId, setSelectedGameId] = useState<number | null>(initialGameId);
+  const [requestedPly, setRequestedPly] = useState(initialPly);
   const [detail, setDetail] = useState<GameDetail | null>(null);
   const [tree, setTree] = useState<VariationTree | null>(null);
   const [activeNodeId, setActiveNodeId] = useState<string>("m-0");
@@ -120,40 +126,57 @@ export function GamesScreen({
 
   const activeMoveRef = useRef<HTMLButtonElement | null>(null);
   const movesScrollRef = useRef<HTMLDivElement | null>(null);
+  const listAbortRef = useRef<AbortController | null>(null);
+  const scopedGameIds = useMemo(
+    () => decisionScope ? [...new Set(decisionScope.examples.map((example) => example.game_id))] : undefined,
+    [decisionScope],
+  );
+  const listRhythm = decisionScope?.rhythm ?? timeClasses;
   const analysisAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setEcoFilter(initialEco);
     setSelectedGameId(initialGameId);
+    setRequestedPly(initialPly);
   }, [navTick, initialGameId, initialPly, initialEco]);
 
   const fetchGamesPage = async (offset: number, append: boolean) => {
+    listAbortRef.current?.abort();
+    const controller = new AbortController();
+    listAbortRef.current = controller;
+    const { signal } = controller;
     if (append) setLoadingMore(true);
     else setLoadingList(true);
     setError(null);
     try {
       const res = await api.listGames({
-        time_class: timeClasses,
+        time_class: listRhythm,
+        ids: scopedGameIds,
+        signal,
         eco: ecoFilter ?? undefined,
         analysis_status: "done",
         limit: PAGE_SIZE,
         offset,
       });
+      if (signal.aborted) return;
       setTotal(res.total);
       setGames((prev) => (append ? [...prev, ...res.items] : res.items));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar partidas.");
+      if (!signal.aborted) setError(err instanceof Error ? err.message : "Erro ao carregar partidas.");
     } finally {
-      if (append) setLoadingMore(false);
-      else setLoadingList(false);
+      if (!signal.aborted) {
+        setLoadingMore(false);
+        setLoadingList(false);
+      }
     }
   };
 
   useEffect(() => {
     if (selectedGameId !== null) return;
     void fetchGamesPage(0, false);
+    return () => listAbortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedGameId, ecoFilter, timeClasses, refreshTick]);
+  }, [selectedGameId, ecoFilter, listRhythm, scopedGameIds, refreshTick]);
 
   useEffect(() => {
     if (selectedGameId === null) {
@@ -175,8 +198,8 @@ export function GamesScreen({
         setTree(nextTree);
         setBoardOrientation(data.user_color);
         setPendingPromo(null);
-        if (initialGameId === selectedGameId && initialPly && nextTree.nodes[`m-${initialPly}`]) {
-          setActiveNodeId(`m-${initialPly}`);
+        if (requestedPly && nextTree.nodes[`m-${requestedPly}`]) {
+          setActiveNodeId(`m-${requestedPly}`);
         } else if (data.key_moments.length > 0 && nextTree.nodes[`m-${data.key_moments[0]}`]) {
           setActiveNodeId(`m-${data.key_moments[0]}`);
         } else if (data.moves.length > 0) {
@@ -194,7 +217,7 @@ export function GamesScreen({
     return () => {
       active = false;
     };
-  }, [selectedGameId, initialGameId, initialPly]);
+  }, [selectedGameId, requestedPly]);
 
   const activeNode: VariationNode | null = useMemo(() => {
     if (!tree) return null;
@@ -534,7 +557,7 @@ export function GamesScreen({
                   ← Voltar para {returnToLabel}
                 </button>
                 <button type="button" className="link-btn" onClick={handleBackToList}>
-                  Todas as partidas
+                  {decisionScope ? "Partidas do tema" : "Todas as partidas"}
                 </button>
               </>
             ) : (
@@ -545,7 +568,7 @@ export function GamesScreen({
           </div>
           {detail && (
             <span className="game-meta-right">
-              {detail.played_at.slice(0, 10)} · {RHYTHM_LABELS[timeClasses]}
+              {detail.played_at.slice(0, 10)} · {RHYTHM_LABELS[detail.time_class as GlobalTimeClass] ?? detail.time_class}
             </span>
           )}
         </div>
@@ -692,7 +715,7 @@ export function GamesScreen({
                   </div>
                   {keyMoments.length > 0 && (
                     <button type="button" className="next-err-btn" onClick={nextKeyMoment}>
-                      Próximo erro ({keyIdx >= 0 ? keyIdx + 1 : 0}/{keyMoments.length})
+                      Próximo momento crítico ({keyIdx >= 0 ? keyIdx + 1 : 0}/{keyMoments.length})
                     </button>
                   )}
                 </div>
@@ -989,10 +1012,10 @@ export function GamesScreen({
       <div className="dash-head">
         <div>
           <p className="eyebrow">
-            Partidas · {RHYTHM_LABELS[timeClasses]}
+            Partidas · {RHYTHM_LABELS[listRhythm]}
             {ecoFilter ? ` · ${ecoFilter}` : ""}
           </p>
-          <h2 className="title">Suas partidas</h2>
+          <h2 className="title">{decisionScope ? DECISION_THEME_LABELS[decisionScope.theme] : "Suas partidas"}</h2>
           <p className="lede">
             {total} {pluralPt(total, "partida analisada", "partidas analisadas")}.
           </p>
@@ -1071,14 +1094,19 @@ export function GamesScreen({
               {filteredGames.map((g) => {
                 const outcome = g.user_outcome || "draw";
                 const letter = outcome === "win" ? "V" : outcome === "loss" ? "D" : "E";
+                const examples = decisionScope?.examples.filter((example) => example.game_id === g.id) ?? [];
+                const blindPly = decisionScope ? examples.find((example) => example.trainable)?.ply : g.blind_review_ply;
+                const rhythm = g.time_class === "rapid" || g.time_class === "blitz" ? g.time_class : null;
+                const openDecision = (ply: number | null) => {
+                  setRequestedPly(ply);
+                  setSelectedGameId(g.id);
+                };
                 const termLabel = g.termination ? TERMINATION_LABELS[g.termination] ?? "—" : "—";
                 return (
                   <tr
                     key={g.id}
                     className="eco-row-btn"
-                    onClick={() => {
-                      setSelectedGameId(g.id);
-                    }}
+                    onClick={() => openDecision(examples[0]?.ply ?? null)}
                   >
                     <td style={{ width: 52 }}>
                       <span className={`outcome-badge ${outcome}`}>{letter}</span>
@@ -1092,6 +1120,24 @@ export function GamesScreen({
                         {g.opponent || (g.user_color === "white" ? g.black : g.white)}
                       </span>
                       {g.opponent_elo && <span className="line-moves">Rating {g.opponent_elo}</span>}
+                      <div className="decision-actions">
+                        {examples.map(({ ply }) => (
+                          <button key={ply} type="button" className="link-btn" onClick={(event) => {
+                            event.stopPropagation();
+                            openDecision(ply);
+                          }}>
+                            Lance {formatMovePrefix(Math.ceil(ply / 2), g.user_color)}
+                          </button>
+                        ))}
+                        {blindPly && rhythm && (
+                          <button type="button" className="link-btn" onClick={(event) => {
+                            event.stopPropagation();
+                            onBlindReview(g.id, blindPly, rhythm);
+                          }}>
+                            Resolver sem pistas
+                          </button>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <span className="opening">{g.opening_name || g.eco || "—"}</span>

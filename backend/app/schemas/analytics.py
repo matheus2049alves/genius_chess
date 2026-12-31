@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.services.middlegame_decisions import MiddlegameFocus
+
 
 class OpeningEcoStatResponse(BaseModel):
     eco: str
@@ -123,6 +125,9 @@ class TimeManagementSummaryResponse(BaseModel):
     time_trouble_blunder_rate_pct: float
     impulsive_blunders: int
     avg_blunder_time_sec: float | None = None
+    middlegame_decisions_with_clock: int = 0
+    middlegame_low_clock_decisions: int = 0
+    middlegame_low_clock_drops: int = 0
 
 
 class OpeningPhaseSummaryResponse(BaseModel):
@@ -149,6 +154,9 @@ class MiddlegamePhaseSummaryResponse(BaseModel):
     queen_middlegame_acpl: float | None = None
     queen_middlegame_moves: int
     accuracy_pct: float | None = None
+    eligible_decisions: int = 0
+    affected_games: int = 0
+    technical_losses_200cp: int = 0
 
 
 class EndgamePhaseSummaryResponse(BaseModel):
@@ -218,6 +226,7 @@ class WeaknessReportResponse(BaseModel):
     time_management: TimeManagementSummaryResponse | None = None
     opening_focus: list[OpeningFocusItemResponse] = Field(default_factory=list)
     repeated_opening_mistakes: list[RepeatedPositionMistakeResponse] = Field(default_factory=list)
+    middlegame_focus: list[MiddlegameFocus] = Field(default_factory=list)
 
 
 class SnapshotCreateRequest(BaseModel):

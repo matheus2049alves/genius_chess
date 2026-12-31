@@ -279,9 +279,9 @@ async def _cmd_report(
         f"({mg.queen_middlegame_moves} lances)"
     )
     print(
-        f"  Blunders (>=200 cp): {mg.blunders} "
-        f"({mg.blunders_per_game:.2f}/jogo | {mg.blunder_rate_pct:.1f}%) | "
-        f"Chances perdidas: {mg.missed_chances} ({mg.missed_chances_per_game:.2f}/jogo)"
+        f"  Quedas (>=15 pp): {mg.blunders}/{mg.eligible_decisions} decisões "
+        f"({mg.blunder_rate_pct:.1f}%) | Partidas afetadas: {mg.affected_games} | "
+        f"Perdas técnicas (>=200 cp): {mg.technical_losses_200cp}"
     )
 
     eg = report.endgame

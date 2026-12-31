@@ -68,16 +68,16 @@ async def test_games_api_detail_and_time_management(tmp_path: Path) -> None:
             INSERT INTO game_moves (
                 game_id, ply, phase, fen_before, played_uci, best_uci,
                 eval_before_cp, eval_after_cp, cp_loss, is_user_move
-            ) VALUES (?, ?, 'opening', ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, CASE WHEN ? > 2 THEN 'middlegame' ELSE 'opening' END, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                (gid, 1, fens[0], "e2e4", "e2e4", 20, 20, 0, 1),
-                (gid, 2, fens[1], "e7e5", "e7e5", 20, 20, 0, 0),
+                (gid, 1, 1, fens[0], "e2e4", "e2e4", 20, 20, 0, 1),
+                (gid, 2, 2, fens[1], "e7e5", "e7e5", 20, 20, 0, 0),
                 # impulsive blunder: spent 2s with 9:56 left, +20 -> -250
-                (gid, 3, fens[2], "d1h5", "g1f3", 20, -250, 270, 1),
-                (gid, 4, fens[3], "b8c6", "b8c6", -250, -250, 0, 0),
+                (gid, 3, 3, fens[2], "d1h5", "g1f3", 20, -250, 270, 1),
+                (gid, 4, 4, fens[3], "b8c6", "b8c6", -250, -250, 0, 0),
                 # time trouble blunder: clock left 20s (<30s rapid)
-                (gid, 5, fens[4], "f1c4", "h5f3", -20, -300, 280, 1),
+                (gid, 5, 5, fens[4], "f1c4", "h5f3", -20, -300, 280, 1),
             ],
         )
         await db.commit()
@@ -90,6 +90,8 @@ async def test_games_api_detail_and_time_management(tmp_path: Path) -> None:
     assert tm.impulsive_blunders == 1
     assert tm.time_trouble_moves == 1
     assert tm.time_trouble_blunders == 1
+    assert tm.middlegame_decisions_with_clock == 2
+    assert tm.middlegame_low_clock_decisions == tm.middlegame_low_clock_drops == 1
 
     settings = Settings(database_path=db_path, auto_analyze_on_startup=False)
     app = create_app(settings=settings, engine=FakeEngine())
@@ -101,6 +103,11 @@ async def test_games_api_detail_and_time_management(tmp_path: Path) -> None:
             item = lst["items"][0]
             assert item["user_outcome"] == "loss"
             assert item["blunders_count"] == 2
+            assert item["blind_review_ply"] in (3, 5)
+            subset = await api.get("/api/games", params=[("ids", gid + 1), ("ids", gid)])
+            assert [game["id"] for game in subset.json()["items"]] == [gid]
+            empty = await api.get("/api/games", params={"ids": gid + 1})
+            assert empty.json()["total"] == 0
             assert item["termination"] == "time"
             assert item["accuracy_pct"] is not None
 

@@ -177,3 +177,13 @@ async def test_level3_sample_ready_flag_when_games_are_healthy(tmp_path: Path) -
     assert rec.level3_max_sample == 11
     assert rec.level3_eligible_openings == 0
     assert "desempenho saudável" in rec.level3_gate_notice
+
+
+def test_severe_drop_threshold_uses_public_win_percentage_loss() -> None:
+    from app.services.middlegame_decisions import evaluate_move
+
+    not_severe = evaluate_move(0, -168, "white")
+    severe = evaluate_move(-1, 167, "black")
+    assert not_severe is not None and not_severe.loss_pp == 14.99 and not not_severe.severe
+    assert severe is not None and severe.loss_pp == 15.0 and severe.severe
+    assert evaluate_move(None, -167, "white") is None

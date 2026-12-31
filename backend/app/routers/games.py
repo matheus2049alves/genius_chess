@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import asdict
-from typing import Literal
+from typing import Annotated, Literal
 
 import chess
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -16,7 +16,14 @@ from app.schemas.games import (
     TheoryDeviationResponse,
 )
 from app.services.analysis_worker import _load_known_opening_fens
-from app.services.engine import compute_win_pct_loss, cp_to_win_pct, move_accuracy_pct
+from app.services.engine import cp_to_win_pct, move_accuracy_pct
+from app.services.middlegame_decisions import (
+    COMPLETED_RESULTS,
+    CRITICAL_MOMENT_PP,
+    can_train_move,
+    evaluate_move,
+    to_user_pov,
+)
 from app.services.move_judgment import JUDGMENT_ORDER, classify_game_move
 from app.services.pgn_parser import (
     extract_pgn_clocks_and_meta,
@@ -24,7 +31,7 @@ from app.services.pgn_parser import (
     normalize_fen_key,
 )
 from app.services.theory_deviation import compute_game_theory_deviation
-from app.services.weakness_report import to_user_pov, uci_to_san
+from app.services.weakness_report import uci_to_san
 
 router = APIRouter(prefix="/api/games", tags=["games"])
 
@@ -81,6 +88,7 @@ async def list_games(
     analysis_status: Literal["pending", "running", "done", "error"] | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    ids: Annotated[list[int] | None, Query(max_length=60)] = None,
 ) -> GamesListResponse:
     settings = request.app.state.settings
     conditions: list[str] = []
@@ -92,6 +100,9 @@ async def list_games(
     if user_color:
         conditions.append("user_color = ?")
         params.append(user_color)
+    if ids is not None:
+        conditions.append(f"id IN ({','.join('?' for _ in ids)})")
+        params.extend(ids)
     if eco:
         conditions.append("eco = ?")
         params.append(eco.strip().upper())
@@ -122,15 +133,18 @@ async def list_games(
 
         game_ids = [int(r["id"]) for r in rows]
         move_stats: dict[int, tuple[list[float], int]] = defaultdict(lambda: ([], 0))
+        blind_targets: dict[int, tuple[float, int]] = {}
         if game_ids:
             ph = ",".join("?" for _ in game_ids)
             m_rows = await (
                 await db.execute(
                     f"""
-                    SELECT m.game_id, m.eval_before_cp, m.eval_after_cp, g.user_color
+                    SELECT m.game_id, m.eval_before_cp, m.eval_after_cp, m.ply, m.phase,
+                           m.fen_before, m.best_uci, g.user_color, g.result, g.analysis_status
                     FROM game_moves m
                     JOIN games g ON g.id = m.game_id
                     WHERE m.game_id IN ({ph}) AND m.is_user_move = 1
+                    ORDER BY m.game_id, m.ply
                     """,
                     game_ids,
                 )
@@ -140,13 +154,21 @@ async def list_games(
             for mr in m_rows:
                 gid = int(mr["game_id"])
                 uc = str(mr["user_color"])
-                eb = to_user_pov(mr["eval_before_cp"], uc)
-                ea = to_user_pov(mr["eval_after_cp"], uc)
-                if eb is not None and ea is not None:
-                    wp_loss = compute_win_pct_loss(eb, ea)
-                    acc_map[gid].append(move_accuracy_pct(wp_loss))
-                    if wp_loss >= 15.0:
-                        bl_map[gid] += 1
+                evaluation = evaluate_move(mr["eval_before_cp"], mr["eval_after_cp"], uc)
+                if evaluation is None:
+                    continue
+                acc_map[gid].append(move_accuracy_pct(evaluation.loss_pp))
+                if mr["result"] not in COMPLETED_RESULTS or mr["analysis_status"] != "done":
+                    continue
+                if evaluation.severe:
+                    bl_map[gid] += 1
+                # Prefer a meaningful decision, with a fallback for games played cleanly.
+                priority = evaluation.loss_pp + (100 if mr["phase"] == "middlegame" else 0)
+                if (
+                    priority > blind_targets.get(gid, (-1, 0))[0]
+                    and can_train_move(mr["fen_before"], mr["best_uci"], uc)
+                ):
+                    blind_targets[gid] = (priority, mr["ply"])
             for gid in game_ids:
                 move_stats[gid] = (acc_map.get(gid, []), bl_map.get(gid, 0))
 
@@ -182,6 +204,7 @@ async def list_games(
                 opponent_elo=opp_elo,
                 accuracy_pct=acc_pct,
                 blunders_count=bl_cnt,
+                blind_review_ply=blind_targets.get(gid, (0, None))[1],
                 termination=pgn_meta.termination,
             )
         )
@@ -315,15 +338,16 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
         mate_before_white, _, before_pv_raw = before_pos
         mate_after_white, after_best_uci, after_pv_raw = after_pos
 
-        mover_color = "white" if ply % 2 == 1 else "black"
+        mover_color = uc if is_user else ("black" if uc == "white" else "white")
         eb_mover = to_user_pov(m["eval_before_cp"], mover_color)
         ea_mover = to_user_pov(m["eval_after_cp"], mover_color)
         ea_user = to_user_pov(m["eval_after_cp"], uc)
 
-        has_eval = eb_mover is not None and ea_mover is not None
+        evaluation = evaluate_move(m["eval_before_cp"], m["eval_after_cp"], mover_color)
+        has_eval = evaluation is not None
         wp_before = cp_to_win_pct(eb_mover) if has_eval else 50.0
         wp_after = cp_to_win_pct(ea_mover) if has_eval else 50.0
-        wp_loss = compute_win_pct_loss(eb_mover, ea_mover) if has_eval else 0.0
+        wp_loss = evaluation.loss_pp if evaluation else 0.0
         wp_user = round(cp_to_win_pct(ea_user), 1) if ea_user is not None else None
 
         is_known_book = phase == "opening" and (
@@ -351,9 +375,9 @@ async def get_game_detail(game_id: int, request: Request) -> GameDetail:
 
         if is_user and has_eval:
             user_accs.append(move_accuracy_pct(wp_loss))
-            if wp_loss >= 15.0:
+            if evaluation and evaluation.severe and row["result"] in COMPLETED_RESULTS and row["analysis_status"] == "done":
                 blunders_count += 1
-            if wp_loss >= 12.0:
+            if wp_loss >= CRITICAL_MOMENT_PP:
                 key_moments.append(ply)
             if judgment:
                 judgment_counts_raw[judgment] += 1

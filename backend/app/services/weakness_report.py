@@ -14,7 +14,17 @@ import chess
 import chess.pgn
 
 from app.db.database import get_db
-from app.services.engine import compute_win_pct_loss, move_accuracy_pct
+from app.services.engine import move_accuracy_pct
+from app.services.middlegame_decisions import (
+    COMPLETED_RESULTS,
+    TECHNICAL_LOSS_CP,
+    Decision,
+    MiddlegameFocus,
+    evaluate_move,
+    middlegame_decisions,
+    summarize_focus,
+    to_user_pov,
+)
 from app.services.opening_classifier import (
     UMBRELLA_ECOS,
     classify_game_opening_by_fens,
@@ -28,7 +38,7 @@ from app.services.pgn_parser import (
 )
 
 OPENING_EARLY_MISTAKE_CP = 120
-TACTICAL_BLUNDER_CP = 200
+TACTICAL_BLUNDER_CP = TECHNICAL_LOSS_CP
 MISSED_CHANCE_ADVANTAGE_CP = 200
 MISSED_CHANCE_LOSS_CP = 150
 ENDGAME_ADVANTAGE_CP = 150
@@ -172,6 +182,9 @@ class TimeManagementSummary:
     time_trouble_blunder_rate_pct: float
     impulsive_blunders: int
     avg_blunder_time_sec: float | None
+    middlegame_decisions_with_clock: int = 0
+    middlegame_low_clock_decisions: int = 0
+    middlegame_low_clock_drops: int = 0
 
 
 @dataclass
@@ -200,6 +213,9 @@ class MiddlegamePhaseSummary:
     queen_middlegame_acpl: float | None
     queen_middlegame_moves: int
     accuracy_pct: float | None = None
+    eligible_decisions: int = 0
+    affected_games: int = 0
+    technical_losses_200cp: int = 0
 
 
 @dataclass
@@ -273,6 +289,7 @@ class WeaknessReport:
     time_management: TimeManagementSummary | None = None
     opening_focus: list[OpeningFocusItem] = field(default_factory=list)
     repeated_opening_mistakes: list[RepeatedPositionMistake] = field(default_factory=list)
+    middlegame_focus: list[MiddlegameFocus] = field(default_factory=list)
 
 
 @dataclass
@@ -287,12 +304,6 @@ class SnapshotItem:
     blunder_rate: float | None
     conversion_rate: float | None
     created_at: str
-
-
-def to_user_pov(white_cp: int | None, user_color: str) -> int | None:
-    if white_cp is None:
-        return None
-    return white_cp if user_color == "white" else -white_cp
 
 
 def has_both_queens(fen: str) -> bool:
@@ -671,7 +682,7 @@ def infer_player_profile(
             )
         if middlegame.acpl is not None and middlegame.acpl >= 75.0:
             reasons.append(
-                "A precisão cai quando a posição fica taticamente complexa."
+                "A perda média de avaliação no meio-jogo é alta."
             )
         reasons.append(
             "Estruturas simples reduzem erros imediatos e ajudam a ganhar consistência."
@@ -875,6 +886,7 @@ async def build_weakness_report(
                 time_management=None,
                 opening_focus=[],
                 repeated_opening_mistakes=[],
+                middlegame_focus=[summarize_focus(tc, [], {}) for tc in allowed_time_classes],
             )
 
         games_by_id = {int(row["id"]): dict(row) for row in game_rows}
@@ -884,7 +896,7 @@ async def build_weakness_report(
         moves_cursor = await db.execute(
             f"""
             SELECT
-                game_id, ply, phase, fen_before, played_uci, best_uci,
+                id, game_id, ply, phase, fen_before, played_uci, best_uci,
                 eval_before_cp, eval_after_cp, cp_loss, is_user_move
             FROM game_moves
             WHERE game_id IN ({id_placeholders})
@@ -908,7 +920,9 @@ async def build_weakness_report(
 
     middlegame_losses: list[int] = []
     middlegame_accs: list[float] = []
-    middlegame_blunders = 0
+    middlegame_technical_losses = 0
+    decisions_by_game: dict[int, list[Decision]] = {}
+    game_ids_by_rhythm: dict[str, list[int]] = defaultdict(list)
     middlegame_missed_chances = 0
     middlegame_games_count = 0
     queen_mg_losses: list[int] = []
@@ -939,6 +953,9 @@ async def build_weakness_report(
     recent_30d_blunders = 0
 
     games_with_clocks = 0
+    middlegame_decisions_with_clock = 0
+    middlegame_low_clock_decisions = 0
+    middlegame_low_clock_drops = 0
     lost_on_time = 0
     time_trouble_moves = 0
     time_trouble_blunders = 0
@@ -1050,6 +1067,20 @@ async def build_weakness_report(
             curve_buckets[move_num].append(val)
 
         opening_phase_moves = [m for m in game_moves if m["phase"] == "opening"]
+        if game["result"] in COMPLETED_RESULTS:
+            game_ids_by_rhythm[time_class_game].append(game_id)
+        decisions = middlegame_decisions(game, game_moves)
+        decisions_by_game[game_id] = decisions
+        trouble_sec = 30.0 if time_class_game == "rapid" else 15.0
+        for decision in decisions:
+            clock = pgn_meta.clocks_by_ply.get(decision.ply)
+            if clock is not None:
+                middlegame_decisions_with_clock += 1
+                if clock < trouble_sec:
+                    middlegame_low_clock_decisions += 1
+                    middlegame_low_clock_drops += decision.evaluation.severe
+        if is_recent_30d:
+            recent_30d_blunders += sum(d.evaluation.severe for d in decisions)
         mg_phase_moves = [m for m in game_moves if m["phase"] == "middlegame"]
         eg_phase_moves = [m for m in game_moves if m["phase"] == "endgame"]
 
@@ -1097,7 +1128,9 @@ async def build_weakness_report(
             move_num = (ply + 1) // 2
             eval_before_user = to_user_pov(m["eval_before_cp"], user_color)
             eval_after_user = to_user_pov(m["eval_after_cp"], user_color)
-            wp_loss = compute_win_pct_loss(eval_before_user, eval_after_user)
+            evaluation = evaluate_move(m["eval_before_cp"], m["eval_after_cp"], user_color)
+            wp_loss = evaluation.loss_pp if evaluation else 0.0
+            severe = bool(evaluation and evaluation.severe and game["result"] in COMPLETED_RESULTS)
             acc = move_accuracy_pct(wp_loss)
             all_user_losses.append(cp_loss)
             all_user_accs.append(acc)
@@ -1107,26 +1140,24 @@ async def build_weakness_report(
             mrd["moves"] += 1
             mrd["win_losses"].append(wp_loss)
             mrd["accs"].append(acc)
-            if wp_loss >= 15.0:
+            if severe:
                 mrd["blunders"] += 1
 
             clk_left = pgn_meta.clocks_by_ply.get(ply)
             spent = pgn_meta.time_spent_by_ply.get(ply)
-            trouble_sec = 30.0 if time_class_game == "rapid" else 15.0
             plenty_sec = 120.0 if time_class_game == "rapid" else 45.0
-            if clk_left is not None and clk_left < trouble_sec:
+            clock_eligible = evaluation is not None and game["result"] in COMPLETED_RESULTS
+            if clk_left is not None and clock_eligible and clk_left < trouble_sec:
                 time_trouble_moves += 1
-                if wp_loss >= 15.0:
+                if severe:
                     time_trouble_blunders += 1
-            if wp_loss >= 15.0 and spent is not None:
+            if severe and spent is not None:
                 blunder_times.append(spent)
                 if spent <= 3.0 and clk_left is not None and clk_left >= plenty_sec:
                     impulsive_blunders += 1
 
             if is_recent_30d:
                 recent_30d_accs.append(acc)
-                if phase == "middlegame" and cp_loss >= TACTICAL_BLUNDER_CP:
-                    recent_30d_blunders += 1
 
             if phase == "opening":
                 opening_losses.append(cp_loss)
@@ -1177,7 +1208,7 @@ async def build_weakness_report(
                 middlegame_losses.append(cp_loss)
                 middlegame_accs.append(acc)
                 if cp_loss >= TACTICAL_BLUNDER_CP:
-                    middlegame_blunders += 1
+                    middlegame_technical_losses += 1
                 if (
                     eval_before_user is not None
                     and eval_before_user >= MISSED_CHANCE_ADVANTAGE_CP
@@ -1326,6 +1357,9 @@ async def build_weakness_report(
     )
 
     mg_user_moves = len(middlegame_losses)
+    eligible_decisions = sum(len(ds) for ds in decisions_by_game.values())
+    middlegame_blunders = sum(d.evaluation.severe for ds in decisions_by_game.values() for d in ds)
+    affected_games = sum(any(d.evaluation.severe for d in ds) for ds in decisions_by_game.values())
     middlegame_summary = MiddlegamePhaseSummary(
         games_count=middlegame_games_count,
         user_moves=mg_user_moves,
@@ -1337,7 +1371,7 @@ async def build_weakness_report(
             else 0.0
         ),
         blunder_rate_pct=(
-            round((middlegame_blunders / mg_user_moves) * 100.0, 2) if mg_user_moves else 0.0
+            round(middlegame_blunders / eligible_decisions * 100, 2) if eligible_decisions else 0.0
         ),
         missed_chances=middlegame_missed_chances,
         missed_chances_per_game=(
@@ -1348,6 +1382,9 @@ async def build_weakness_report(
         queen_middlegame_acpl=_avg(queen_mg_losses),
         queen_middlegame_moves=len(queen_mg_losses),
         accuracy_pct=_avg(middlegame_accs),
+        eligible_decisions=eligible_decisions,
+        affected_games=affected_games,
+        technical_losses_200cp=middlegame_technical_losses,
     )
 
     conversion_rate = (
@@ -1565,6 +1602,9 @@ async def build_weakness_report(
         ),
         impulsive_blunders=impulsive_blunders,
         avg_blunder_time_sec=_avg(blunder_times),
+        middlegame_decisions_with_clock=middlegame_decisions_with_clock,
+        middlegame_low_clock_decisions=middlegame_low_clock_decisions,
+        middlegame_low_clock_drops=middlegame_low_clock_drops,
     )
 
     profile = infer_player_profile(games_analyzed, middlegame_summary, endgame_summary)
@@ -1588,6 +1628,9 @@ async def build_weakness_report(
         move_buckets=move_buckets,
         trend_30d=trend_30d,
         time_management=time_management,
+        middlegame_focus=[
+            summarize_focus(tc, game_ids_by_rhythm[tc], decisions_by_game) for tc in allowed_time_classes
+        ],
         opening_focus=opening_focus,
         repeated_opening_mistakes=repeated_opening_mistakes,
     )
@@ -1612,7 +1655,10 @@ async def save_weakness_snapshot(db_path: Path, report: WeaknessReport) -> list[
             report.side,
             report.middlegame.games_count,
             report.middlegame.acpl,
-            round(report.middlegame.blunder_rate_pct / 100.0, 4),
+            (
+                round(report.middlegame.technical_losses_200cp / report.middlegame.user_moves, 4)
+                if report.middlegame.user_moves else 0.0
+            ),
             None,
         ),
         (

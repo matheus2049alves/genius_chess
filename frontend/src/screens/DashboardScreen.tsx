@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type {
+  DecisionGameScope,
+  FocusSeriesRequest,
   OpeningRecommendationsReport,
   Period,
   SideFilter,
@@ -8,6 +10,7 @@ import type {
 } from "../api/types";
 import type { GlobalTimeClass } from "../App";
 import { ChessLine, ChessMove } from "../components/ChessMove";
+import { MiddlegameFocusPanel } from "../components/MiddlegameFocusPanel";
 import { MovePhaseAccuracyChart } from "../components/MovePhaseAccuracyChart";
 import {
   formatDecimalPt,
@@ -24,6 +27,12 @@ interface DashboardScreenProps {
   username: string;
   timeClasses: GlobalTimeClass;
   refreshTick: number;
+  side: SideFilter;
+  period: Period;
+  onSideChange: (side: SideFilter) => void;
+  onPeriodChange: (period: Period) => void;
+  onFocusSeries: (request: FocusSeriesRequest) => void;
+  onOpenDecisionGames: (scope: DecisionGameScope) => void;
   onGoToDrills: (kind?: "opening_line" | "tactic" | "game_blunder" | "endgame") => void;
   onFocusGameMove: (gameId: number, ply: number) => void;
   onOpenGame: (gameId: number, ply?: number) => void;
@@ -70,7 +79,7 @@ function getPhaseVerdicts(report: WeaknessReport): {
 
   const middlegameVerdict =
     report.middlegame.blunders_per_game >= 1.2
-      ? "Aqui o rating escapa: cálculo tático sob pressão."
+      ? "As quedas de meio-jogo se repetem neste recorte."
       : worst === "middlegame"
         ? "Maior perda relativa de precisão da partida."
         : "Meio-jogo sob controle, com espaço para ganhar consistência.";
@@ -108,13 +117,12 @@ export function DashboardScreen({
   username,
   timeClasses,
   refreshTick,
+  side, period, onSideChange, onPeriodChange, onFocusSeries, onOpenDecisionGames,
   onGoToDrills,
   onFocusGameMove,
   onOpenGame,
   onOpenEcoGames,
 }: DashboardScreenProps) {
-  const [side, setSide] = useState<SideFilter>("both");
-  const [period, setPeriod] = useState<Period>("all");
   const scope = `${timeClasses}/${side}/${period}/${refreshTick}`;
   const [reportResult, setReportResult] = useState<{
     scope: string;
@@ -227,7 +235,7 @@ export function DashboardScreen({
   const trend = report?.trend_30d;
 
   const focusHeadline = useMemo(() => {
-    if (!report || report.games_analyzed === 0) return null;
+    if (!report || report.games_analyzed === 0 || report.middlegame_focus) return null;
     if (verdicts?.worst === "middlegame") {
       return `Em ${getRhythmLabel(timeClasses)}, você sai da abertura com ${formatEvalPawns(report.opening.avg_exit_eval_cp)}, mas comete ${formatDecimalPt(report.middlegame.blunders_per_game)} capivaradas por partida no meio-jogo.`;
     }
@@ -261,13 +269,13 @@ export function DashboardScreen({
             <div className="filter-group">
               <span>Cor</span>
               <div className="seg" role="group" aria-label="Cor">
-                <button type="button" aria-pressed={side === "both"} onClick={() => setSide("both")}>
+                <button type="button" aria-pressed={side === "both"} onClick={() => onSideChange("both")}>
                   Ambas
                 </button>
-                <button type="button" aria-pressed={side === "white"} onClick={() => setSide("white")}>
+                <button type="button" aria-pressed={side === "white"} onClick={() => onSideChange("white")}>
                   Brancas
                 </button>
-                <button type="button" aria-pressed={side === "black"} onClick={() => setSide("black")}>
+                <button type="button" aria-pressed={side === "black"} onClick={() => onSideChange("black")}>
                   Pretas
                 </button>
               </div>
@@ -278,7 +286,7 @@ export function DashboardScreen({
               <select
                 aria-label="Período"
                 value={period}
-                onChange={(e) => setPeriod(e.target.value as Period)}
+                onChange={(e) => onPeriodChange(e.target.value as Period)}
               >
                 <option value="all">Tudo</option>
                 <option value="90d">Últimos 90 dias</option>
@@ -378,6 +386,19 @@ export function DashboardScreen({
       </div>
 
       {error && <div className="alert-inline">{error}</div>}
+      {report?.games_analyzed === 0 && (side !== "both" || period !== "all") && (
+        <button type="button" className="link-btn" onClick={() => {
+          onSideChange("both");
+          onPeriodChange("all");
+        }}>
+          Limpar recorte
+        </button>
+      )}
+
+      {report?.middlegame_focus?.map((focus) => (
+        <MiddlegameFocusPanel key={focus.rhythm} focus={focus}
+          onTrain={onFocusSeries} onOpenGames={onOpenDecisionGames} />
+      ))}
 
       <hr className="rule" />
       <h3 className="section">Desempenho por fase</h3>
@@ -428,19 +449,19 @@ export function DashboardScreen({
                 </div>
                 <div className="metric">
                   <span className="k">
-                    Capivaradas
-                    <small>por partida</small>
+                    Quedas de pelo menos 15 pp
+                    <small>{report.middlegame.affected_games} partidas afetadas</small>
                   </span>
                   <span className={`v${report.middlegame.blunders_per_game >= 1.2 ? " bad" : ""}`}>
-                    {formatDecimalPt(report.middlegame.blunders_per_game)}
+                    {report.middlegame.blunders}/{report.middlegame.eligible_decisions}
                   </span>
                 </div>
                 <div className="metric">
                   <span className="k">
-                    Chances perdidas
-                    <small>vantagens claras desperdiçadas</small>
+                    Perdas de pelo menos 200 cp
+                    <small>medida técnica do motor</small>
                   </span>
-                  <span className="v">{formatDecimalPt(report.middlegame.missed_chances_per_game)}/jogo</span>
+                  <span className="v">{report.middlegame.technical_losses_200cp}</span>
                 </div>
               </article>
 
@@ -509,9 +530,7 @@ export function DashboardScreen({
                 <div className="trait">
                   <span>Abertura</span>
                   <b>
-                    {report.opening.avg_cp_loss !== null && report.opening.avg_cp_loss <= 35
-                      ? "acima da média"
-                      : "em ajuste"}
+                    {formatDecimalPt(report.opening.avg_cp_loss)} cp por lance
                   </b>
                 </div>
                 <div className="trait">
@@ -530,13 +549,9 @@ export function DashboardScreen({
                 </div>
                 {report.time_management && report.time_management.games_with_clocks > 0 && (
                   <div className="time-insight-strip">
-                    Relógio: <b>{report.time_management.impulsive_blunders}</b>{" "}
-                    {pluralPt(
-                      report.time_management.impulsive_blunders,
-                      "capivarada impulsiva",
-                      "capivaradas impulsivas",
-                    )}{" "}
-                    · <b>{report.time_management.time_trouble_blunders}</b> em apuro
+                    Relógio após o lance no meio-jogo · <b>{report.time_management.middlegame_low_clock_drops}/{report.time_management.middlegame_low_clock_decisions}</b>{" "}
+                    quedas entre decisões com menos de {timeClasses === "rapid" ? "30 s" : timeClasses === "blitz" ? "15 s" : "30 s em Rapid ou 15 s em Blitz"} ·{" "}
+                    {report.time_management.middlegame_decisions_with_clock}/{report.middlegame.eligible_decisions} decisões com saldo · {report.time_management.games_with_clocks} partidas com relógio
                     {report.time_management.lost_on_time > 0
                       ? ` · ${report.time_management.lost_on_time} ${pluralPt(
                           report.time_management.lost_on_time,
@@ -845,7 +860,7 @@ export function DashboardScreen({
                           ) : null}
                         </small>
                       </div>
-                      <span className="loss">−{Math.round(b.win_pct_loss)}% chance</span>
+                      <span className="loss">−{formatDecimalPt(b.win_pct_loss)} pp</span>
                       <span className="times">{b.played_at.slice(0, 10)}</span>
                       <button
                         type="button"

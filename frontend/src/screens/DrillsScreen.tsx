@@ -3,11 +3,12 @@ import { Chess } from "chess.js";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
 import type {
-  DrillAttemptAction, DrillAttemptRequest, DrillCompletion, DrillPresentation,
-  DrillPresentationRequest, FocusDrillRequest, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind,
+  BlindDrillEntry, DrillAttemptAction, DrillAttemptRequest, DrillCompletion, DrillPresentation,
+  DrillPresentationRequest, FocusDrillRequest, FocusSeriesItem, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind,
 } from "../api/types";
 import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
 import { ChessMove, RichChessText } from "../components/ChessMove";
+import { DECISION_THEME_LABELS } from "../components/MiddlegameFocusPanel";
 import { PromotionBar } from "../components/PromotionBar";
 import {
   KIND_LABELS,
@@ -24,11 +25,19 @@ interface DrillsScreenProps {
   initialKind?: ReviewKind | "all";
   timeClasses: string;
   focusTarget?: FocusDrillRequest;
+  blindEntry?: BlindDrillEntry | null;
+  onExitBlind?: () => void;
   dailyGoal?: number;
   onOpenGame: (gameId: number, ply?: number) => void;
   onGoToOpenings?: () => void;
   onFocusTrailSection?: (sectionId: number) => void;
   onCompletedTodayChange?: (completedToday: number) => void;
+}
+
+interface BlindQueue {
+  items: FocusSeriesItem[];
+  done: Record<number, boolean>;
+  pending?: { presentationId: string; itemId: number; quality: number };
 }
 
 const FILTERS: Array<{ value: ReviewKind | "all"; label: string }> = [
@@ -52,12 +61,21 @@ export function DrillsScreen({
   initialKind = "all",
   timeClasses,
   focusTarget,
+  blindEntry,
+  onExitBlind,
   dailyGoal = 15,
   onOpenGame,
   onGoToOpenings,
   onFocusTrailSection,
   onCompletedTodayChange,
 }: DrillsScreenProps) {
+  const blindKey = blindEntry ? `lotus.blind-queue.${blindEntry.id}` : null;
+  const [blindQueue, setBlindQueue] = useState<BlindQueue | null>(null);
+  const sessionId = useMemo(() => blindEntry?.id ?? getDrillSessionId(timeClasses), [blindEntry, timeClasses]);
+  const saveBlindQueue = useCallback((queue: BlindQueue) => {
+    if (blindKey) sessionStorage.setItem(blindKey, JSON.stringify(queue));
+    setBlindQueue(queue);
+  }, [blindKey]);
   const [kindFilter, setKindFilter] = useState<ReviewKind | "all">(initialKind);
   const [focus, setFocus] = useState(focusTarget);
   const [request, setRequest] = useState({ attempt: 0, extra: false });
@@ -83,6 +101,7 @@ export function DrillsScreen({
   const [recording, setRecording] = useState(false);
   const state = presentation?.state;
   const answered = Boolean(state && (state.solved || state.revealed));
+  const blindLocked = Boolean(blindEntry && !state?.had_error && !state?.solved && !state?.revealed);
   const hadErrorOrReveal = Boolean(state && (state.had_error || state.revealed));
   const hintShown = state?.hint_shown ?? false;
   const unverified = state?.first_outcome === "unavailable";
@@ -152,27 +171,48 @@ export function DrillsScreen({
 
     const loadSession = async () => {
       try {
+        const saved = blindKey ? sessionStorage.getItem(blindKey) : null;
+        let queue = saved ? JSON.parse(saved) as BlindQueue : null;
         const focusedItem = focus ? await api.focusDrill(focus, signal) : null;
+        if (blindEntry && !queue) {
+          if (blindEntry.series) {
+            const series = await api.getFocusSeries(blindEntry.series, signal);
+            queue = { items: series.items, done: {} };
+          } else {
+            const item = await api.focusDrill(blindEntry.target, signal);
+            queue = { items: [{ item, reason: "recent", matches_theme: true }], done: {} };
+          }
+        }
         if (signal.aborted) return;
+        if (queue?.pending) {
+          const { presentationId, itemId, quality } = queue.pending;
+          const result = await api.completeDrill(presentationId, quality);
+          if (signal.aborted) return;
+          queue = { items: queue.items, done: { ...queue.done, [itemId]: true } };
+          setCompletion(result);
+        }
+        if (queue) saveBlindQueue(queue);
+        const queueDone = queue?.done ?? {};
+        const nextIndex = queue ? queue.items.findIndex(({ item }) => !queueDone[item.id]) : 0;
         const session = await api.getDailySession({
           daily_goal: dailyGoal,
           kind: kindFilter,
           time_class: timeClasses,
           include_extra: request.extra,
-          session_id: getDrillSessionId(timeClasses),
-          resume_item_id: focusedItem?.id,
+          session_id: sessionId,
+          resume_item_id: queue?.items[nextIndex]?.item.id ?? focusedItem?.id,
           signal,
         });
         if (signal.aborted) return;
         const doneToday = session.completed_today ?? 0;
         const resumed = session.presentation ?? null;
         const first = resumed?.item ?? focusedItem;
-        const items = first
+        const items = queue ? queue.items.map(({ item }, index) => index === nextIndex && resumed ? resumed.item : item) : first
           ? [first, ...session.items.filter((item) => item.id !== first.id)].slice(
               0, Math.max(1, session.items.length),
             )
           : session.items;
-        if (resumed) {
+        if (resumed && nextIndex >= 0) {
           setLineStep(resumed.state.line_step);
           setPresentation(resumed);
         }
@@ -185,8 +225,8 @@ export function DrillsScreen({
         setCompletedToday(doneToday);
         setIsExtraBatch(request.extra);
         onCompletedTodayChange?.(doneToday);
-        setCurrentIdx(0);
-        setDoneIds({});
+        setCurrentIdx(Math.max(0, nextIndex));
+        setDoneIds(queueDone);
       } catch (err) {
         if (!signal.aborted) {
           setSessionError(err instanceof Error ? err.message : "Erro ao carregar treino do dia.");
@@ -200,16 +240,20 @@ export function DrillsScreen({
       if (!signal.aborted) void loadSession();
     });
     return () => controller.abort();
-  }, [sessionKey, resetDrillState, onCompletedTodayChange]);
+  }, [blindEntry, blindKey, saveBlindQueue, sessionId, sessionKey, resetDrillState, onCompletedTodayChange]);
 
   const startExtraBatch = () => {
+    if (blindEntry) {
+      onExitBlind?.();
+      return;
+    }
     setFocus(undefined);
     setRequest((previous) => ({ attempt: previous.attempt + 1, extra: true }));
   };
 
   const currentDrill = loading ? null : drills[currentIdx] ?? null;
   const doneInBatch = Object.keys(doneIds).length;
-  const goalMetIdle = !loading && drills.length === 0 && completedToday >= dailyGoal;
+  const goalMetIdle = !blindEntry && !loading && drills.length === 0 && completedToday >= dailyGoal;
   const sessionFinished = goalMetIdle || (drills.length > 0 && doneInBatch >= drills.length);
   const isFullLine = Boolean(currentDrill?.line_moves_uci && currentDrill.line_moves_uci.length > 0);
 
@@ -401,9 +445,9 @@ export function DrillsScreen({
     if (!currentDrill) throw new Error("Exercício indisponível.");
     startRequest.current ??= {
       id: crypto.randomUUID(),
-      session_id: getDrillSessionId(timeClasses),
+      session_id: sessionId,
       item_id: currentDrill.id,
-      origin: focus && currentIdx === 0 ? "focus" : isExtraBatch ? "extra" : "daily",
+      origin: blindEntry || (focus && currentIdx === 0) ? "focus" : isExtraBatch ? "extra" : "daily",
       rhythm: timeClasses,
       game_id: currentDrill.game_id ?? null,
       ply: currentDrill.ply ?? null,
@@ -416,14 +460,14 @@ export function DrillsScreen({
       starting.current = pending;
     }
     return starting.current;
-  }, [currentDrill, currentIdx, focus, isExtraBatch, presentation, timeClasses]);
+  }, [blindEntry, currentDrill, currentIdx, focus, isExtraBatch, presentation, sessionId, timeClasses]);
 
   useEffect(() => {
-    if (!currentDrill || presentation) return;
+    if (!currentDrill || presentation || sessionFinished) return;
     // Register the exposure while the user studies the board. An action can
     // retry this request with the same UUID if the connection is interrupted.
     void getPresentation().catch(() => {});
-  }, [currentDrill, getPresentation, presentation]);
+  }, [currentDrill, getPresentation, presentation, sessionFinished]);
 
   const saveAttempt = useCallback(async (attempt: DrillAttemptRequest) => {
     if (!currentDrill || answered || sessionFinished || requestInFlight.current) return;
@@ -474,8 +518,8 @@ export function DrillsScreen({
   };
 
   const handleHint = useCallback(() => {
-    if (!hintShown && boardCanPlay) recordAction("hint");
-  }, [boardCanPlay, hintShown, recordAction]);
+    if (!blindLocked && !hintShown && boardCanPlay) recordAction("hint");
+  }, [blindLocked, boardCanPlay, hintShown, recordAction]);
 
   const handleGrade = useCallback(async (quality: number) => {
     if (!currentDrill || !presentation || !answered || sessionFinished || requestInFlight.current) return;
@@ -484,9 +528,14 @@ export function DrillsScreen({
     setSubmitting(true);
     setError(null);
     try {
-      const result = await api.completeDrill(presentation.id, gradeToRetry ?? quality);
+      const grade = gradeToRetry ?? quality;
+      if (blindQueue) saveBlindQueue({
+        ...blindQueue, pending: { presentationId: presentation.id, itemId: currentDrill.id, quality: grade },
+      });
+      const result = await api.completeDrill(presentation.id, grade);
       if (signal?.aborted) return;
       const updatedDone = { ...doneIds, [currentDrill.id]: true };
+      if (blindQueue) saveBlindQueue({ items: blindQueue.items, done: updatedDone });
       const next = drills.findIndex((item, idx) => idx > currentIdx && !updatedDone[item.id]);
       const target = next === -1 ? drills.findIndex((item) => !updatedDone[item.id]) : next;
       if (target !== -1) {
@@ -510,7 +559,7 @@ export function DrillsScreen({
       }
     }
   }, [
-    answered, currentDrill, currentIdx, doneIds, drills, gradeToRetry,
+    answered, blindQueue, currentDrill, currentIdx, doneIds, drills, gradeToRetry, saveBlindQueue,
     onCompletedTodayChange, presentation, resetDrillState, sessionFinished,
   ]);
 
@@ -541,7 +590,10 @@ export function DrillsScreen({
   } else if (state?.last_outcome === "incorrect") {
     feedback = { title: "Não é esse.", tone: "no", body: state.feedback };
   } else if (state?.last_outcome === "unavailable") {
-    feedback = { title: "Validação indisponível", tone: "", body: state.feedback };
+    feedback = {
+      title: "Validação indisponível", tone: "",
+      body: blindLocked ? "Tente jogar novamente quando a validação estiver disponível." : state.feedback,
+    };
   } else if (state?.last_outcome === "correct") {
     feedback = { title: "Lance correto", tone: "ok", body: "Continue a linha." };
   }
@@ -571,7 +623,7 @@ export function DrillsScreen({
         if (e.key.toLowerCase() === "d" || e.key.toLowerCase() === "h") {
           handleHint();
         }
-      } else if (!submitting) {
+      } else if (!submitting && !(blindEntry && tag === "BUTTON")) {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
           void handleGrade(hadErrorOrReveal ? 1 : 4);
@@ -585,6 +637,7 @@ export function DrillsScreen({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
+    blindEntry,
     currentDrill,
     sessionFinished,
     answered,
@@ -605,7 +658,7 @@ export function DrillsScreen({
     if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
   }
   const hintSquare =
-    currentDrill && hintShown && !answered && activeTargetUci
+    currentDrill && !blindLocked && hintShown && !answered && activeTargetUci
       ? (activeTargetUci.slice(0, 2) as Key)
       : null;
 
@@ -624,7 +677,7 @@ export function DrillsScreen({
     <section aria-label="Treino diário">
       <div className="drill-compact-head">
         <div>
-          <h2>Treino do dia</h2>
+          <h2>{blindEntry ? "Resolver sem pistas" : "Treino do dia"}</h2>
           <span className="session-meta" style={{ textAlign: "left" }}>
             {isExtraBatch ? (
               <>
@@ -641,22 +694,22 @@ export function DrillsScreen({
                 hoje · meta global
               </>
             )}
-            {!loading && !sessionError && (
+            {!blindEntry && !loading && !sessionError && (
               <> · {activeDueCount} {pluralPt(activeDueCount, "revisão", "revisões")} e {backlogNewCount} {pluralPt(backlogNewCount, "inédito", "inéditos")} no filtro</>
             )}
-            {!loading && !sessionError && recentIngameCredits > 0 && (
+            {!blindEntry && !loading && !sessionError && recentIngameCredits > 0 && (
               <span className="credit-pill">
                 ✓ {recentIngameCredits}{" "}
                 {pluralPt(recentIngameCredits, "aplicada em partida", "aplicadas em partidas")}
               </span>
             )}
-            {!loading && !sessionError && legacyCredits > 0 && (
+            {!blindEntry && !loading && !sessionError && legacyCredits > 0 && (
               <> · {legacyCredits} {pluralPt(legacyCredits, "crédito anterior", "créditos anteriores")}</>
             )}
           </span>
         </div>
 
-        <div className="seg" role="group" aria-label="Filtrar categoria">
+        {!blindEntry && <div className="seg" role="group" aria-label="Filtrar categoria">
           {FILTERS.map((f) => (
             <button
               key={f.value}
@@ -671,12 +724,19 @@ export function DrillsScreen({
               {f.label}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
       <div className="session-track" style={{ marginTop: 12 }}>
         <div className="session-fill" style={{ width: `${progressPct}%` }} />
       </div>
+
+      {blindEntry && !loading && !sessionError && (
+        <p className="notice-inline decision-blind-status" role="status">
+          {blindEntry.rhythm === "rapid" ? "Rapid" : "Blitz"} · {doneInBatch}/{drills.length} posições resolvidas.
+          {blindEntry.series && drills.length < 5 && " Há menos de cinco posições elegíveis de partidas distintas neste recorte."}
+        </p>
+      )}
 
       {completion && (
         <div className="notice-inline healthy" role="status">
@@ -723,7 +783,7 @@ export function DrillsScreen({
         </div>
       ) : !currentDrill ? (
         <div className="notice-inline healthy">
-          Nenhum exercício pendente neste filtro. Troque a categoria ou o ritmo na barra lateral.
+          {blindEntry ? "Nenhuma posição está disponível neste recorte." : "Nenhum exercício pendente neste filtro. Troque a categoria ou o ritmo na barra lateral."}
         </div>
       ) : (
         <div className="drill-compact-grid">
@@ -747,11 +807,11 @@ export function DrillsScreen({
             )}
             <p className="board-cap">
               <span>{currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}</span>
-              <span>
+              {!blindLocked && <span>
                 {currentDrill.opponent
                   ? `vs ${currentDrill.opponent}`
                   : `${currentDrill.opening_name || "Repertório"} · sem ritmo`}
-              </span>
+              </span>}
             </p>
             {prefixTokens.length > 0 && (
               <div className="drill-prefix-strip" aria-label="Linha até esta posição">
@@ -859,12 +919,12 @@ export function DrillsScreen({
           </div>
 
           <div>
-            <p className="drill-kind">
+            {!blindLocked && <p className="drill-kind">
               {KIND_LABELS[currentDrill.kind] || currentDrill.kind}
               {isFullLine && currentDrill.line_moves_uci
                 ? ` · lance ${Math.min(lineStep + 1, currentDrill.line_moves_uci.length)}/${currentDrill.line_moves_uci.length}`
                 : ""}
-            </p>
+            </p>}
             <h3 className="drill-prompt">
               {sessionFinished
                 ? "Sessão concluída!"
@@ -872,9 +932,26 @@ export function DrillsScreen({
                   ? "Execute a linha salva"
                   : "Encontre o melhor lance"}
             </h3>
-            <p className="drill-context">
-              <RichChessText text={currentDrill.context_text} iconSize={13} />
-            </p>
+            {!blindLocked && (
+              <p className="drill-context">
+                <RichChessText text={currentDrill.context_text} iconSize={13} />
+              </p>
+            )}
+            {blindEntry && !blindLocked && (
+              <div className="drill-context">
+                {blindEntry.series && (
+                  <p>
+                    {blindQueue?.items[currentIdx]?.reason === "due"
+                      ? blindQueue.items[currentIdx].matches_theme ? "Revisão devida do tema" : "Revisão devida de outro tema"
+                      : "Decisão recente do tema"}
+                    {blindQueue?.items[currentIdx]?.matches_theme && <> · {DECISION_THEME_LABELS[blindEntry.series.theme]}</>}
+                  </p>
+                )}
+                {currentDrill.played_san && (
+                  <p>Na partida <ChessMove san={currentDrill.played_san} /> · Motor <ChessMove san={currentDrill.best_san} /></p>
+                )}
+              </div>
+            )}
 
             <div className="feedback" aria-live="polite">
               <p className={`fb-title${feedback.tone ? ` ${feedback.tone}` : ""}`}>
@@ -918,7 +995,7 @@ export function DrillsScreen({
                 </div>
               )}
 
-            {!answered && !sessionFinished && (
+            {!blindLocked && !answered && !sessionFinished && (
               <div className="drill-actions">
                 <button type="button" className="btn ghost" disabled={!boardCanPlay || hintShown} onClick={handleHint}>
                   Dica (D)
@@ -932,7 +1009,7 @@ export function DrillsScreen({
                     className="link-btn"
                     onClick={() => onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)}
                   >
-                    Ver partida
+                    {blindEntry ? "Abrir análise livre" : "Ver partida"}
                   </button>
                 )}
               </div>
@@ -956,7 +1033,7 @@ export function DrillsScreen({
                       className="btn ghost"
                       onClick={() => onOpenGame(currentDrill.game_id!, currentDrill.ply ?? undefined)}
                     >
-                      Ver na partida
+                      {blindEntry ? "Abrir análise livre" : "Ver na partida"}
                     </button>
                   )}
                 </div>
@@ -991,7 +1068,7 @@ export function DrillsScreen({
                   className="btn"
                   onClick={startExtraBatch}
                 >
-                  Fazer mais {dailyGoal} exercícios
+                  {blindEntry ? "Voltar ao treino diário" : `Fazer mais ${dailyGoal} exercícios`}
                 </button>
               </div>
             )}
@@ -999,6 +1076,7 @@ export function DrillsScreen({
         </div>
       )}
 
+      {!blindEntry && <>
       <hr className="rule" />
       <section aria-label="Revisões vindas das aberturas">
         <h3 className="section">Vindo das aberturas</h3>
@@ -1076,6 +1154,7 @@ export function DrillsScreen({
           </p>
         )}
       </section>
+      </>}
     </section>
   );
 }

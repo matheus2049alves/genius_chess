@@ -353,3 +353,52 @@ async def test_failed_review_due_next_local_morning_before_new_cards(tmp_path, m
             assert morning.completed_today == 0
     finally:
         time.tzset()
+
+
+async def test_focus_series_uses_distinct_games_and_preserves_existing_kinds(tmp_path: Path) -> None:
+    from app.services.srs_service import build_focus_series
+
+    db_path = tmp_path / "focus_series.db"
+    await init_db(db_path)
+    async with get_db(db_path) as db:
+        for game_id in range(1, 8):
+            await db.execute(
+                """
+                INSERT INTO games (id, source, external_id, pgn_raw, white, black, user_color,
+                                   time_class, result, played_at, analysis_status)
+                VALUES (?, 'chesscom', ?, '1. a3 e5', 'Aluno', 'Rival', 'white', ?, '1-0',
+                        '2026-01-01T12:00:00Z', 'done')
+                """,
+                (game_id, f"series-{game_id}", "rapid" if game_id != 7 else "blitz"),
+            )
+            for ply in (1, 3):
+                await db.execute(
+                    """
+                    INSERT INTO game_moves (id, game_id, ply, phase, fen_before, played_uci, best_uci,
+                                            eval_before_cp, eval_after_cp, cp_loss, is_user_move)
+                    VALUES (?, ?, ?, 'middlegame', ?, 'a2a3', 'e2e4', ?, -300, 300, 1)
+                    """,
+                    (game_id * 10 + ply, game_id, ply, chess.STARTING_FEN, 250 if game_id == 1 else 0),
+                )
+        await db.executemany(
+            """
+            INSERT INTO review_items (kind, ref_id, due_at, streak)
+            VALUES (?, ?, '2026-01-01T00:00:00Z', ?)
+            """,
+            [("tactic", "move:11", 1), ("game_blunder", "move:21", 1), ("tactic", "move:71", 1),
+             ("tactic", "move:61", 0)],
+        )
+        await db.commit()
+    selected = await build_focus_series(db_path, "rapid", "balanced", [1, 2, 3, 4, 5, 6, 7])
+    assert [entry.reason for entry in selected] == ["due", "due", "recent", "recent", "recent"]
+    assert [entry.item.game_id for entry in selected] == [1, 2, 6, 5, 4]
+    assert [entry.matches_theme for entry in selected] == [False, True, True, True, True]
+    assert selected[2].item.kind == "tactic"
+    assert len({entry.item.game_id for entry in selected}) == 5
+
+    shorter = await build_focus_series(db_path, "rapid", "balanced", [6, 7])
+    assert len(shorter) == 3
+    assert {entry.item.game_id for entry in shorter} == {1, 2, 6}
+    async with get_db(db_path) as db:
+        row = await (await db.execute("SELECT count(*) FROM review_items WHERE ref_id = 'move:61'")).fetchone()
+        assert row[0] == 1

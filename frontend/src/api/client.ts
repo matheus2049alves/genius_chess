@@ -11,6 +11,8 @@ import type {
   ExpandBranchResponse,
   ExploreOpeningsResponse,
   FocusDrillRequest,
+  FocusSeriesItem,
+  FocusSeriesRequest,
   GameDetail,
   GamesListResponse,
   HealthResponse,
@@ -108,6 +110,8 @@ export const api = {
     time_class?: string;
     eco?: string;
     analysis_status?: string;
+    ids?: number[];
+    signal?: AbortSignal;
     limit?: number;
     offset?: number;
   }) => {
@@ -116,10 +120,11 @@ export const api = {
       qs.set("time_class", params.time_class);
     }
     if (params.eco) qs.set("eco", params.eco);
+    for (const id of params.ids ?? []) qs.append("ids", String(id));
     if (params.analysis_status) qs.set("analysis_status", params.analysis_status);
     qs.set("limit", String(params.limit ?? 30));
     qs.set("offset", String(params.offset ?? 0));
-    return requestJson<GamesListResponse>(`/api/games?${qs.toString()}`);
+    return requestJson<GamesListResponse>(`/api/games?${qs.toString()}`, { signal: params.signal });
   },
 
   getGameDetail: (gameId: number) => requestJson<GameDetail>(`/api/games/${gameId}`),
@@ -431,6 +436,13 @@ export const api = {
     if (params.resume_item_id !== undefined) qs.set("resume_item_id", String(params.resume_item_id));
     return requestJson<DailySessionResponse>(`/api/reviews/daily-session?${qs.toString()}`, { signal: params.signal });
   },
+
+  getFocusSeries: (payload: FocusSeriesRequest, signal?: AbortSignal) =>
+    requestJson<{ items: FocusSeriesItem[] }>("/api/reviews/focus-series", {
+      signal,
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   focusDrill: (payload: FocusDrillRequest, signal?: AbortSignal) =>
     requestJson<ReviewDrillItem>("/api/reviews/focus", {

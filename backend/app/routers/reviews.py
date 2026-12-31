@@ -9,6 +9,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from app.schemas.reviews import (
     DailySessionResponse,
     FocusDrillRequest,
+    FocusSeriesRequest,
+    FocusSeriesResponse,
     OpeningTrailReviewSummaryResponse,
     PresentationAttemptRequest,
     PresentationCompleteRequest,
@@ -35,6 +37,7 @@ from app.services.review_presentations import (
 )
 from app.services.srs_service import (
     answer_review_item,
+    build_focus_series,
     check_drill_move,
     focus_or_create_drill,
     generate_review_items,
@@ -121,6 +124,14 @@ async def daily_session(
         ],
         completed_today=session.completed_today,
     )
+
+
+@router.post("/focus-series", response_model=FocusSeriesResponse)
+async def focus_series(payload: FocusSeriesRequest, request: Request) -> FocusSeriesResponse:
+    items = await build_focus_series(
+        request.app.state.settings.database_path, payload.rhythm, payload.theme, payload.game_ids,
+    )
+    return FocusSeriesResponse(items=[asdict(item) for item in items])
 
 
 @router.post("/focus", response_model=ReviewDrillItemResponse)

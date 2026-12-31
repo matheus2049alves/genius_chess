@@ -200,7 +200,9 @@ async def _event_status(
                 (presentation_id, sequence),
             )
         ).fetchone()
-        if tuple(event) != (action, played_uci, active_ms):
+        if (event["action"], event["played_uci"]) != (action, played_uci) or (
+            event["active_ms"] is not None and event["active_ms"] != active_ms
+        ):
             raise ReviewConflict("Esta ação já foi registrada com outra resposta.")
         return True
     if sequence != state.next_sequence or state.solved or state.revealed:

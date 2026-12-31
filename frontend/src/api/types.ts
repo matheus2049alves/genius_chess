@@ -170,6 +170,9 @@ export interface TimeManagementSummary {
   time_trouble_blunder_rate_pct: number;
   impulsive_blunders: number;
   avg_blunder_time_sec: number | null;
+  middlegame_decisions_with_clock?: number;
+  middlegame_low_clock_decisions?: number;
+  middlegame_low_clock_drops?: number;
 }
 
 export interface GameSummary {
@@ -192,6 +195,7 @@ export interface GameSummary {
   opponent_elo: number | null;
   accuracy_pct: number | null;
   blunders_count: number;
+  blind_review_ply?: number | null;
   termination: string | null;
 }
 
@@ -272,6 +276,9 @@ export interface MiddlegamePhaseSummary {
   missed_chances_per_game: number;
   queen_middlegame_acpl: number | null;
   queen_middlegame_moves: number;
+  eligible_decisions?: number;
+  affected_games?: number;
+  technical_losses_200cp?: number;
   accuracy_pct: number | null;
 }
 
@@ -340,6 +347,66 @@ export interface PlayerRatings {
   latest_rating: number | null;
 }
 
+export type DecisionTheme = "balanced" | "advantage" | "defense" | "slight_advantage" | "after_opponent_error";
+export type DecisionRhythm = "rapid" | "blitz";
+
+export interface DecisionLocation {
+  game_id: number;
+  ply: number;
+  trainable: boolean;
+}
+
+export interface DecisionThemeSummary {
+  theme: DecisionTheme;
+  opportunities: number;
+  drops: number;
+  rate_pct: number | null;
+  exposed_games: number;
+  affected_games: number;
+  trainable_drops: number;
+  insufficient_sample: boolean;
+  drops_by_block: number[];
+  still_advantage: number;
+  lost_advantage: number;
+  turned_inferior: number;
+  examples: DecisionLocation[];
+}
+
+export interface MiddlegameFocus {
+  rhythm: DecisionRhythm;
+  game_ids: number[];
+  block_sizes: number[];
+  decisions: number;
+  drops: number;
+  recommended_theme: DecisionTheme | null;
+  themes: DecisionThemeSummary[];
+}
+
+export interface FocusSeriesRequest {
+  rhythm: DecisionRhythm;
+  theme: DecisionTheme;
+  game_ids: number[];
+}
+
+export interface FocusSeriesItem {
+  item: ReviewDrillItem;
+  reason: "due" | "recent";
+  matches_theme: boolean;
+}
+
+export type BlindDrillEntry = {
+  id: string;
+  rhythm: DecisionRhythm;
+} & ({ series: FocusSeriesRequest; target?: never } | {
+  target: { game_id: number; ply: number }; series?: never;
+});
+
+export interface DecisionGameScope {
+  rhythm: DecisionRhythm;
+  theme: DecisionTheme;
+  examples: DecisionLocation[];
+}
+
 export interface WeaknessReport {
   period: string;
   side: string;
@@ -359,6 +426,7 @@ export interface WeaknessReport {
   move_buckets: MoveRangeBucket[];
   trend_30d: TrendComparison | null;
   time_management: TimeManagementSummary | null;
+  middlegame_focus?: MiddlegameFocus[];
   opening_focus?: OpeningFocusItem[];
   repeated_opening_mistakes?: RepeatedPositionMistake[];
 }

@@ -17,6 +17,7 @@ async def init_db(db_path: Path) -> None:
         await db.execute("PRAGMA journal_mode=WAL;")
         await db.execute("PRAGMA foreign_keys=ON;")
         await db.executescript(schema_sql)
+        await db.execute("BEGIN IMMEDIATE;")
 
         cursor = await db.execute("PRAGMA table_info(positions);")
         pos_cols = {str(row[1]) for row in await cursor.fetchall()}
@@ -67,6 +68,16 @@ async def init_db(db_path: Path) -> None:
         }
         if "study_version" not in test_cols:
             await db.execute("ALTER TABLE opening_section_tests ADD COLUMN study_version TEXT;")
+
+        # Instalações com a primeira versão das tentativas ainda não têm duração.
+        attempt_cols = {
+            str(row[1])
+            for row in await (await db.execute("PRAGMA table_info(review_attempts);")).fetchall()
+        }
+        if "active_ms" not in attempt_cols:
+            await db.execute(
+                "ALTER TABLE review_attempts ADD COLUMN active_ms INTEGER CHECK (active_ms >= 0);"
+            )
 
         # Desbloqueio global das seções legadas e backfill de mastery_state
         await db.execute(

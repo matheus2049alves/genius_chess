@@ -2,9 +2,15 @@ import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import type {
   AnalysisStatusResponse,
+  BlindDrillEntry,
+  DecisionGameScope,
+  DecisionRhythm,
   FocusDrillRequest,
+  FocusSeriesRequest,
   HealthResponse,
+  Period,
   ReviewKind,
+  SideFilter,
 } from "./api/types";
 import { BrandLogo } from "./components/BrandLogo";
 import { useNotationMode } from "./components/NotationContext";
@@ -21,6 +27,7 @@ const TIME_CLASS_KEY = "genius_chess_time_class";
 const SIDEBAR_COLLAPSED_KEY = "genius_chess_sidebar_collapsed";
 const USERNAME = "Drunk_Magnus77";
 const DAILY_GOAL = 15;
+const BLIND_ENTRY_KEY = "lotus.blind-entry";
 
 const SCREEN_LABELS: Record<ScreenName, string> = {
   dashboard: "Diagnóstico",
@@ -40,6 +47,13 @@ export function App() {
     focus?: FocusDrillRequest;
     timeClasses?: GlobalTimeClass;
   }>({ id: 0 });
+  const [blindEntry, setBlindEntry] = useState<BlindDrillEntry | null>(() => {
+    if (sessionStorage.getItem("lotus.resume-drills") !== "1") return null;
+    const saved = sessionStorage.getItem(BLIND_ENTRY_KEY);
+    return saved ? JSON.parse(saved) as BlindDrillEntry : null;
+  });
+  const [dashboardSide, setDashboardSide] = useState<SideFilter>("both");
+  const [dashboardPeriod, setDashboardPeriod] = useState<Period>("all");
   const [timeClasses, setTimeClasses] = useState<GlobalTimeClass>(() => {
     const saved = localStorage.getItem(TIME_CLASS_KEY);
     if (saved === "rapid" || saved === "blitz" || saved === "rapid,blitz") return saved;
@@ -62,6 +76,7 @@ export function App() {
     ply: number | null;
     eco: string | null;
     returnTo: ScreenName | null;
+    decisions?: DecisionGameScope;
   }>({ gameId: null, ply: null, eco: null, returnTo: null });
 
   const refreshGlobal = async () => {
@@ -113,6 +128,7 @@ export function App() {
   }, [isAnalyzingNow]);
 
   const handleSetTimeClass = (next: GlobalTimeClass) => {
+    if (next !== timeClasses && blindEntry) clearBlindEntry();
     if (next !== timeClasses && drillEntry.focus) {
       setDrillEntry((entry) => ({ id: entry.id + 1 }));
     }
@@ -171,7 +187,14 @@ export function App() {
     }
   };
 
-  const navigate = (target: ScreenName) => {
+  const clearBlindEntry = () => {
+    if (blindEntry) sessionStorage.removeItem(`lotus.blind-queue.${blindEntry.id}`);
+    sessionStorage.removeItem(BLIND_ENTRY_KEY);
+    setBlindEntry(null);
+  };
+
+  const navigate = (target: ScreenName, keepBlind = false) => {
+    if (!keepBlind && blindEntry) clearBlindEntry();
     if (screen === "drills" && target !== "drills") {
       setDrillEntry((entry) => ({ id: entry.id + 1 }));
     }
@@ -190,7 +213,7 @@ export function App() {
     const origin = screen !== "games" ? screen : gamesContext.returnTo;
     setGamesContext({ gameId, ply: ply ?? null, eco: null, returnTo: origin });
     setGamesNavTick((t) => t + 1);
-    navigate("games");
+    navigate("games", screen === "drills" && Boolean(blindEntry));
   };
 
   const openEcoFromScreen = (eco: string) => {
@@ -208,6 +231,28 @@ export function App() {
   const handleFocusDrill = (focus: FocusDrillRequest) => {
     setDrillEntry((entry) => ({ id: entry.id + 1, focus, timeClasses }));
     navigate("drills");
+  };
+
+  const openDecisionGames = (decisions: DecisionGameScope) => {
+    setGamesContext({ gameId: null, ply: null, eco: null, returnTo: "dashboard", decisions });
+    setGamesNavTick((tick) => tick + 1);
+    navigate("games");
+  };
+
+  const startBlindSeries = (series: FocusSeriesRequest) => {
+    clearBlindEntry();
+    const entry: BlindDrillEntry = { id: crypto.randomUUID(), rhythm: series.rhythm, series };
+    setBlindEntry(entry);
+    sessionStorage.setItem(BLIND_ENTRY_KEY, JSON.stringify(entry));
+    navigate("drills", true);
+  };
+
+  const startBlindPosition = (gameId: number, ply: number, rhythm: DecisionRhythm) => {
+    clearBlindEntry();
+    const entry: BlindDrillEntry = { id: crypto.randomUUID(), rhythm, target: { game_id: gameId, ply } };
+    setBlindEntry(entry);
+    sessionStorage.setItem(BLIND_ENTRY_KEY, JSON.stringify(entry));
+    navigate("drills", true);
   };
 
   const statusText = apiError
@@ -406,6 +451,12 @@ export function App() {
           {screen === "dashboard" && (
             <DashboardScreen
               username={USERNAME}
+              side={dashboardSide}
+              period={dashboardPeriod}
+              onSideChange={setDashboardSide}
+              onPeriodChange={setDashboardPeriod}
+              onFocusSeries={startBlindSeries}
+              onOpenDecisionGames={openDecisionGames}
               timeClasses={timeClasses}
               refreshTick={dataRefreshTick}
               onGoToDrills={handleGoToDrills}
@@ -422,13 +473,17 @@ export function App() {
               initialGameId={gamesContext.gameId}
               initialPly={gamesContext.ply}
               initialEco={gamesContext.eco}
+              decisionScope={gamesContext.decisions}
+              onBlindReview={startBlindPosition}
               returnToLabel={gamesContext.returnTo ? SCREEN_LABELS[gamesContext.returnTo] : null}
               onReturnToOrigin={() => {
-                if (gamesContext.returnTo) navigate(gamesContext.returnTo);
+                if (gamesContext.returnTo) navigate(gamesContext.returnTo, gamesContext.returnTo === "drills");
                 else openGamesTabDirect();
               }}
               onClearSelection={() =>
-                setGamesContext({ gameId: null, ply: null, eco: null, returnTo: null })
+                setGamesContext((context) => context.decisions
+                  ? { ...context, gameId: null, ply: null }
+                  : { gameId: null, ply: null, eco: null, returnTo: null })
               }
               onTrainPosition={(gameId, ply) => void handleFocusDrill({ game_id: gameId, ply })}
             />
@@ -450,10 +505,12 @@ export function App() {
           )}
           {screen === "drills" && (
             <DrillsScreen
-              key={drillEntry.id}
-              initialKind={drillEntry.kind}
-              timeClasses={timeClasses}
-              focusTarget={drillEntry.timeClasses === timeClasses ? drillEntry.focus : undefined}
+              key={blindEntry?.id ?? drillEntry.id}
+              initialKind={blindEntry ? undefined : drillEntry.kind}
+              timeClasses={blindEntry?.rhythm ?? timeClasses}
+              focusTarget={!blindEntry && drillEntry.timeClasses === timeClasses ? drillEntry.focus : undefined}
+              blindEntry={blindEntry}
+              onExitBlind={() => handleGoToDrills()}
               dailyGoal={DAILY_GOAL}
               onOpenGame={openGameFromScreen}
               onGoToOpenings={() => navigate("openings")}

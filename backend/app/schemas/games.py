@@ -54,6 +54,7 @@ class GameSummary(BaseModel):
     opponent_elo: int | None = None
     accuracy_pct: float | None = None
     blunders_count: int = 0
+    blind_review_ply: int | None = None
     termination: str | None = None
 
 

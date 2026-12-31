@@ -3,12 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import chess
 import httpx
+import pytest
 
 from app.config import Settings
 from app.db.database import get_db, init_db
 from app.main import create_app
 from app.services.engine import FakeEngine
+from app.services.middlegame_decisions import middlegame_decisions, summarize_focus
 from app.services.weakness_report import (
     EndgamePhaseSummary,
     MiddlegamePhaseSummary,
@@ -284,3 +287,55 @@ async def test_analytics_api_weaknesses_and_snapshots(tmp_path: Path) -> None:
             snap_get = await api.get("/api/analytics/snapshots", params={"phase": "opening"})
             assert snap_get.status_code == 200
             assert snap_get.json()["total"] == 2
+
+
+@pytest.mark.parametrize(
+    ("before", "theme"), [(-151, "defense"), (-150, "balanced"), (150, "balanced"),
+                          (151, "slight_advantage"), (199, "slight_advantage"), (200, "advantage")],
+)
+def test_middlegame_decision_boundaries_from_black_perspective(before: int, theme: str) -> None:
+    board = chess.Board()
+    board.push_san("e4")
+    game = {"id": 1, "result": "0-1", "user_color": "black"}
+    previous = {
+        "id": 1, "ply": 1, "phase": "opening", "is_user_move": 0,
+        "eval_before_cp": 20, "eval_after_cp": -300,
+    }
+    own = {
+        "id": 2, "ply": 2, "phase": "middlegame", "is_user_move": 1, "fen_before": board.fen(),
+        "eval_before_cp": -before, "eval_after_cp": 800, "best_uci": "e7e5",
+    }
+    [decision] = middlegame_decisions(game, [previous, own])
+    assert decision.theme == theme
+    assert decision.after_opponent_error and decision.trainable and decision.evaluation.severe
+    result = summarize_focus("rapid", [1], {1: [decision]})
+    assert result.decisions == result.drops == 1
+    assert sum(t.drops for t in result.themes) == 2  # Includes the overlapping attribute.
+    assert result.recommended_theme is None
+    assert not middlegame_decisions({**game, "result": "*"}, [previous, own])
+    assert not middlegame_decisions(game, [previous, {**own, "eval_after_cp": None}])
+    [without_previous] = middlegame_decisions(game, [{**previous, "ply": 0}, own])
+    assert not without_previous.after_opponent_error
+
+
+def test_middlegame_recommendation_favors_recurrence_and_preserves_all_occurrences() -> None:
+    games = list(range(1, 35))
+    decisions = {}
+    for game_id in games:
+        game = {"id": game_id, "result": "1-0", "user_color": "white"}
+        moves = [
+            {
+                "id": game_id * 100 + ply, "ply": ply, "phase": "middlegame",
+                "is_user_move": True, "fen_before": chess.STARTING_FEN, "best_uci": None,
+                "eval_before_cp": before, "eval_after_cp": after,
+            }
+            for ply, before, after in ((19, 0, -300 if game_id <= 20 else 0),
+                                      (21, 200, -300 if game_id in (1, 34) else 200))
+        ]
+        decisions[game_id] = middlegame_decisions(game, moves)
+    focus = summarize_focus("rapid", games, decisions)
+    assert focus.recommended_theme == "advantage"
+    assert focus.block_sizes == [30, 4]
+    first, second = focus.themes[:2]
+    assert (first.drops, first.opportunities, first.affected_games, first.trainable_drops) == (20, 34, 20, 0)
+    assert (second.drops_by_block, second.turned_inferior) == ([1, 1], 2)

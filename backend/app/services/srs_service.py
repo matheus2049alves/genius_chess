@@ -19,6 +19,14 @@ from app.services.engine import (
     compute_win_pct_loss,
     cp_to_win_pct,
 )
+from app.services.middlegame_decisions import (
+    SEVERE_LOSS_PP,
+    Theme,
+    can_train_move,
+    decision_theme,
+    evaluate_move,
+    middlegame_decisions,
+)
 from app.services.move_explainer import explain_drill_position
 from app.services.pgn_parser import normalize_fen_key
 from app.services.weakness_report import lookup_refutations_batch, to_user_pov
@@ -30,7 +38,7 @@ MIN_OPENING_DRILL_CP = 100
 MIN_OPENING_WIN_LOSS = 12.0
 MIN_TACTIC_ADV_CP = 200
 MIN_TACTIC_WIN_LOSS = 14.0
-MIN_BLUNDER_WIN_LOSS = 15.0
+MIN_BLUNDER_WIN_LOSS = SEVERE_LOSS_PP
 MIN_ENDGAME_WIN_LOSS = 14.0
 MIN_EASE = 1.3
 
@@ -1714,6 +1722,139 @@ async def get_daily_workout_session(
         opening_trail_reviews=opening_trail_reviews,
         completed_today=completed_today,
     )
+
+
+@dataclass(frozen=True)
+class FocusSeriesItem:
+    item: ReviewDrillItem
+    reason: str
+    matches_theme: bool
+
+
+async def build_focus_series(
+    db_path: Path, rhythm: str, theme: Theme, game_ids: list[int],
+) -> list[FocusSeriesItem]:
+    now = _utc_stamp(datetime.now(UTC))
+    selected: list[FocusSeriesItem] = []
+    seen_games: set[int] = set()
+    async with get_db(db_path) as db:
+        placeholders = ",".join("?" for _ in game_ids)
+        games = await (await db.execute(
+            f"""
+            SELECT id, user_color, result FROM games
+            WHERE time_class = ? AND analysis_status = 'done' AND id IN ({placeholders})
+            ORDER BY played_at DESC, id DESC
+            """,
+            (rhythm, *game_ids),
+        )).fetchall()
+        if not games:
+            return []
+        moves = await (await db.execute(
+            f"""
+            SELECT m.*, MAX({_STUDIED_SQL}) AS studied
+            FROM game_moves m
+            JOIN games g ON g.id = m.game_id
+            LEFT JOIN review_items r ON r.ref_id = 'move:' || m.id
+            WHERE g.time_class = ? AND g.analysis_status = 'done' AND m.game_id IN ({placeholders})
+            GROUP BY m.id
+            ORDER BY m.game_id, m.ply
+            """,
+            (rhythm, *game_ids),
+        )).fetchall()
+        moves_by_game: dict[int, list] = {}
+        moves_by_id = {}
+        for move in moves:
+            moves_by_game.setdefault(move["game_id"], []).append(move)
+            moves_by_id[move["id"]] = move
+        decisions = [
+            decision for game in games for decision in middlegame_decisions(game, moves_by_game.get(game["id"], ()))
+            if decision.trainable and decision.matches(theme)
+        ]
+        matching = {decision.move_id for decision in decisions}
+        fresh = [decision for decision in decisions if not moves_by_id[decision.move_id]["studied"]]
+
+        due = await (await db.execute(
+            f"""
+            SELECT r.*, m.id AS move_id, m.game_id, m.fen_before, m.best_uci, g.user_color,
+                   m.phase, m.eval_before_cp, m.eval_after_cp,
+                   prev.eval_before_cp AS prev_before, prev.eval_after_cp AS prev_after
+            FROM review_items r
+            JOIN game_moves m ON m.id = CAST(substr(r.ref_id, 6) AS INTEGER) AND r.ref_id = 'move:' || m.id
+            JOIN games g ON g.id = m.game_id
+            LEFT JOIN game_moves prev ON prev.game_id = m.game_id AND prev.ply = m.ply - 1
+                                     AND prev.is_user_move = 0
+            WHERE r.kind IN ('tactic', 'game_blunder') AND r.due_at <= ? AND {_STUDIED_SQL}
+              AND g.time_class = ? AND g.analysis_status = 'done'
+              AND g.result IN ('1-0', '0-1', '1/2-1/2')
+              AND m.is_user_move = 1 AND m.best_uci IS NOT NULL
+            ORDER BY r.due_at, g.played_at DESC, r.id
+            """,
+            (now, rhythm),
+        )).fetchall()
+        # When recent games are scarce, reserve them for their new decisions if possible.
+        fresh_games = {d.game_id for d in fresh}
+        if len(fresh_games) < 5:
+            due.sort(key=lambda row: row["game_id"] in fresh_games)
+        for row in due:
+            game_id = row["game_id"]
+            if game_id in seen_games or not can_train_move(row["fen_before"], row["best_uci"], row["user_color"]):
+                continue
+            item = await _resolve_review_item(db, row, (rhythm,))
+            if item is not None:
+                own_eval = evaluate_move(row["eval_before_cp"], row["eval_after_cp"], row["user_color"])
+                opponent = "black" if row["user_color"] == "white" else "white"
+                previous_eval = evaluate_move(row["prev_before"], row["prev_after"], opponent)
+                matches_theme = bool(
+                    row["phase"] == "middlegame" and own_eval and own_eval.severe
+                    and (
+                        previous_eval and previous_eval.severe
+                        if theme == "after_opponent_error" else decision_theme(own_eval.before) == theme
+                    )
+                )
+                selected.append(FocusSeriesItem(item, "due", matches_theme))
+                seen_games.add(game_id)
+                if len(selected) == 2:
+                    break
+
+        for decision in fresh:
+            if len(selected) == 5:
+                break
+            if decision.game_id in seen_games:
+                continue
+            kind = "tactic" if decision.theme == "advantage" else "game_blunder"
+            ref_id = f"move:{decision.move_id}"
+            await db.execute(
+                """
+                INSERT INTO review_items (kind, ref_id, due_at)
+                SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM review_items WHERE ref_id = ?)
+                """,
+                (kind, ref_id, now, ref_id),
+            )
+            row = await (await db.execute(
+                f"""
+                SELECT r.*, {_STUDIED_SQL} AS studied FROM review_items r
+                WHERE ref_id = ? ORDER BY studied DESC, id LIMIT 1
+                """,
+                (ref_id,),
+            )).fetchone()
+            if row["studied"]:
+                continue
+            item = await _resolve_review_item(db, row, (rhythm,))
+            if item is not None:
+                selected.append(FocusSeriesItem(item, "recent", True))
+                seen_games.add(decision.game_id)
+
+        for row in due:
+            if len(selected) == 5:
+                break
+            if row["game_id"] in seen_games or row["move_id"] not in matching:
+                continue
+            item = await _resolve_review_item(db, row, (rhythm,))
+            if item is not None:
+                selected.append(FocusSeriesItem(item, "due", True))
+                seen_games.add(row["game_id"])
+        await db.commit()
+    return selected
 
 
 async def focus_or_create_drill(

@@ -154,3 +154,49 @@ async def test_review_migration_preserves_interrupted_and_legacy_history(tmp_pat
         await db.execute("DELETE FROM review_items WHERE id = 3")
         assert (await (await db.execute("SELECT COUNT(*) FROM review_presentations")).fetchone())[0] == 0
         assert (await (await db.execute("SELECT COUNT(*) FROM review_attempts")).fetchone())[0] == 0
+
+
+async def test_migrates_attempts_created_before_active_duration(tmp_path: Path) -> None:
+    import chess
+
+    from app.db.database import SCHEMA_PATH, get_db
+    from app.services.review_presentations import record_attempt, start_presentation
+
+    path = tmp_path / "legacy-attempts.db"
+    schema = SCHEMA_PATH.read_text(encoding="utf-8")
+    legacy = "\n".join(line for line in schema.splitlines() if "active_ms" not in line)
+    async with get_db(path) as db:
+        await db.executescript(legacy)
+        await db.execute(
+            """
+            INSERT INTO repertoire_lines (id, side, name, root_fen, moves_uci_json)
+            VALUES (1, 'white', 'Linha legada', ?, '["e2e4"]')
+            """,
+            (chess.STARTING_FEN,),
+        )
+        await db.execute(
+            """
+            INSERT INTO review_items (id, kind, ref_id, due_at)
+            VALUES (1, 'opening_line', 'rep:1:0', '2026-12-01T00:00:00Z')
+            """
+        )
+        await db.commit()
+    await start_presentation(path, "user", "legacy", "study", 1, "focus", "rapid", None, None)
+    async with get_db(path) as db:
+        await db.executescript(
+            """
+            INSERT INTO review_attempts
+            (presentation_id, sequence, action, line_step, fen, outcome, alternative,
+             feedback, occurred_at, occurred_date)
+            VALUES ('legacy', 1, 'hint', 0, 'fen', 'hint', 0, '',
+                    '2026-12-01T00:00:01Z', '2026-12-01');
+            """
+        )
+    await init_db(path)
+    await init_db(path)
+    state = await record_attempt(path, "user", "legacy", 1, "hint", None, active_ms=1400)
+    assert state["next_sequence"] == 2
+    async with get_db(path) as db:
+        row = await (await db.execute("SELECT active_ms, outcome FROM review_attempts")).fetchone()
+        assert tuple(row) == (None, "hint")
+        assert not await (await db.execute("PRAGMA foreign_key_check")).fetchall()

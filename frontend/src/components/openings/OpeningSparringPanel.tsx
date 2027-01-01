@@ -29,7 +29,7 @@ const MAX_USER_MOVES = 12;
 
 export function OpeningSparringPanel({
   openingId,
-  openingName,
+  openingName: _openingName,
   side,
   timeClasses,
   chapterStartFen = null,
@@ -201,11 +201,6 @@ export function OpeningSparringPanel({
 
   return (
     <div>
-      <p className="panel-intro">
-        <strong>Sparring · {openingName}.</strong> Simule até 12 lances contra respostas comuns da
-        sua faixa.
-      </p>
-
       <div className="sparring-toolbar">
         <div className="seg" role="group" aria-label="Ponto de partida do sparring">
           <button

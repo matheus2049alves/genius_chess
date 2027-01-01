@@ -140,7 +140,7 @@ test("a lista abre os IDs do tema e a volta preserva cor e período", async ({ p
 test("a série curta conserva a posição na recarga e só mostra a solução após o lance", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const flow = await mockFlow(page);
-  await page.getByRole("button", { name: "Treinar sem pistas · Perto do equilíbrio" }).click();
+  await page.getByRole("button", { name: "Iniciar treino de hoje" }).click();
   const region = page.getByRole("region", { name: "Treino diário" });
   await expect(region.getByText(/menos de cinco posições/)).toBeVisible();
   await expect(region.getByText("Pretas jogam")).toBeVisible();

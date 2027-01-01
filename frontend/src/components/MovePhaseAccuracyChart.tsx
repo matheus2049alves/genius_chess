@@ -24,27 +24,27 @@ export function MovePhaseAccuracyChart({ buckets }: MovePhaseAccuracyChartProps)
   const hovered = buckets.find((b) => b.label === hoveredLabel) ?? null;
 
   return (
-    <div className="bucket-chart" role="img" aria-label="Taxa de capivaradas por faixa de lances">
-      <div className="bucket-bars">
+    <div className="hbar-chart" role="img" aria-label="Taxa de capivaradas por faixa de lances">
+      <div className="hbar-list">
         {buckets.map((b) => {
           const isWorst = b.user_moves > 0 && b.blunder_rate_pct === worstRate && worstRate > 0;
-          const heightPct = b.user_moves > 0 ? Math.max(6, (b.blunder_rate_pct / maxRate) * 100) : 0;
+          const widthPct = b.user_moves > 0 ? Math.max(4, (b.blunder_rate_pct / maxRate) * 100) : 0;
           return (
             <div
               key={b.label}
-              className={`bucket-col${isWorst ? " worst" : ""}`}
+              className={`hbar-row${isWorst ? " is-worst" : ""}`}
               onMouseEnter={() => setHoveredLabel(b.label)}
               onMouseLeave={() => setHoveredLabel(null)}
+              onFocus={() => setHoveredLabel(b.label)}
+              onBlur={() => setHoveredLabel(null)}
+              tabIndex={0}
             >
-              <span className="bucket-val">
-                {b.user_moves > 0 ? formatPctDecimal(b.blunder_rate_pct) : "—"}
-              </span>
-              <div className="bucket-track">
-                <div className="bucket-fill" style={{ height: `${heightPct}%` }} />
+              <span className="hbar-label">Lances {b.label}</span>
+              <div className="hbar-track">
+                <div className="hbar-fill" style={{ width: `${widthPct}%` }} />
               </div>
-              <span className="bucket-lbl">Lances {b.label}</span>
-              <span className="bucket-sub">
-                {b.accuracy_pct !== null ? `prec. ${Math.round(b.accuracy_pct)}%` : `${b.user_moves} lances`}
+              <span className="hbar-val">
+                {b.user_moves > 0 ? formatPctDecimal(b.blunder_rate_pct) : "—"}
               </span>
             </div>
           );
@@ -52,7 +52,7 @@ export function MovePhaseAccuracyChart({ buckets }: MovePhaseAccuracyChartProps)
       </div>
 
       {hovered && (
-        <p className="bucket-detail">
+        <p className="bucket-detail hbar-detail">
           <strong>Lances {hovered.label}:</strong> {hovered.blunders}{" "}
           {pluralPt(hovered.blunders, "capivarada", "capivaradas")} em {hovered.user_moves}{" "}
           {pluralPt(hovered.user_moves, "lance", "lances")} ({formatPctDecimal(hovered.blunder_rate_pct)})

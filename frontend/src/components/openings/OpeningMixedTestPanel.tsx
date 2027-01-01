@@ -256,10 +256,9 @@ export function OpeningMixedTestPanel({
     <div>
       <p className="panel-intro">
         <strong>
-          {scopeLabel ? `Desafio do ramo · ${scopeLabel}` : `Desafio misturado · ${openingName}`}.
+          {scopeLabel ? `Desafio do ramo · ${scopeLabel}` : `Desafio misturado · ${openingName}`}
         </strong>{" "}
-        Cada posição vem de uma variante diferente — <em>sem o nome do capítulo</em>. Reconheça o
-        gatilho e execute a resposta.
+        · sem título da variante
       </p>
 
       {finished ? (

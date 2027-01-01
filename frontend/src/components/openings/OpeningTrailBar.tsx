@@ -341,6 +341,11 @@ export function OpeningTrailBar({
                   </span>
                   <span className="ttl-meta">
                     {sec.needs_relearn && <span className="tg-flag tg-flag-relearn">2×</span>}
+                    {sec.srs_is_due_today && (
+                      <span className="tg-flag tg-flag-due" title="Revisão SRS prevista para hoje">
+                        ↻
+                      </span>
+                    )}
                     {errs > 0 && <span className="tg-flag tg-flag-err">!{errs}</span>}
                     {freq > 0 && item.depth > 0 && <span className="ttl-freq">{freq}×</span>}
                     <span className={`ttl-state st-${mk}`}>{lbl}</span>
@@ -473,6 +478,36 @@ export function OpeningTrailBar({
             )}
           </div>
         )}
+
+        {(selected.srs_due_label ||
+          (selected.encounters_correct ?? 0) +
+            (selected.encounters_incorrect ?? 0) +
+            (selected.encounters_indeterminate ?? 0) >
+            0) && (() => {
+          const encC = selected.encounters_correct ?? 0;
+          const encI = selected.encounters_incorrect ?? 0;
+          const encU = selected.encounters_indeterminate ?? 0;
+          const encountersText = [
+            encC ? `${encC} ${pluralPt(encC, "acerto", "acertos")}` : null,
+            encI ? `${encI} ${pluralPt(encI, "erro", "erros")}` : null,
+            encU ? `${encU} ${pluralPt(encU, "indeterminado", "indeterminados")}` : null,
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return (
+            <div className="sd-srs-strip">
+              {selected.srs_due_label && (
+                <span className={`sd-srs-pill${selected.srs_is_due_today ? " is-due" : ""}`}>
+                  Revisão SRS: {selected.srs_due_label}
+                  {selected.srs_interval_days ? ` (intervalo ${selected.srs_interval_days}d)` : ""}
+                </span>
+              )}
+              {encountersText && (
+                <span className="sd-encounters">Em partidas: {encountersText}</span>
+              )}
+            </div>
+          );
+        })()}
 
         {selected.needs_relearn && selected.repeated_missed_san.length > 0 && (
           <p className="relearn-banner">

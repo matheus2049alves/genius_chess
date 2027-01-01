@@ -511,10 +511,6 @@ export function App() {
               onExitBlind={() => handleGoToDrills()}
               dailyGoal={DAILY_GOAL}
               onOpenGame={openGameFromScreen}
-              onGoToOpenings={() => navigate("openings")}
-              onFocusTrailSection={(sectionId) =>
-                void handleFocusDrill({ trail_section_id: sectionId })
-              }
               onCompletedTodayChange={setCompletedToday}
             />
           )}

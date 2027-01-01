@@ -404,3 +404,68 @@ async def test_deduplicate_unused_curated_sections_preserves_extended_with_tests
     ]
     g = build_opening_trail_graph(sec_rows, side="white", my_errors=[fake_err])
     assert g.nodes[0].error_count == 1
+
+
+async def test_opening_detail_includes_srs_and_ingame_encounters(tmp_path: Path) -> None:
+    db_path = tmp_path / "trail_srs.db"
+    settings = Settings(
+        database_path=db_path,
+        auto_analyze_on_startup=False,
+        auto_analyze_after_sync=False,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"moves": []}))
+    ) as http_client:
+        app = create_app(settings=settings, http_client=http_client, engine=FakeEngine())
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+                sic = (
+                    await api.post(
+                        "/api/openings/repertoire-openings",
+                        json={"slug": "siciliana", "side": "black"},
+                    )
+                ).json()
+                sic_id = sic["id"]
+                sec0 = sic["trail"][0]
+                sec_id = sec0["id"]
+                total = sec0["total_user_moves"]
+
+                res = await api.post(
+                    f"/api/openings/{sic_id}/sections/{sec_id}/test-result",
+                    json={"score": 0, "total": total, "missed_moves": []},
+                )
+                assert res.status_code == 200
+                srs_id = res.json()["srs_review_item_id"]
+
+                async with get_db(db_path) as db:
+                    await db.execute(
+                        "UPDATE review_items SET due_at = '2026-01-01T00:00:00Z' WHERE id = ?",
+                        (srs_id,),
+                    )
+                    await db.executemany(
+                        """
+                        INSERT INTO review_ingame_encounters (
+                            review_item_id, game_id, source, external_id, ply,
+                            fen_key, expected_uci, played_uci, started_at, outcome,
+                            awarded, observed_at
+                        ) VALUES (?, NULL, 'chesscom', ?, 2, 'fk', 'c7c5', ?, NULL, ?, 0, '2026-12-30T10:00:00Z')
+                        """,
+                        [
+                            (srs_id, "g1", "c7c5", "correct"),
+                            (srs_id, "g2", "c7c5", "correct"),
+                            (srs_id, "g3", "e7e5", "incorrect"),
+                            (srs_id, "g4", "d7d6", "indeterminate"),
+                        ],
+                    )
+                    await db.commit()
+
+                det = (await api.get(f"/api/openings/{sic_id}")).json()
+                updated_sec = next(s for s in det["trail"] if s["id"] == sec_id)
+                assert updated_sec["srs_due_label"] == "hoje"
+                assert updated_sec["srs_is_due_today"] is True
+                assert updated_sec["srs_interval_days"] is not None
+                assert updated_sec["encounters_correct"] == 2
+                assert updated_sec["encounters_incorrect"] == 1
+                assert updated_sec["encounters_indeterminate"] == 1

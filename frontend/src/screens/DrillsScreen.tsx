@@ -4,7 +4,7 @@ import type { Key } from "chessground/types";
 import { api } from "../api/client";
 import type {
   BlindDrillEntry, DrillAttemptAction, DrillAttemptRequest, DrillCompletion, DrillPresentation,
-  DrillPresentationRequest, FocusDrillRequest, FocusSeriesItem, OpeningTrailReviewSummary,
+  DrillPresentationRequest, FocusDrillRequest, FocusSeriesItem,
   PositionThreatResponse, ReviewDrillItem, ReviewKind,
 } from "../api/types";
 import { ChessBoard, type BoardArrow, type BoardSquareHighlight } from "../components/ChessBoard";
@@ -39,8 +39,6 @@ interface DrillsScreenProps {
   onExitBlind?: () => void;
   dailyGoal?: number;
   onOpenGame: (gameId: number, ply?: number) => void;
-  onGoToOpenings?: () => void;
-  onFocusTrailSection?: (sectionId: number) => void;
   onCompletedTodayChange?: (completedToday: number) => void;
 }
 
@@ -75,8 +73,6 @@ export function DrillsScreen({
   onExitBlind,
   dailyGoal = 15,
   onOpenGame,
-  onGoToOpenings,
-  onFocusTrailSection,
   onCompletedTodayChange,
 }: DrillsScreenProps) {
   const blindKey = blindEntry ? `lotus.blind-queue.${blindEntry.id}` : null;
@@ -91,7 +87,6 @@ export function DrillsScreen({
   const [request, setRequest] = useState({ attempt: 0, extra: false });
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [drills, setDrills] = useState<ReviewDrillItem[]>([]);
-  const [openingTrailReviews, setOpeningTrailReviews] = useState<OpeningTrailReviewSummary[]>([]);
   const [activeDueCount, setActiveDueCount] = useState(0);
   const [backlogNewCount, setBacklogNewCount] = useState(0);
   const [recentIngameCredits, setRecentIngameCredits] = useState(0);
@@ -268,7 +263,6 @@ export function DrillsScreen({
           setPresentation(resumed);
         }
         setDrills(items);
-        setOpeningTrailReviews(session.opening_trail_reviews ?? []);
         setActiveDueCount(session.active_due_count);
         setBacklogNewCount(session.backlog_new_count);
         setRecentIngameCredits(session.recent_ingame_credits ?? 0);
@@ -1699,86 +1693,7 @@ export function DrillsScreen({
         </div>
       )}
 
-      {!blindEntry && <>
-      <RetentionPanel rhythm={timeClasses} completedToday={completedToday} />
-      <hr className="rule" />
-      <section aria-label="Revisões vindas das aberturas">
-        <h3 className="section">Vindo das aberturas</h3>
-        <p className="section-note">
-          Capítulos testados em Aberturas entram automaticamente na sua revisão.
-        </p>
-
-        {openingTrailReviews.length === 0 ? (
-          <p className="muted-inline" style={{ marginTop: 14 }}>
-            Nenhum capítulo testado ainda. Complete um teste em <strong>Aberturas</strong> para
-            acompanhar suas revisões aqui.
-          </p>
-        ) : (
-          <ul className="queue-list">
-            {openingTrailReviews.map((item) => {
-              const statusTxt =
-                item.last_score !== null && item.last_total !== null
-                  ? `${item.last_passed ? "aprovado" : "reprovado"} ${item.last_score}/${item.last_total}`
-                  : `intervalo ${item.interval_days}d`;
-              const correct = item.encounters_correct ?? 0;
-              const incorrect = item.encounters_incorrect ?? 0;
-              const indeterminate = item.encounters_indeterminate ?? 0;
-              const encounters = [
-                correct ? `${correct} ${pluralPt(correct, "acerto", "acertos")}` : null,
-                incorrect ? `${incorrect} ${pluralPt(incorrect, "erro", "erros")}` : null,
-                indeterminate ? `${indeterminate} ${pluralPt(indeterminate, "indeterminado", "indeterminados")}` : null,
-              ].filter(Boolean).join(", ");
-              return (
-                <li key={item.review_item_id} className={item.due_label === "hoje" ? "current" : ""}>
-                  <span className="st">{item.due_label}</span>
-                  <span>
-                    {item.opening_name} — Capítulo {item.section_order} · {item.section_title}
-                    {item.needs_relearn && (
-                      <span className="relearn-tag">revisar linha</span>
-                    )}
-                  </span>
-                  <span className="kind">
-                    {statusTxt}
-                    {item.missed_moves_san.length > 0 && (
-                      <>
-                        {" "}
-                        · errou{" "}
-                        {item.missed_moves_san.map((mv, i) => (
-                          <span key={`${mv}-${i}`}>
-                            {i > 0 && ", "}
-                            <ChessMove san={mv} iconSize={12} />
-                          </span>
-                        ))}
-                      </>
-                    )}
-                  </span>
-                  <span className="kind">
-                    {encounters ? `Em partidas · ${encounters}` : "Ainda sem reencontro registrado"}
-                  </span>
-                  {onFocusTrailSection && (
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => onFocusTrailSection(item.section_id)}
-                    >
-                      Treinar
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {onGoToOpenings && (
-          <p style={{ margin: "16px 0 0" }}>
-            <button type="button" className="link-btn" onClick={onGoToOpenings}>
-              Voltar para a trilha de Aberturas
-            </button>
-          </p>
-        )}
-      </section>
-      </>}
+      {!blindEntry && <RetentionPanel rhythm={timeClasses} completedToday={completedToday} />}
     </section>
   );
 }

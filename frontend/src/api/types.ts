@@ -849,6 +849,13 @@ export interface TrailSectionSummary {
   is_recommended_next?: boolean;
   critical_ply_offset?: number;
   chapter_source?: string;
+  srs_due_at?: string | null;
+  srs_due_label?: string | null;
+  srs_is_due_today?: boolean;
+  srs_interval_days?: number | null;
+  encounters_correct?: number;
+  encounters_incorrect?: number;
+  encounters_indeterminate?: number;
 }
 
 export interface OpeningErrorItem {

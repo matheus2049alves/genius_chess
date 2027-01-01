@@ -261,6 +261,13 @@ class TrailSectionSummaryResponse(BaseModel):
     is_recommended_next: bool = False
     critical_ply_offset: int = 0
     chapter_source: str = "curated"
+    srs_due_at: str | None = None
+    srs_due_label: str | None = None
+    srs_is_due_today: bool = False
+    srs_interval_days: int | None = None
+    encounters_correct: int = 0
+    encounters_incorrect: int = 0
+    encounters_indeterminate: int = 0
 
 
 class OpeningErrorItemResponse(BaseModel):

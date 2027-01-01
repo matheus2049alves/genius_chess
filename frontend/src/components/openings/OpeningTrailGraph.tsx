@@ -264,6 +264,11 @@ export function OpeningTrailGraph({
                           2×
                         </span>
                       )}
+                      {sec.srs_is_due_today && (
+                        <span className="tg-flag tg-flag-due" title="Revisão SRS prevista para hoje">
+                          ↻
+                        </span>
+                      )}
                       {pn.node.error_count > 0 && (
                         <span
                           className="tg-flag tg-flag-err"

@@ -193,6 +193,13 @@ class TrailSectionSummary:
     is_recommended_next: bool = False
     critical_ply_offset: int = 0
     chapter_source: str = "curated"
+    srs_due_at: str | None = None
+    srs_due_label: str | None = None
+    srs_is_due_today: bool = False
+    srs_interval_days: int | None = None
+    encounters_correct: int = 0
+    encounters_incorrect: int = 0
+    encounters_indeterminate: int = 0
 
 
 @dataclass(frozen=True)
@@ -1335,6 +1342,33 @@ async def get_opening_detail(
                 sid = int(tr["section_id"])
                 last_test_by_sec.setdefault(sid, tr)
 
+        srs_by_sec: dict[int, Any] = {}
+        if sec_ids:
+            ref_ids = [f"trail_sec:{sid}" for sid in sec_ids]
+            rph = ",".join("?" for _ in ref_ids)
+            srs_rows = await (
+                await db.execute(
+                    f"""
+                    SELECT r.ref_id, r.due_at, r.interval_days,
+                           (SELECT COUNT(*) FROM review_ingame_encounters e
+                            WHERE e.review_item_id = r.id AND e.outcome = 'correct') AS encounters_correct,
+                           (SELECT COUNT(*) FROM review_ingame_encounters e
+                            WHERE e.review_item_id = r.id AND e.outcome = 'incorrect') AS encounters_incorrect,
+                           (SELECT COUNT(*) FROM review_ingame_encounters e
+                            WHERE e.review_item_id = r.id AND e.outcome = 'indeterminate') AS encounters_indeterminate
+                    FROM review_items r
+                    WHERE r.ref_id IN ({rph})
+                    """,
+                    ref_ids,
+                )
+            ).fetchall()
+            for rrow in srs_rows:
+                raw_ref = str(rrow["ref_id"])
+                try:
+                    srs_by_sec[int(raw_ref.split(":", 1)[1])] = rrow
+                except (IndexError, ValueError):
+                    continue
+
         crushing_keys = await load_crushing_position_keys(db)
         ratings = await fetch_player_ratings(db)
         user_elo = resolve_elo_for_time_classes(ratings, allowed_tc)
@@ -1540,6 +1574,7 @@ async def get_opening_detail(
 
     trail: list[TrailSectionSummary] = []
     statuses: list[str] = []
+    today_local = datetime.now(tz=UTC).astimezone().date()
     for sr in sec_rows:
         sid = int(sr["id"])
         st_str = str(sr["status"])
@@ -1553,6 +1588,32 @@ async def get_opening_detail(
             if last_t is not None
             else []
         )
+        srs_row = srs_by_sec.get(sid)
+        srs_due_at: str | None = None
+        srs_due_label: str | None = None
+        srs_is_due_today = False
+        srs_interval_days: int | None = None
+        enc_correct = 0
+        enc_incorrect = 0
+        enc_indeterminate = 0
+        if srs_row is not None:
+            srs_due_at = str(srs_row["due_at"])
+            srs_interval_days = int(srs_row["interval_days"])
+            enc_correct = int(srs_row["encounters_correct"] or 0)
+            enc_incorrect = int(srs_row["encounters_incorrect"] or 0)
+            enc_indeterminate = int(srs_row["encounters_indeterminate"] or 0)
+            try:
+                due_dt = datetime.strptime(srs_due_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+                diff_days = (due_dt.astimezone().date() - today_local).days
+            except ValueError:
+                diff_days = srs_interval_days
+            if diff_days <= 0:
+                srs_due_label = "hoje"
+                srs_is_due_today = True
+            elif diff_days == 1:
+                srs_due_label = "amanhã"
+            else:
+                srs_due_label = f"em {diff_days} dias"
         trail.append(
             TrailSectionSummary(
                 id=sid,
@@ -1574,6 +1635,13 @@ async def get_opening_detail(
                 is_recommended_next=False,
                 critical_ply_offset=int(sr["critical_ply_offset"] or 0),
                 chapter_source=str(sr["chapter_source"] or "curated"),
+                srs_due_at=srs_due_at,
+                srs_due_label=srs_due_label,
+                srs_is_due_today=srs_is_due_today,
+                srs_interval_days=srs_interval_days,
+                encounters_correct=enc_correct,
+                encounters_incorrect=enc_incorrect,
+                encounters_indeterminate=enc_indeterminate,
             )
         )
 
@@ -1594,28 +1662,7 @@ async def get_opening_detail(
                 rec_idx = i
                 break
     if rec_idx is not None:
-        rec = trail[rec_idx]
-        trail[rec_idx] = TrailSectionSummary(
-            id=rec.id,
-            order_index=rec.order_index,
-            title=rec.title,
-            short_title=rec.short_title,
-            objective=rec.objective,
-            line_san=rec.line_san,
-            status=rec.status,
-            best_score=rec.best_score,
-            total_user_moves=rec.total_user_moves,
-            pass_threshold=rec.pass_threshold,
-            attempts_count=rec.attempts_count,
-            needs_relearn=rec.needs_relearn,
-            repeated_missed_san=rec.repeated_missed_san,
-            last_tested_at=rec.last_tested_at,
-            layer=rec.layer,
-            mastery_state=rec.mastery_state,
-            is_recommended_next=True,
-            critical_ply_offset=rec.critical_ply_offset,
-            chapter_source=rec.chapter_source,
-        )
+        trail[rec_idx] = replace(trail[rec_idx], is_recommended_next=True)
 
     completed, total, pct, prog_label = _compute_progress(statuses)
     root_tokens = str(op_row["root_moves_uci"]).split()

@@ -196,16 +196,16 @@ test("Aberturas atualiza o recorte e mantém o capítulo antes de abrir suas rev
   await page.goto("/");
   await page.getByRole("navigation").getByRole("button", { name: /Aberturas/ }).click();
   await page.getByRole("button", { name: /Abrir o curso de Curso de teste/ }).click();
-  await expect(page.getByText(/Faixa Lichess 1400–1600/)).toBeVisible();
+  await expect(page.getByText(/Lichess 1400–1600/)).toBeVisible();
 
   const rhythm = page.getByRole("group", { name: "Ritmo de estudo" });
   await rhythm.getByRole("button", { name: "Blitz", exact: true }).click();
-  await expect(page.getByText(/Faixa Lichess 1400–1600/)).toHaveCount(0);
+  await expect(page.getByText(/Lichess 1400–1600/)).toHaveCount(0);
   await rhythm.getByRole("button", { name: "Rapid", exact: true }).click();
-  await expect(page.getByText(/Faixa Lichess 1400–1600/)).toBeVisible();
+  await expect(page.getByText(/Lichess 1400–1600/)).toBeVisible();
   releaseBlitz();
   await expect(page.getByRole("button", { name: /Capítulo 1: Linha principal/ })).toHaveAttribute("aria-current", "true");
-  await expect(page.getByText(/Faixa Lichess 1800–2000/)).toHaveCount(0);
+  await expect(page.getByText(/Lichess 1800–2000/)).toHaveCount(0);
 
   await page.getByRole("button", { name: /Ver revisões no Treino/ }).click();
   await expect(page.getByRole("button", { name: "Abertura", exact: true })).toHaveAttribute("aria-pressed", "true");

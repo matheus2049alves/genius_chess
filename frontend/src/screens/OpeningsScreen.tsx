@@ -35,12 +35,6 @@ interface OpeningsScreenProps {
 
 type SubTabKey = "ideias" | "aprender" | "sparring" | "golpes" | "erros";
 
-const RHYTHM_LABELS: Record<GlobalTimeClass, string> = {
-  rapid: "Rapid",
-  blitz: "Blitz",
-  "rapid,blitz": "Rapid + Blitz",
-};
-
 interface OpeningSelection {
   openingId: number | null;
   sectionId: number | null;
@@ -445,7 +439,7 @@ function OpeningsForRhythm({
                   {detail.side === "white" ? "De brancas" : "De pretas"}
                   {detail.eco ? ` · ${detail.eco}` : ""} · {detail.style}
                   {detail.rating_band
-                    ? ` · Faixa Lichess ${detail.rating_band.replaceAll(",", "–")}`
+                    ? ` · Lichess ${detail.rating_band.replaceAll(",", "–")}`
                     : ""}
                 </p>
                 <h2 className="title">{detail.name}</h2>
@@ -690,15 +684,11 @@ function OpeningsForRhythm({
     <section aria-label="Aberturas: abertura em foco e repertório">
       <div className="dash-head">
         <div>
-          <p className="eyebrow">Aberturas · {RHYTHM_LABELS[timeClasses]}</p>
           <h2 className="title">
             Uma abertura
             <br />
             de cada vez
           </h2>
-          <p className="lede">
-            Foque em uma abertura por vez, aprenda as variantes e teste no tabuleiro.
-          </p>
         </div>
 
         <div className="filters inline-top">

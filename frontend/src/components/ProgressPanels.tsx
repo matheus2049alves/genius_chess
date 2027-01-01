@@ -79,9 +79,26 @@ function BlockTable({ before, after, labels, rhythm, onOpenGames, theme, ready =
   );
 }
 
-export function HistoricalProgress({ focus, onOpenGames }: { focus: MiddlegameFocus; onOpenGames: OpenGames }) {
+export function HistoricalProgress({
+  focus,
+  onOpenGames,
+  expanded,
+}: {
+  focus: MiddlegameFocus;
+  onOpenGames: OpenGames;
+  expanded?: boolean;
+}) {
   const [before, after] = focus.progress_blocks ?? [];
   if (!before || !after || !after.game_ids.length) return null;
+  if (expanded) {
+    return (
+      <section className="progress-section dash-expanded-panel" aria-label={`Comparar blocos de meio-jogo · ${rhythmLabel(focus.rhythm)}`}>
+        <h4 className="dash-subpanel-title">Comparação de blocos de 30 partidas · {rhythmLabel(focus.rhythm)}</h4>
+        <BlockTable before={before} after={after} rhythm={focus.rhythm} labels={["Anteriores", "Recentes"]} onOpenGames={onOpenGames} />
+        {before.game_ids.length < 30 && <p className="section-note">A comparação precisa de dois blocos completos de 30 partidas.</p>}
+      </section>
+    );
+  }
   return (
     <details className="progress-section">
       <summary>Comparar blocos de meio-jogo · {rhythmLabel(focus.rhythm)}</summary>
@@ -160,11 +177,20 @@ function controlLabel(control: string) {
   return Number(seconds) % 60 === 0 ? `${Number(seconds) / 60}+${increment}` : `${seconds} s + ${increment} s`;
 }
 
-export function TrainingCyclePanel({ focus, onOpenGames, onOpenCase, refresh }: {
+export function TrainingCyclePanel({
+  focus,
+  onOpenGames,
+  onOpenCase,
+  refresh,
+  expanded = true,
+  onActiveCycleChange,
+}: {
   focus: MiddlegameFocus[];
   onOpenGames: OpenGames;
   onOpenCase: OpenCase;
   refresh: number;
+  expanded?: boolean;
+  onActiveCycleChange?: (cycle: ProgressCycle | null) => void;
 }) {
   const [cycles, setCycles] = useState<ProgressCycle[] | null>(null);
   const [error, setError] = useState("");
@@ -180,6 +206,11 @@ export function TrainingCyclePanel({ focus, onOpenGames, onOpenCase, refresh }: 
   const theme = draftTheme ?? focus.find((f) => f.rhythm === rhythm)?.recommended_theme ?? "balanced";
   const timeControl = control ?? (rhythm === "rapid" ? "10+0" : "3+0");
   const latest = cycles?.find((cycle) => cycle.closed_at === null) ?? cycles?.[0];
+
+  useEffect(() => {
+    const active = cycles?.find((cycle) => cycle.closed_at === null) ?? null;
+    onActiveCycleChange?.(active);
+  }, [cycles, onActiveCycleChange]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -227,9 +258,11 @@ export function TrainingCyclePanel({ focus, onOpenGames, onOpenCase, refresh }: 
     }
   }
 
+  if (!expanded) return null;
+
   return (
-    <section className="progress-section" aria-label="Ciclo de 30 partidas">
-      <h3 className="section">Ciclo de 30 partidas</h3>
+    <section className="progress-section dash-expanded-panel" aria-label="Ciclo de 30 partidas">
+      <h4 className="dash-subpanel-title">Ciclo de 30 partidas</h4>
       {error && <p role="alert">{error} <button type="button" className="link-btn" onClick={() => setReload(reload + 1)}>Atualizar ciclo</button></p>}
       {latest && <CycleDetails cycle={latest} onOpenGames={onOpenGames} onOpenCase={onOpenCase} />}
       {cycles && (!latest || latest.closed_at) && (

@@ -57,10 +57,6 @@ export function OpeningGolpesPanel({
 
   return (
     <div>
-      <p className="panel-intro">
-        Erros comuns contra você em <strong>{openingName}</strong> e a punição pronta.
-      </p>
-
       <div className="crushing-toolbar" style={{ marginTop: 18 }}>
         <span className="muted-inline">
           {golpes.length > 0

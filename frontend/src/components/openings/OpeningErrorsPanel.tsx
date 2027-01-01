@@ -43,10 +43,6 @@ export function OpeningErrorsPanel({
 
   return (
     <div>
-      <p className="panel-intro">
-        Seus desvios recorrentes em <strong>{openingName}</strong>.
-      </p>
-
       <div className="list-grid">
         <div className="board-sticky">
           <ChessBoard

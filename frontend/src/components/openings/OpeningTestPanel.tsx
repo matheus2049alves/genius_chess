@@ -382,13 +382,9 @@ export function OpeningTestPanel({
     <div>
       <p className="panel-intro">
         <strong>
-          Capítulo {section.order_index + 1} · {section.title}.
+          Teste · Cap. {section.order_index + 1} — {section.title}
         </strong>{" "}
-        Jogue de memória no tabuleiro. Passa com{" "}
-        <strong>
-          {passThreshold} de {totalUserMoves}
-        </strong>
-        .
+        · passa com <strong>{passThreshold}/{totalUserMoves}</strong>
       </p>
 
       <div className="test-grid">

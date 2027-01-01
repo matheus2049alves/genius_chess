@@ -106,9 +106,10 @@ test("confirma o ciclo, mantém o recorte na recarga e indica a amostra insufici
   const flow = setup(page);
   await flow.mock;
   await page.goto("/");
-  await page.getByText("Comparar blocos de meio-jogo · Rapid").click();
+  await page.getByRole("button", { name: "Comparar blocos de 30 partidas" }).click();
   const overall = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Meio-jogo", exact: true }) });
   await expect(overall.getByRole("cell").last()).toHaveText("0,00 pp");
+  await page.getByRole("button", { name: "Iniciar ciclo de 30 partidas" }).click();
   const cycle = page.getByRole("region", { name: "Ciclo de 30 partidas" });
   await cycle.getByLabel("Pergunta para levar à partida").fill("Qual é a réplica à captura?");
   await cycle.getByRole("button", { name: "Confirmar início do ciclo" }).click();
@@ -118,6 +119,7 @@ test("confirma o ciclo, mantém o recorte na recarga e indica a amostra insufici
   await expect(cycle.getByText("1/30 partidas")).toBeVisible();
   await expect(cycle.getByText("Amostra insuficiente")).toBeVisible();
   await page.reload();
+  await page.getByRole("button", { name: "Ver ciclo" }).click();
   await cycle.getByText("IDs das partidas e corte do ciclo").click();
   await expect(cycle.getByText("Ciclo · 44")).toBeVisible();
   await expect(cycle.getByText(/horário de início indeterminado/)).toBeVisible();
@@ -132,7 +134,7 @@ test("joga pelo rival e conclui o exercício mesmo sem indicação do motor", as
   const flow = setup(page);
   await flow.mock;
   await page.goto("/");
-  await page.getByRole("button", { name: "Treinar sem pistas · Perto do equilíbrio" }).click();
+  await page.getByRole("button", { name: "Iniciar treino de hoje" }).click();
   await expect(page.getByText("Pretas jogam")).toBeVisible();
   await page.waitForFunction(() => Boolean(document.querySelector("cg-board square.last-move")));
   await drag(page, 3, 6, 3, 4);

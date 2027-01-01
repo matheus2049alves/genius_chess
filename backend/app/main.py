@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import os
+import secrets
 import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.types import ASGIApp
 
 from app.config import Settings, get_settings
 from app.db.database import get_db, init_db
@@ -33,6 +39,37 @@ def _is_stockfish_available(stockfish_path: str) -> bool:
     if os.path.isabs(stockfish_path):
         return os.path.isfile(stockfish_path) and os.access(stockfish_path, os.X_OK)
     return shutil.which(stockfish_path) is not None
+
+
+class BasicAuthMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app: ASGIApp, username: str, password: str) -> None:
+        super().__init__(app)
+        self._username_bytes = username.encode("utf-8")
+        self._password_bytes = password.encode("utf-8")
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if request.method == "OPTIONS" or request.url.path == "/healthz":
+            return await call_next(request)
+
+        auth_header = request.headers.get("Authorization", "")
+        scheme, sep, encoded = auth_header.partition(" ")
+        if sep and scheme.lower() == "basic":
+            try:
+                decoded = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError, ValueError):
+                decoded = ""
+            username, colon, password = decoded.partition(":")
+            if colon:
+                user_ok = secrets.compare_digest(username.encode("utf-8"), self._username_bytes)
+                pass_ok = secrets.compare_digest(password.encode("utf-8"), self._password_bytes)
+                if user_ok and pass_ok:
+                    return await call_next(request)
+
+        return Response(
+            content="Autenticação necessária.",
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="Genius Chess", charset="UTF-8"'},
+        )
 
 
 def create_app(
@@ -78,19 +115,29 @@ def create_app(
                     hash_mb=resolved_settings.stockfish_hash_mb,
                 )
 
-            worker = AnalysisQueueWorker(
-                resolved_settings.database_path,
-                engine_factory=_make_engine,
-                concurrency=max(1, resolved_settings.stockfish_workers),
-            )
-            interactive_engine = StockfishEngine(
-                path=resolved_settings.stockfish_path,
-                depth=resolved_settings.stockfish_depth,
-                time_limit_sec=resolved_settings.stockfish_time_limit_sec,
-                threads=1,
-                hash_mb=64,
-            )
-            owns_interactive_engine = True
+            if resolved_settings.stockfish_shared_engine:
+                shared_engine = _make_engine()
+                worker = AnalysisQueueWorker(
+                    resolved_settings.database_path,
+                    engine=shared_engine,
+                    concurrency=1,
+                )
+                interactive_engine = shared_engine
+                owns_interactive_engine = False
+            else:
+                worker = AnalysisQueueWorker(
+                    resolved_settings.database_path,
+                    engine_factory=_make_engine,
+                    concurrency=max(1, resolved_settings.stockfish_workers),
+                )
+                interactive_engine = StockfishEngine(
+                    path=resolved_settings.stockfish_path,
+                    depth=resolved_settings.stockfish_depth,
+                    time_limit_sec=resolved_settings.stockfish_time_limit_sec,
+                    threads=1,
+                    hash_mb=min(64, resolved_settings.stockfish_hash_mb),
+                )
+                owns_interactive_engine = True
         await worker.start()
         if resolved_settings.auto_analyze_on_startup and engine_ready:
             await worker.enqueue_games(limit=None)
@@ -122,6 +169,13 @@ def create_app(
         lifespan=lifespan,
     )
 
+    if resolved_settings.app_auth_password:
+        app.add_middleware(
+            BasicAuthMiddleware,
+            username=resolved_settings.app_auth_username,
+            password=resolved_settings.app_auth_password,
+        )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
@@ -129,6 +183,10 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
 
     @app.get("/api/health", response_model=HealthResponse, tags=["health"])
     async def health(request: Request) -> HealthResponse:
@@ -156,6 +214,29 @@ def create_app(
     app.include_router(openings_router.openings_router)
     app.include_router(openings_router.repertoire_router)
     app.include_router(reviews_router.router)
+
+    if (
+        resolved_settings.frontend_dist_dir is not None
+        and (resolved_settings.frontend_dist_dir / "index.html").is_file()
+    ):
+        dist_root = resolved_settings.frontend_dist_dir.resolve()
+        index_file = dist_root / "index.html"
+
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+        async def serve_spa(full_path: str) -> Response:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not Found")
+            if full_path:
+                candidate = (dist_root / full_path).resolve()
+                if candidate.is_relative_to(dist_root) and candidate.is_file():
+                    cache_control = (
+                        "public, max-age=31536000, immutable"
+                        if full_path.startswith("assets/")
+                        else "no-cache"
+                    )
+                    return FileResponse(candidate, headers={"Cache-Control": cache_control})
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+
     return app
 
 

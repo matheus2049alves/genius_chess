@@ -200,3 +200,119 @@ async def test_migrates_attempts_created_before_active_duration(tmp_path: Path) 
         row = await (await db.execute("SELECT active_ms, outcome FROM review_attempts")).fetchone()
         assert tuple(row) == (None, "hint")
         assert not await (await db.execute("PRAGMA foreign_key_check")).fetchall()
+
+
+async def test_healthz_and_basic_auth_protection(tmp_path: Path) -> None:
+    import base64
+
+    db_path = tmp_path / "auth.db"
+    settings = Settings(
+        database_path=db_path,
+        stockfish_path="/nonexistent/path/stockfish",
+        app_auth_username="matheus",
+        app_auth_password="secret-password",
+    )
+    app = create_app(settings=settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            healthz = await client.get("/healthz")
+            assert healthz.status_code == 200
+            assert healthz.json() == {"status": "ok"}
+
+            unauth = await client.get("/api/health")
+            assert unauth.status_code == 401
+            assert "Basic" in unauth.headers.get("www-authenticate", "")
+
+            wrong_token = base64.b64encode(b"matheus:wrong").decode("ascii")
+            wrong = await client.get(
+                "/api/health",
+                headers={"Authorization": f"Basic {wrong_token}"},
+            )
+            assert wrong.status_code == 401
+
+            good_token = base64.b64encode(b"matheus:secret-password").decode("ascii")
+            ok = await client.get(
+                "/api/health",
+                headers={"Authorization": f"Basic {good_token}"},
+            )
+            assert ok.status_code == 200
+            assert ok.json()["status"] == "ok"
+
+
+async def test_spa_static_serving_and_api_404(tmp_path: Path) -> None:
+    import base64
+
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>Genius Chess SPA</body></html>", encoding="utf-8")
+    (dist_dir / "favicon.svg").write_text("<svg></svg>", encoding="utf-8")
+    (assets_dir / "bundle.js").write_text("console.log('ok');", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("top-secret", encoding="utf-8")
+
+    settings = Settings(
+        database_path=tmp_path / "spa.db",
+        stockfish_path="/nonexistent/path/stockfish",
+        frontend_dist_dir=dist_dir,
+        app_auth_username="matheus",
+        app_auth_password="pw",
+    )
+    app = create_app(settings=settings)
+    good_token = base64.b64encode(b"matheus:pw").decode("ascii")
+    headers = {"Authorization": f"Basic {good_token}"}
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            assert (await client.get("/")).status_code == 401
+
+            root = await client.get("/", headers=headers)
+            assert root.status_code == 200
+            assert "Genius Chess SPA" in root.text
+            assert root.headers.get("cache-control") == "no-cache"
+
+            spa_route = await client.get("/drills/session", headers=headers)
+            assert spa_route.status_code == 200
+            assert "Genius Chess SPA" in spa_route.text
+            assert spa_route.headers.get("cache-control") == "no-cache"
+
+            favicon = await client.get("/favicon.svg", headers=headers)
+            assert favicon.status_code == 200
+            assert favicon.text == "<svg></svg>"
+            assert favicon.headers.get("cache-control") == "no-cache"
+
+            bundle = await client.get("/assets/bundle.js", headers=headers)
+            assert bundle.status_code == 200
+            assert "public, max-age=31536000, immutable" == bundle.headers.get("cache-control")
+
+            missing_api = await client.get("/api/unknown", headers=headers)
+            assert missing_api.status_code == 404
+            assert missing_api.json() == {"detail": "Not Found"}
+
+            traversal = await client.get("/%2e%2e/secret.txt", headers=headers)
+            assert "top-secret" not in traversal.text
+            assert traversal.status_code == 200
+            assert "Genius Chess SPA" in traversal.text
+
+
+async def test_shared_stockfish_engine_mode(tmp_path: Path) -> None:
+    db_path = tmp_path / "shared_engine.db"
+    settings = Settings(
+        database_path=db_path,
+        stockfish_path="/nonexistent/path/stockfish",
+        stockfish_workers=3,
+        stockfish_threads=1,
+        stockfish_hash_mb=32,
+        stockfish_shared_engine=True,
+        auto_analyze_on_startup=False,
+    )
+    app = create_app(settings=settings)
+    async with app.router.lifespan_context(app):
+        worker = app.state.analysis_worker
+        interactive = app.state.interactive_engine
+        assert worker._concurrency == 1
+        assert worker._single_engine is interactive
+        assert worker._engines == [interactive]
+        assert interactive._hash_mb == 32
+        assert interactive._threads == 1

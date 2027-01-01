@@ -250,7 +250,7 @@ export function MoveBadge({
       >
         <span
           className="mv-pill-dot"
-          style={{ background: meta.color, color: "#f8f5ee" }}
+          style={{ background: meta.color, color: "var(--on-badge)" }}
         >
           <JudgmentGlyph judgment={judgment} size={glyphSize} />
         </span>
@@ -268,7 +268,7 @@ export function MoveBadge({
       >
         <span
           className="mv-badge mv-badge-inline"
-          style={{ background: meta.color, color: "#f8f5ee" }}
+          style={{ background: meta.color, color: "var(--on-badge)" }}
         >
           <JudgmentGlyph judgment={judgment} size={11} />
         </span>
@@ -283,7 +283,7 @@ export function MoveBadge({
     return (
       <span
         className={`mv-badge mv-badge-board mv-j-${judgment}`}
-        style={{ background: meta.color, color: "#f8f5ee" }}
+        style={{ background: meta.color, color: "var(--on-badge)" }}
         aria-label={tooltipText}
       >
         <JudgmentGlyph judgment={judgment} size={glyphSize} />
@@ -297,7 +297,7 @@ export function MoveBadge({
   return (
     <span
       className={`mv-badge mv-badge-${variant} mv-j-${judgment}`}
-      style={{ background: meta.color, color: "#f8f5ee" }}
+      style={{ background: meta.color, color: "var(--on-badge)" }}
       title={meta.label}
       aria-label={meta.label}
     >

@@ -13,7 +13,7 @@ import type {
   SideFilter,
 } from "./api/types";
 import { BrandLogo } from "./components/BrandLogo";
-import { useNotationMode } from "./components/NotationContext";
+import { SettingsModal } from "./components/SettingsModal";
 import { DashboardScreen } from "./screens/DashboardScreen";
 import { DrillsScreen } from "./screens/DrillsScreen";
 import { GamesScreen } from "./screens/GamesScreen";
@@ -37,7 +37,7 @@ const SCREEN_LABELS: Record<ScreenName, string> = {
 };
 
 export function App() {
-  const { mode: notationMode, setMode: setNotationMode } = useNotationMode();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [screen, setScreen] = useState<ScreenName>(() =>
     sessionStorage.getItem("lotus.resume-drills") === "1" ? "drills" : "dashboard",
   );
@@ -326,35 +326,6 @@ export function App() {
           </div>
         </div>
 
-        <div className="side-rhythm" role="group" aria-label="Estilo de notação">
-          <span className="pages-label" style={{ marginTop: 12 }}>
-            Notação
-          </span>
-          <div className="side-seg">
-            <button
-              type="button"
-              aria-pressed={notationMode === "figurine"}
-              onClick={() => setNotationMode("figurine")}
-            >
-              Ícones
-            </button>
-            <button
-              type="button"
-              aria-pressed={notationMode === "pt"}
-              onClick={() => setNotationMode("pt")}
-            >
-              PT
-            </button>
-            <button
-              type="button"
-              aria-pressed={notationMode === "en"}
-              onClick={() => setNotationMode("en")}
-            >
-              EN
-            </button>
-          </div>
-        </div>
-
         <p className="pages-label">Estudo</p>
         <nav aria-label="Navegação principal">
           <button
@@ -439,12 +410,38 @@ export function App() {
             {sideMsg && <p className="side-msg">{sideMsg}</p>}
           </div>
 
+          <button
+            type="button"
+            className="side-settings-btn"
+            aria-label="Configurações"
+            title="Configurações"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span className="side-settings-label">Configurações</span>
+          </button>
+
           <div className="status-line" title={statusTitle}>
             <span className={`status-dot${apiError ? " err" : health ? " ok" : ""}`} />
             <span className="status-label">{statusText}</span>
           </div>
         </div>
       </aside>
+
+      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <main>
         <div className="sheet">

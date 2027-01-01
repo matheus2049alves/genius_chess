@@ -859,10 +859,10 @@ export function GamesScreen({
                       viewBox="0 0 520 96"
                       aria-label="Gráfico de chance de vitória da partida"
                     >
-                      <line x1="0" y1="48" x2="520" y2="48" stroke="#c9c0aa" strokeDasharray="3 4" />
+                      <line x1="0" y1="48" x2="520" y2="48" stroke="var(--line-strong)" strokeDasharray="3 4" />
                       <polyline
                         fill="none"
-                        stroke="#2e5a44"
+                        stroke="var(--green)"
                         strokeWidth="2"
                         points={winPoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
                       />
@@ -874,9 +874,9 @@ export function GamesScreen({
                           r={p.ply === currentMainPly ? 5 : p.isKey ? 3.5 : 3}
                           fill={
                             p.ply === currentMainPly
-                              ? "#1e221e"
+                              ? "var(--ink)"
                               : p.isKey
-                                ? "#a8442a"
+                                ? "var(--red)"
                                 : "transparent"
                           }
                           onClick={() => tree.nodes[`m-${p.ply}`] && goToNode(`m-${p.ply}`)}

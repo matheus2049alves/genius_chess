@@ -73,22 +73,22 @@ export function EvalCurveChart({ points, dropWindow }: EvalCurveChartProps) {
         aria-label="Gráfico de avaliação média ao longo da partida"
         onMouseLeave={() => setHovered(null)}
       >
-        <line x1={PAD_LEFT} y1={PAD_TOP} x2={PAD_LEFT} y2={HEIGHT - PAD_BOTTOM} stroke="#ddd5c3" />
+        <line x1={PAD_LEFT} y1={PAD_TOP} x2={PAD_LEFT} y2={HEIGHT - PAD_BOTTOM} stroke="var(--line)" />
         <line
           x1={PAD_LEFT}
           y1={zeroY}
           x2={WIDTH - PAD_RIGHT}
           y2={zeroY}
-          stroke="#c9c0aa"
+          stroke="var(--line-strong)"
           strokeDasharray="3 4"
         />
-        <text x={PAD_LEFT - 8} y={zeroY + 4} textAnchor="end" fontSize="10" fill="#7a7d72">
+        <text x={PAD_LEFT - 8} y={zeroY + 4} textAnchor="end" fontSize="10" fill="var(--muted)">
           0
         </text>
-        <text x={PAD_LEFT - 8} y={plusOneY + 4} textAnchor="end" fontSize="10" fill="#7a7d72">
+        <text x={PAD_LEFT - 8} y={plusOneY + 4} textAnchor="end" fontSize="10" fill="var(--muted)">
           +1
         </text>
-        <text x={PAD_LEFT - 8} y={minusOneY + 4} textAnchor="end" fontSize="10" fill="#7a7d72">
+        <text x={PAD_LEFT - 8} y={minusOneY + 4} textAnchor="end" fontSize="10" fill="var(--muted)">
           −1
         </text>
 
@@ -99,29 +99,29 @@ export function EvalCurveChart({ points, dropWindow }: EvalCurveChartProps) {
               y={PAD_TOP}
               width={dropRect.w}
               height={innerH}
-              fill="#a8442a"
-              opacity="0.06"
+              fill="var(--red)"
+              opacity="0.08"
             />
             <text
               x={dropRect.midX}
               y={PAD_TOP + 13}
               textAnchor="middle"
               fontSize="10"
-              fill="#a8442a"
+              fill="var(--red)"
             >
               lances {dropWindow?.start_move}–{dropWindow?.end_move}
             </text>
           </>
         )}
 
-        <polyline fill="none" stroke="#2e5a44" strokeWidth="2" points={polylinePoints} />
+        <polyline fill="none" stroke="var(--green)" strokeWidth="2" points={polylinePoints} />
 
         {dropRect?.endPt && (
           <circle
             cx={xOf(dropRect.endPt.move_number)}
             cy={yOf(dropRect.endPt.avg_eval_cp)}
             r="3.5"
-            fill="#a8442a"
+            fill="var(--red)"
           />
         )}
 
@@ -130,7 +130,7 @@ export function EvalCurveChart({ points, dropWindow }: EvalCurveChartProps) {
             cx={xOf(hovered.move_number)}
             cy={yOf(hovered.avg_eval_cp)}
             r="4.5"
-            fill="#1e221e"
+            fill="var(--ink)"
           />
         )}
 

@@ -43,6 +43,10 @@ from app.services.opening_systems import (
     line_final_fen,
     uci_to_formatted_san,
 )
+from app.services.opening_trail_graph import (
+    OpeningTrailGraph,
+    build_opening_trail_graph,
+)
 from app.services.pgn_parser import normalize_fen_key
 from app.services.recommender import (
     CATASTROPHIC_CP_LOSS,
@@ -53,7 +57,7 @@ from app.services.repertoire_coverage import (
     OpeningCoverageReport,
     StepPersonalStats,
     compute_hub_coverage_summaries,
-    compute_opening_coverage,
+    compute_opening_coverage_with_counts,
     compute_section_step_personal_stats,
 )
 from app.services.srs_service import _local_due_at, compute_sm2_next, study_version
@@ -243,6 +247,7 @@ class OpeningDetailResult:
     user_elo: int | None = None
     strategic_dossier: OpeningStrategicDossier | None = None
     coverage: OpeningCoverageReport | None = None
+    trail_graph: OpeningTrailGraph | None = None
 
 
 @dataclass(frozen=True)
@@ -606,8 +611,8 @@ async def _upgrade_opening_sections_to_v2(
     existing_rows = await (
         await db.execute(
             """
-            SELECT id, order_index, title, start_fen, moves_uci_json, step_notes_json,
-                   status, mastery_state, chapter_source
+            SELECT id, order_index, title, short_title, start_fen, moves_uci_json, step_notes_json,
+                   status, mastery_state, chapter_source, attempts_count
             FROM opening_trail_sections
             WHERE opening_id = ?
             ORDER BY order_index ASC
@@ -728,13 +733,14 @@ async def _upgrade_opening_sections_to_v2(
                         db, opening_id, idx, sec, side, now_iso, status="unlocked", mastery_state="unseen"
                     )
     else:
-        # Preserva progresso e testes das seções existentes; atualiza metadados por moves_uci_json e insere faltantes (ex.: Bowdler/Grand Prix/Smith-Morra)
+        # Preserva progresso e testes das seções existentes; atualiza metadados por moves_uci_json ou prefixo estendido e insere faltantes
         existing_by_key: dict[tuple[str, str], Any] = {}
         for r in existing_rows:
             moves_key = " ".join(json.loads(str(r["moves_uci_json"])))
             existing_by_key[(str(r["start_fen"]), moves_key)] = r
 
         kept_auto = [r for r in existing_rows if str(r["chapter_source"]) == "auto_builder"]
+        matched_ids: set[int] = set()
         next_order = 0
         # Primeiro reordena/atualiza todas as seções v2 do catálogo
         # Evita colisão de UNIQUE(opening_id, order_index) deslocando temporariamente
@@ -745,7 +751,30 @@ async def _upgrade_opening_sections_to_v2(
         for sec in tmpl.sections:
             mkey = " ".join(sec.moves_uci)
             match = existing_by_key.get((sec.start_fen, mkey))
+            matched_by_prefix = False
+            if match is None:
+                # Se usuário estendeu o capítulo, casa por prefixo estrito mantendo moves_uci_json e total_user_moves
+                prefix_cands: list[tuple[int, int, Any]] = []
+                for r in existing_rows:
+                    rid = int(r["id"])
+                    if rid in matched_ids or r in kept_auto:
+                        continue
+                    if str(r["start_fen"]) != sec.start_fen:
+                        continue
+                    if str(r["short_title"]) != sec.short_title and str(r["title"]) != sec.title:
+                        continue
+                    r_moves = [str(m) for m in json.loads(str(r["moves_uci_json"]))]
+                    if len(r_moves) > len(sec.moves_uci) and r_moves[: len(sec.moves_uci)] == list(sec.moves_uci):
+                        prefix_cands.append((0 if int(r["attempts_count"] or 0) > 0 else 1, -len(r_moves), r))
+                if prefix_cands:
+                    prefix_cands.sort(key=lambda item: (item[0], item[1]))
+                    match = prefix_cands[0][2]
+                    matched_by_prefix = True
+            elif int(match["id"]) in matched_ids:
+                match = None
+
             if match is not None:
+                matched_ids.add(int(match["id"]))
                 st = "completed" if str(match["status"]) == "completed" else "unlocked"
                 mst = (
                     str(match["mastery_state"])
@@ -766,7 +795,7 @@ async def _upgrade_opening_sections_to_v2(
                         sec.title,
                         sec.short_title,
                         sec.objective,
-                        json.dumps(sec.step_notes, ensure_ascii=False),
+                        str(match["step_notes_json"]) if matched_by_prefix else json.dumps(sec.step_notes, ensure_ascii=False),
                         st,
                         sec.layer,
                         json.dumps(sec.contrast_note or {}, ensure_ascii=False),
@@ -783,11 +812,6 @@ async def _upgrade_opening_sections_to_v2(
             next_order += 1
 
         # Reposiciona seções preservadas que não estavam no template v2
-        matched_ids = {
-            int(existing_by_key[(s.start_fen, " ".join(s.moves_uci))]["id"])
-            for s in tmpl.sections
-            if (s.start_fen, " ".join(s.moves_uci)) in existing_by_key
-        }
         for r in existing_rows:
             rid = int(r["id"])
             if rid in matched_ids or r in kept_auto:
@@ -825,8 +849,83 @@ async def _upgrade_opening_sections_to_v2(
     return True
 
 
+async def _deduplicate_unused_curated_sections(db: Any, opening_id: int) -> int:
+    """Remove capítulos curados duplicados (prefixo estrito de versão estendida) sem testes nem SRS."""
+    rows = await (
+        await db.execute(
+            """
+            SELECT id, order_index, start_fen, short_title, moves_uci_json, attempts_count, chapter_source
+            FROM opening_trail_sections
+            WHERE opening_id = ?
+            ORDER BY order_index ASC
+            """,
+            (opening_id,),
+        )
+    ).fetchall()
+    curated = [r for r in rows if str(r["chapter_source"] or "curated") == "curated"]
+    if len(curated) < 2:
+        return 0
+
+    parsed_by_id: dict[int, list[str]] = {
+        int(r["id"]): [str(m).lower() for m in json.loads(str(r["moves_uci_json"]))] for r in curated
+    }
+    to_delete: list[int] = []
+    for shorter in curated:
+        sid = int(shorter["id"])
+        if int(shorter["attempts_count"] or 0) > 0:
+            continue
+        s_moves = parsed_by_id[sid]
+        has_longer = any(
+            int(longer["id"]) != sid
+            and str(longer["start_fen"]) == str(shorter["start_fen"])
+            and str(longer["short_title"]) == str(shorter["short_title"])
+            and len(parsed_by_id[int(longer["id"])]) > len(s_moves)
+            and parsed_by_id[int(longer["id"])][: len(s_moves)] == s_moves
+            for longer in curated
+        )
+        if not has_longer:
+            continue
+        linked = await (
+            await db.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM opening_section_tests WHERE section_id = ?
+                ) OR EXISTS (
+                    SELECT 1 FROM review_items WHERE ref_id = ?
+                )
+                """,
+                (sid, f"trail_sec:{sid}"),
+            )
+        ).fetchone()
+        if not linked[0]:
+            to_delete.append(sid)
+
+    if not to_delete:
+        return 0
+
+    ph = ",".join("?" for _ in to_delete)
+    await db.execute(f"DELETE FROM opening_trail_sections WHERE id IN ({ph})", to_delete)
+
+    remaining = await (
+        await db.execute(
+            "SELECT id FROM opening_trail_sections WHERE opening_id = ? ORDER BY order_index ASC",
+            (opening_id,),
+        )
+    ).fetchall()
+    await db.execute(
+        "UPDATE opening_trail_sections SET order_index = order_index + 1000 WHERE opening_id = ?",
+        (opening_id,),
+    )
+    for new_idx, row in enumerate(remaining):
+        await db.execute(
+            "UPDATE opening_trail_sections SET order_index = ? WHERE id = ?",
+            (new_idx, int(row["id"])),
+        )
+    return len(to_delete)
+
+
 async def upgrade_all_repertoire_trails(db_path: Path) -> int:
-    """Atualiza aberturas já salvas para o catálogo v2 sem perder progresso."""
+    """Atualiza aberturas já salvas para o catálogo v3 e limpa duplicatas curadas sem uso."""
     upgraded = 0
     async with get_db(db_path) as db:
         rows = await (
@@ -844,6 +943,11 @@ async def upgrade_all_repertoire_trails(db_path: Path) -> int:
             )
             if did:
                 upgraded += 1
+
+        all_openings = await (await db.execute("SELECT id FROM repertoire_openings")).fetchall()
+        for op_r in all_openings:
+            await _deduplicate_unused_curated_sections(db, int(op_r["id"]))
+
         await db.commit()
     return upgraded
 
@@ -1522,12 +1626,58 @@ async def get_opening_detail(
         opening_name=str(op_row["name"]),
         eco=eco_val,
     )
-    coverage = await compute_opening_coverage(
+    coverage, move_game_counts = await compute_opening_coverage_with_counts(
         db_path,
         opening_id,
         period=period,
         time_classes=allowed_tc,
         persist_summary=(period == "all"),
+    )
+
+    # Lê apenas o cache local do Lichess Explorer para frequências nas arestas do grafo
+    explorer_cache_map: dict[str, str] = {}
+    if sec_rows and rating_band:
+        candidate_fks: set[str] = set()
+        for sr in sec_rows:
+            if sr["branch_fen_key"]:
+                candidate_fks.add(str(sr["branch_fen_key"]))
+            try:
+                sb = chess.Board(str(sr["start_fen"]))
+                candidate_fks.add(normalize_fen_key(sb))
+                for uci in json.loads(str(sr["moves_uci_json"]))[:12]:
+                    mv = chess.Move.from_uci(str(uci))
+                    if mv not in sb.legal_moves:
+                        break
+                    candidate_fks.add(normalize_fen_key(sb))
+                    sb.push(mv)
+            except (ValueError, TypeError):
+                continue
+        fk_list = list(candidate_fks)
+        if fk_list:
+            async with get_db(db_path) as db:
+                for idx in range(0, len(fk_list), 400):
+                    chunk = fk_list[idx : idx + 400]
+                    ph = ",".join("?" for _ in chunk)
+                    c_rows = await (
+                        await db.execute(
+                            f"""
+                            SELECT fen_key, payload_json
+                            FROM explorer_cache
+                            WHERE source = 'lichess' AND rating_band = ? AND fen_key IN ({ph})
+                            """,
+                            [rating_band, *chunk],
+                        )
+                    ).fetchall()
+                    for cr in c_rows:
+                        explorer_cache_map.setdefault(str(cr["fen_key"]), str(cr["payload_json"]))
+
+    trail_graph = build_opening_trail_graph(
+        sec_rows,
+        side=side,
+        coverage=coverage,
+        move_game_counts=move_game_counts,
+        my_errors=my_errors,
+        explorer_cache_map=explorer_cache_map,
     )
 
     return OpeningDetailResult(
@@ -1555,6 +1705,7 @@ async def get_opening_detail(
         user_elo=user_elo,
         strategic_dossier=strategic_dossier,
         coverage=coverage,
+        trail_graph=trail_graph,
     )
 
 
@@ -2541,8 +2692,10 @@ async def build_mixed_branch_test(
     *,
     limit: int = 6,
     seed: int | None = None,
+    section_ids: Sequence[int] | None = None,
 ) -> MixedBranchTestData:
-    """Sorteia bifurcações críticas misturadas dos capítulos sem revelar o nome da variante."""
+    """Sorteia bifurcações críticas misturadas dos capítulos (ou de um sub-ramo) sem revelar o título."""
+    filter_ids = [int(i) for i in section_ids if i is not None] if section_ids else []
     async with get_db(db_path) as db:
         op_row = await (
             await db.execute(
@@ -2553,9 +2706,16 @@ async def build_mixed_branch_test(
         if op_row is None:
             raise LookupError(f"Abertura {opening_id} não encontrada.")
 
+        params: list[Any] = [opening_id]
+        sec_filter_sql = ""
+        if filter_ids:
+            ph = ",".join("?" for _ in filter_ids)
+            sec_filter_sql = f"AND s.id IN ({ph})"
+            params.extend(filter_ids)
+
         sec_rows = await (
             await db.execute(
-                """
+                f"""
                 SELECT s.id, s.title, s.objective, s.layer, s.start_fen,
                        s.moves_uci_json, s.step_notes_json, s.mastery_state,
                        s.critical_ply_offset,
@@ -2565,12 +2725,12 @@ async def build_mixed_branch_test(
                            ORDER BY t.created_at DESC, t.id DESC LIMIT 1
                        ), 0) AS needs_relearn
                 FROM opening_trail_sections s
-                WHERE s.opening_id = ?
+                WHERE s.opening_id = ? {sec_filter_sql}
                 ORDER BY needs_relearn DESC,
                          CASE WHEN s.mastery_state != 'unseen' THEN 0 ELSE 1 END ASC,
                          s.order_index ASC
                 """,
-                (opening_id,),
+                params,
             )
         ).fetchall()
 

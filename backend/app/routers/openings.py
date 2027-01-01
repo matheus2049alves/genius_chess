@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Literal
+from typing import Annotated, Literal
 
 import chess
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -504,6 +504,7 @@ async def get_opening_mixed_test(
     request: Request,
     limit: int = Query(default=6, ge=1, le=12),
     seed: int | None = Query(default=None),
+    section_ids: Annotated[list[int] | None, Query()] = None,
 ) -> MixedBranchTestResponse:
     settings = request.app.state.settings
     try:
@@ -512,6 +513,7 @@ async def get_opening_mixed_test(
             opening_id=opening_id,
             limit=limit,
             seed=seed,
+            section_ids=section_ids,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

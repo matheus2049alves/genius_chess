@@ -191,6 +191,28 @@ async def compute_opening_coverage(
     top_limit: int = 5,
     persist_summary: bool = True,
 ) -> OpeningCoverageReport:
+    report, _ = await compute_opening_coverage_with_counts(
+        db_path,
+        opening_id,
+        period=period,
+        time_classes=time_classes,
+        max_ply=max_ply,
+        top_limit=top_limit,
+        persist_summary=persist_summary,
+    )
+    return report
+
+
+async def compute_opening_coverage_with_counts(
+    db_path: Path,
+    opening_id: int,
+    *,
+    period: str = "all",
+    time_classes: Sequence[str] = DEFAULT_TIME_CLASSES,
+    max_ply: int = 16,
+    top_limit: int = 5,
+    persist_summary: bool = True,
+) -> tuple[OpeningCoverageReport, dict[tuple[str, str], int]]:
     allowed_tc = [tc.strip().lower() for tc in time_classes if tc.strip()] or list(
         DEFAULT_TIME_CLASSES
     )
@@ -269,6 +291,7 @@ async def compute_opening_coverage(
     covered_games = 0
     gap_buckets: dict[tuple[str, str], dict[str, Any]] = {}
     leak_buckets: dict[tuple[str, str], dict[str, Any]] = {}
+    move_game_counts: Counter[tuple[str, str]] = Counter()
 
     for gr in g_rows:
         gid = int(gr["id"])
@@ -288,12 +311,17 @@ async def compute_opening_coverage(
         total_games += 1
         pts = _score_from_result(str(gr["result"]), side)
         left_repertoire = False
+        seen_pairs: set[tuple[str, str]] = set()
 
         for step_idx, mr in enumerate(gm):
             fen_b = str(mr["fen_before"])
             fk = _fast_fen_key(fen_b)
             played_uci = str(mr["played_uci"]).lower()
             is_user = bool(int(mr["is_user_move"]))
+            pair = (fk, played_uci)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                move_game_counts[pair] += 1
 
             if not is_user:
                 allowed_opp = graph.opp_covered.get(fk)
@@ -430,18 +458,21 @@ async def compute_opening_coverage(
             )
             await db.commit()
 
-    return OpeningCoverageReport(
-        opening_id=opening_id,
-        slug=slug,
-        side=side,
-        period=period,
-        time_classes=allowed_tc,
-        total_games=total_games,
-        covered_games=covered_games,
-        coverage_pct=cov_pct,
-        max_audit_move=max_ply // 2,
-        top_opponent_gaps=gap_items[:top_limit],
-        top_user_leaks=leak_items[:top_limit],
+    return (
+        OpeningCoverageReport(
+            opening_id=opening_id,
+            slug=slug,
+            side=side,
+            period=period,
+            time_classes=allowed_tc,
+            total_games=total_games,
+            covered_games=covered_games,
+            coverage_pct=cov_pct,
+            max_audit_move=max_ply // 2,
+            top_opponent_gaps=gap_items[:top_limit],
+            top_user_leaks=leak_items[:top_limit],
+        ),
+        dict(move_game_counts),
     )
 
 

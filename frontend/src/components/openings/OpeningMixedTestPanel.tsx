@@ -11,6 +11,8 @@ interface OpeningMixedTestPanelProps {
   openingId: number;
   openingName: string;
   side: "white" | "black";
+  sectionIds?: number[];
+  scopeLabel?: string | null;
   onClose: () => void;
   onSelectSectionId: (sectionId: number) => void;
 }
@@ -25,6 +27,8 @@ export function OpeningMixedTestPanel({
   openingId,
   openingName,
   side,
+  sectionIds,
+  scopeLabel,
   onClose,
   onSelectSectionId,
 }: OpeningMixedTestPanelProps) {
@@ -94,7 +98,7 @@ export function OpeningMixedTestPanel({
     setOutcomes([]);
     setQIdx(0);
     try {
-      const data = await api.getOpeningMixedTest(openingId, { limit: 6 });
+      const data = await api.getOpeningMixedTest(openingId, { limit: 6, sectionIds });
       setPrompts(data.prompts);
       if (data.prompts[0]) setupPrompt(data.prompts[0]);
     } catch (err) {
@@ -102,7 +106,7 @@ export function OpeningMixedTestPanel({
     } finally {
       setLoading(false);
     }
-  }, [openingId, setupPrompt]);
+  }, [openingId, sectionIds, setupPrompt]);
 
   useEffect(() => {
     void loadTest();
@@ -251,8 +255,11 @@ export function OpeningMixedTestPanel({
   return (
     <div>
       <p className="panel-intro">
-        <strong>Desafio misturado · {openingName}.</strong> Cada posição vem de uma variante
-        diferente — <em>sem o nome do capítulo</em>. Reconheça o gatilho e execute a resposta.
+        <strong>
+          {scopeLabel ? `Desafio do ramo · ${scopeLabel}` : `Desafio misturado · ${openingName}`}.
+        </strong>{" "}
+        Cada posição vem de uma variante diferente — <em>sem o nome do capítulo</em>. Reconheça o
+        gatilho e execute a resposta.
       </p>
 
       {finished ? (

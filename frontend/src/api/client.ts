@@ -344,10 +344,16 @@ export const api = {
       },
     ),
 
-  getOpeningMixedTest: (openingId: number, params?: { limit?: number; seed?: number }) => {
+  getOpeningMixedTest: (
+    openingId: number,
+    params?: { limit?: number; seed?: number; sectionIds?: number[] },
+  ) => {
     const qs = new URLSearchParams();
     if (params?.limit) qs.set("limit", String(params.limit));
     if (params?.seed !== undefined) qs.set("seed", String(params.seed));
+    for (const id of params?.sectionIds ?? []) {
+      qs.append("section_ids", String(id));
+    }
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<MixedBranchTestResponse>(
       `/api/openings/${openingId}/mixed-test${suffix}`,

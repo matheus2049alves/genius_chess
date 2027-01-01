@@ -112,6 +112,10 @@ function OpeningsForRhythm({
   const [learnSection, setLearnSection] = useState<SectionLearnResponse | null>(null);
   const [testMode, setTestMode] = useState(false);
   const [mixedTestMode, setMixedTestMode] = useState(false);
+  const [mixedTestScope, setMixedTestScope] = useState<{
+    sectionIds?: number[];
+    label?: string | null;
+  } | null>(null);
   const [loadingHub, setLoadingHub] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadingSection, setLoadingSection] = useState(false);
@@ -487,14 +491,29 @@ function OpeningsForRhythm({
 
             <OpeningTrailBar
               trail={detail.trail}
+              trailGraph={detail.trail_graph}
               selectedSectionId={selectedSectionId}
+              expandingUci={expandingUci}
               onSelectSection={handleSelectSection}
               onLearnSection={handleLearnSection}
               onStartTest={(sec) => void handleStartTest(sec)}
               onStartMixedTest={() => {
                 setTestMode(false);
+                setMixedTestScope(null);
                 setMixedTestMode(true);
                 setSubtab("aprender");
+              }}
+              onStartBranchTest={(ids, label) => {
+                setTestMode(false);
+                setMixedTestScope({ sectionIds: ids, label });
+                setMixedTestMode(true);
+                setSubtab("aprender");
+              }}
+              onExpandGap={(fen, oppUci) => void handleExpandBranch(fen, oppUci)}
+              onOpenErrors={() => {
+                setTestMode(false);
+                setMixedTestMode(false);
+                setSubtab("erros");
               }}
               onGoToDrills={() => onGoToDrills("opening_line")}
             />
@@ -580,10 +599,16 @@ function OpeningsForRhythm({
             {subtab === "aprender" &&
               (mixedTestMode ? (
                 <OpeningMixedTestPanel
+                  key={`mixed-${detail.id}-${mixedTestScope?.sectionIds?.join(",") ?? "all"}`}
                   openingId={detail.id}
                   openingName={detail.name}
                   side={detail.side}
-                  onClose={() => setMixedTestMode(false)}
+                  sectionIds={mixedTestScope?.sectionIds}
+                  scopeLabel={mixedTestScope?.label ?? null}
+                  onClose={() => {
+                    setMixedTestMode(false);
+                    setMixedTestScope(null);
+                  }}
                   onSelectSectionId={handleSelectSectionById}
                 />
               ) : testMode && learnSection ? (

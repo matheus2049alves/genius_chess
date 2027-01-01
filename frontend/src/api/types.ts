@@ -979,6 +979,58 @@ export interface OpeningCoverageReport {
   top_user_leaks: CoverageLeakItem[];
 }
 
+export interface TrailGraphNode {
+  section_id: number;
+  parent_section_id: number | null;
+  depth: number;
+  is_trunk: boolean;
+  branch_ply: number;
+  trigger_uci: string | null;
+  trigger_san: string | null;
+  trigger_label: string | null;
+  arrival_line_san: string | null;
+  user_games_count: number;
+  lichess_freq_pct: number | null;
+  error_count: number;
+  descendant_section_ids: number[];
+  transposition_from_ids: number[];
+}
+
+export interface TrailGraphEdge {
+  source_section_id: number;
+  target_section_id: number;
+  kind: "trunk" | "branch" | "transposition";
+  branch_ply: number;
+  trigger_uci: string | null;
+  trigger_san: string | null;
+  trigger_label: string | null;
+  user_games_count: number;
+  lichess_freq_pct: number | null;
+}
+
+export interface TrailGraphGhostNode {
+  id: string;
+  parent_section_id: number;
+  branch_ply: number;
+  move_number: number;
+  fen_key: string;
+  fen_before: string;
+  opp_move_uci: string;
+  opp_move_san: string;
+  trigger_label: string;
+  line_prefix_san: string | null;
+  games_count: number;
+  user_score_pct: number;
+  impact_score: number;
+}
+
+export interface OpeningTrailGraph {
+  root_section_id: number | null;
+  nodes: TrailGraphNode[];
+  edges: TrailGraphEdge[];
+  ghost_nodes: TrailGraphGhostNode[];
+}
+
 export interface OpeningDetailResponse {
   id: number;
   slug: string;
@@ -1004,6 +1056,7 @@ export interface OpeningDetailResponse {
   user_elo?: number | null;
   strategic_dossier?: OpeningStrategicDossier | null;
   coverage?: OpeningCoverageReport | null;
+  trail_graph?: OpeningTrailGraph | null;
 }
 
 export interface ContrastNote {

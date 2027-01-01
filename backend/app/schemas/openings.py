@@ -391,6 +391,58 @@ class OpeningCoverageReportResponse(BaseModel):
     top_user_leaks: list[CoverageLeakItemResponse] = []
 
 
+class TrailGraphNodeResponse(BaseModel):
+    section_id: int
+    parent_section_id: int | None = None
+    depth: int
+    is_trunk: bool
+    branch_ply: int
+    trigger_uci: str | None = None
+    trigger_san: str | None = None
+    trigger_label: str | None = None
+    arrival_line_san: str | None = None
+    user_games_count: int = 0
+    lichess_freq_pct: float | None = None
+    error_count: int = 0
+    descendant_section_ids: list[int] = Field(default_factory=list)
+    transposition_from_ids: list[int] = Field(default_factory=list)
+
+
+class TrailGraphEdgeResponse(BaseModel):
+    source_section_id: int
+    target_section_id: int
+    kind: Literal["trunk", "branch", "transposition"]
+    branch_ply: int
+    trigger_uci: str | None = None
+    trigger_san: str | None = None
+    trigger_label: str | None = None
+    user_games_count: int = 0
+    lichess_freq_pct: float | None = None
+
+
+class TrailGraphGhostNodeResponse(BaseModel):
+    id: str
+    parent_section_id: int
+    branch_ply: int
+    move_number: int
+    fen_key: str
+    fen_before: str
+    opp_move_uci: str
+    opp_move_san: str
+    trigger_label: str
+    line_prefix_san: str | None = None
+    games_count: int
+    user_score_pct: float
+    impact_score: float
+
+
+class OpeningTrailGraphResponse(BaseModel):
+    root_section_id: int | None = None
+    nodes: list[TrailGraphNodeResponse] = Field(default_factory=list)
+    edges: list[TrailGraphEdgeResponse] = Field(default_factory=list)
+    ghost_nodes: list[TrailGraphGhostNodeResponse] = Field(default_factory=list)
+
+
 class OpeningDetailResponse(BaseModel):
     id: int
     slug: str
@@ -416,6 +468,7 @@ class OpeningDetailResponse(BaseModel):
     user_elo: int | None = None
     strategic_dossier: OpeningStrategicDossierResponse | None = None
     coverage: OpeningCoverageReportResponse | None = None
+    trail_graph: OpeningTrailGraphResponse | None = None
 
 
 class ContrastNoteResponse(BaseModel):

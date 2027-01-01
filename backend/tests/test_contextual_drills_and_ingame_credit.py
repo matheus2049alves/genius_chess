@@ -398,3 +398,90 @@ async def test_chapter_credit_requires_the_players_discriminating_move(tmp_path:
 
     assert await credit_reviews_from_game(path, imported.lastrowid) == 0
     assert (await get_daily_workout_session(path)).recent_ingame_credits == 1
+
+
+async def test_drill_items_expose_best_and_refutation_pv_and_legacy_snapshot_loads(tmp_path: Path) -> None:
+    from app.services.review_presentations import resume_presentation, start_presentation
+
+    db_path = tmp_path / "pv_expose.db"
+    await init_db(db_path)
+    board = _italian_board()
+    fen_before = board.fen()
+    fk_before = normalize_fen_key(board)
+
+    after_played = board.copy(stack=False)
+    after_played.push_uci("h2h3")
+    fk_after = normalize_fen_key(after_played)
+
+    async with get_db(db_path) as db:
+        await db.execute(
+            """
+            INSERT INTO positions (fen_key, eval_cp, best_move_uci, pv_uci)
+            VALUES
+                (?, 35, 'c2c3', 'c2c3 g8f6 d2d4'),
+                (?, -140, 'd7d5', 'd7d5 e4d5 g8f6')
+            """,
+            (fk_before, fk_after),
+        )
+        cur = await db.execute(
+            """
+            INSERT INTO games (
+                source, external_id, pgn_raw, white, black, user_color,
+                time_class, result, eco, opening_name, played_at, analysis_status
+            ) VALUES (
+                'chesscom', 'pv-g1', '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. h3',
+                'Drunk_Magnus77', 'Opp', 'white', 'rapid', '0-1',
+                'C50', 'Italian Game', '2026-12-25T12:00:00Z', 'done'
+            )
+            """
+        )
+        gid = int(cur.lastrowid)
+        mc = await db.execute(
+            """
+            INSERT INTO game_moves (
+                game_id, ply, phase, fen_before, played_uci, best_uci,
+                eval_before_cp, eval_after_cp, cp_loss, is_user_move
+            ) VALUES (?, 7, 'opening', ?, 'h2h3', 'c2c3', 35, -140, 175, 1)
+            """,
+            (gid, fen_before),
+        )
+        move_id = int(mc.lastrowid)
+        await db.execute(
+            """
+            INSERT INTO review_items (kind, ref_id, ease, interval_days, due_at, streak)
+            VALUES
+                ('opening_line', ?, 2.5, 1, '2026-12-20T00:00:00Z', 0),
+                ('tactic', ?, 2.5, 1, '2026-12-20T00:00:00Z', 0)
+            """,
+            (f"pos:white:{fk_before}", f"move:{move_id}"),
+        )
+        await db.commit()
+
+    pos_item = (await get_due_reviews(db_path, kind="opening_line"))[0]
+    assert pos_item.best_pv_uci == ["c2c3", "g8f6", "d2d4"]
+    assert pos_item.refutation_pv_uci == ["d7d5", "e4d5", "g8f6"]
+
+    move_item = (await get_due_reviews(db_path, kind="tactic"))[0]
+    assert move_item.best_pv_uci == ["c2c3", "g8f6", "d2d4"]
+    assert move_item.refutation_pv_uci == ["d7d5", "e4d5", "g8f6"]
+
+    # Snapshot legado sem best_pv_uci e refutation_pv_uci continua abrindo
+    pid, sid = str(uuid4()), str(uuid4())
+    await start_presentation(db_path, "player", pid, sid, move_item.id, "daily", "rapid", gid, 7)
+    async with get_db(db_path) as db:
+        row = await (
+            await db.execute("SELECT snapshot_json FROM review_presentations WHERE id = ?", (pid,))
+        ).fetchone()
+        legacy = json.loads(str(row["snapshot_json"]))
+        legacy.pop("best_pv_uci", None)
+        legacy.pop("refutation_pv_uci", None)
+        await db.execute(
+            "UPDATE review_presentations SET snapshot_json = ? WHERE id = ?",
+            (json.dumps(legacy), pid),
+        )
+        await db.commit()
+
+    resumed = await resume_presentation(db_path, "player", sid, "rapid", None, move_item.id)
+    assert resumed is not None
+    assert resumed["item"]["best_pv_uci"] == []
+    assert resumed["item"]["refutation_pv_uci"] == []

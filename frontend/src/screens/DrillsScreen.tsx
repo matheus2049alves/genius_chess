@@ -4,9 +4,10 @@ import type { Key } from "chessground/types";
 import { api } from "../api/client";
 import type {
   BlindDrillEntry, DrillAttemptAction, DrillAttemptRequest, DrillCompletion, DrillPresentation,
-  DrillPresentationRequest, FocusDrillRequest, FocusSeriesItem, OpeningTrailReviewSummary, ReviewDrillItem, ReviewKind,
+  DrillPresentationRequest, FocusDrillRequest, FocusSeriesItem, OpeningTrailReviewSummary,
+  PositionThreatResponse, ReviewDrillItem, ReviewKind,
 } from "../api/types";
-import { ChessBoard, type BoardArrow } from "../components/ChessBoard";
+import { ChessBoard, type BoardArrow, type BoardSquareHighlight } from "../components/ChessBoard";
 import { ChessMove, RichChessText } from "../components/ChessMove";
 import { DECISION_THEME_LABELS } from "../components/MiddlegameFocusPanel";
 import { GuidedReply, ReplyResult, replyFen } from "../components/GuidedReply";
@@ -22,6 +23,13 @@ import {
   splitUci,
 } from "../utils/chessHelpers";
 import { getPieceNameAtSquarePt, pluralPt } from "../utils/chessNotation";
+import {
+  buildDrillReplaySteps,
+  formatReplayStepCaption,
+  resolveHoverVisual,
+  type DrillReplayMode,
+  type DrillReplayStep,
+} from "../utils/drillReplay";
 
 interface DrillsScreenProps {
   initialKind?: ReviewKind | "all";
@@ -111,6 +119,25 @@ export function DrillsScreen({
   const easyAllowed = !state?.used_hint && !state?.alternative && !unverified;
   const [previewPrefixIdx, setPreviewPrefixIdx] = useState<number | null>(null);
   const [prefixExpanded, setPrefixExpanded] = useState(false);
+  const [replay, setReplay] = useState<{
+    mode: DrillReplayMode;
+    steps: DrillReplayStep[];
+    stepIdx: number;
+    playing: boolean;
+    loadingPv: boolean;
+  } | null>(null);
+  const [threatView, setThreatView] = useState<{
+    data: PositionThreatResponse | null;
+    loading: boolean;
+    error: string | null;
+    steps: DrillReplayStep[];
+    stepIdx: number | null;
+  } | null>(null);
+  const [hoverVisual, setHoverVisual] = useState<{
+    arrow?: BoardArrow;
+    square?: BoardSquareHighlight;
+  } | null>(null);
+  const [whyLensHover, setWhyLensHover] = useState<"error" | "best" | null>(null);
   const [boardFen, setBoardFen] = useState<string | null>(null);
   const [boardLastMove, setBoardLastMove] = useState<[Key, Key] | null>(null);
   const [lineStep, setLineStep] = useState(0);
@@ -127,6 +154,11 @@ export function DrillsScreen({
 
   const animTimerRef = useRef<number | null>(null);
   const lineTimerRef = useRef<number | null>(null);
+  const replayTimerRef = useRef<number | null>(null);
+  const replayAbortRef = useRef<AbortController | null>(null);
+  const pvCacheRef = useRef<Map<string, string[]>>(new Map());
+  const threatAbortRef = useRef<AbortController | null>(null);
+  const threatCacheRef = useRef<Map<string, PositionThreatResponse>>(new Map());
   const prefixScrollRef = useRef<HTMLDivElement | null>(null);
   const activePrefixBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -139,12 +171,24 @@ export function DrillsScreen({
       window.clearTimeout(lineTimerRef.current);
       lineTimerRef.current = null;
     }
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
   };
 
-  useEffect(() => () => clearTimers(), []);
+  useEffect(() => () => {
+    clearTimers();
+    replayAbortRef.current?.abort();
+    threatAbortRef.current?.abort();
+  }, []);
 
   const resetDrillState = useCallback(() => {
     clearTimers();
+    replayAbortRef.current?.abort();
+    replayAbortRef.current = null;
+    threatAbortRef.current?.abort();
+    threatAbortRef.current = null;
     startRequest.current = null;
     starting.current = null;
     requestInFlight.current = false;
@@ -156,6 +200,10 @@ export function DrillsScreen({
     setRecording(false);
     setPreviewPrefixIdx(null);
     setPrefixExpanded(false);
+    setReplay(null);
+    setThreatView(null);
+    setHoverVisual(null);
+    setWhyLensHover(null);
     setPendingPromo(null);
     setLineStep(0);
     setError(null);
@@ -396,12 +444,27 @@ export function DrillsScreen({
   }
 
   const previewEntry = previewPrefixIdx !== null ? prefixTokens[previewPrefixIdx] ?? null : null;
+  const activeReplayStep = replay ? replay.steps[replay.stepIdx] ?? null : null;
+  const activeThreatStep =
+    threatView && threatView.stepIdx !== null ? threatView.steps[threatView.stepIdx] ?? null : null;
   const guidedFen = useMemo(() => blindEntry && state?.first_outcome ? replyFen(currentDrill) : null,
     [blindEntry, currentDrill, state?.first_outcome]);
   const replyPending = Boolean(guidedFen && presentation && !sessionFinished && !state?.reply_prediction &&
     replyBypassed !== presentation.id);
-  const activeFen = previewEntry ? previewEntry.fen : (boardFen ?? currentDrill?.fen_before ?? "");
-  const effectiveLastMove = previewEntry ? previewEntry.lastMove : boardLastMove;
+  const activeFen = activeThreatStep
+    ? activeThreatStep.fenAfter
+    : activeReplayStep
+      ? activeReplayStep.fenAfter
+      : previewEntry
+        ? previewEntry.fen
+        : (boardFen ?? currentDrill?.fen_before ?? "");
+  const effectiveLastMove = activeThreatStep
+    ? activeThreatStep.lastMove
+    : activeReplayStep
+      ? activeReplayStep.lastMove
+      : previewEntry
+        ? previewEntry.lastMove
+        : boardLastMove;
   const activeTargetUci = useMemo(() => {
     if (!currentDrill) return "";
     if (isFullLine && currentDrill.line_moves_uci) {
@@ -409,6 +472,257 @@ export function DrillsScreen({
     }
     return currentDrill.best_uci;
   }, [currentDrill, isFullLine, lineStep]);
+
+  const canReplay = Boolean(answered && !sessionFinished && !isFullLine && !replyPending && currentDrill);
+  const canReplayPunish = Boolean(
+    canReplay && currentDrill?.played_uci && currentDrill.played_uci.toLowerCase() !== currentDrill.best_uci.toLowerCase(),
+  );
+  const canReplayBest = Boolean(canReplay && currentDrill?.best_uci);
+
+  const closeReplay = useCallback(() => {
+    replayAbortRef.current?.abort();
+    replayAbortRef.current = null;
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
+    setReplay(null);
+  }, []);
+
+  const closeThreat = useCallback(() => {
+    threatAbortRef.current?.abort();
+    threatAbortRef.current = null;
+    setThreatView(null);
+  }, []);
+
+  useEffect(() => {
+    closeReplay();
+    closeThreat();
+    setHoverVisual(null);
+    setWhyLensHover(null);
+  }, [currentDrill?.id, closeReplay, closeThreat]);
+
+  const openThreat = useCallback(() => {
+    if (!currentDrill || !answered || sessionFinished || isFullLine || replyPending) return;
+    if (threatView !== null) {
+      closeThreat();
+      return;
+    }
+    closeReplay();
+    setPreviewPrefixIdx(null);
+    setHoverVisual(null);
+    setWhyLensHover(null);
+
+    const fen = currentDrill.fen_before;
+    const cached = threatCacheRef.current.get(fen);
+    if (cached) {
+      const steps =
+        cached.null_fen && cached.pv_uci.length > 0
+          ? buildDrillReplaySteps(cached.null_fen, cached.pv_uci)
+          : [];
+      setThreatView({ data: cached, loading: false, error: null, steps, stepIdx: null });
+      return;
+    }
+
+    const controller = new AbortController();
+    threatAbortRef.current = controller;
+    setThreatView({ data: null, loading: true, error: null, steps: [], stepIdx: null });
+
+    void api
+      .analyzeThreat(fen, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        threatCacheRef.current.set(fen, res);
+        const steps =
+          res.null_fen && res.pv_uci.length > 0
+            ? buildDrillReplaySteps(res.null_fen, res.pv_uci)
+            : [];
+        setThreatView({ data: res, loading: false, error: null, steps, stepIdx: null });
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setThreatView({
+          data: null,
+          loading: false,
+          error: err instanceof Error ? err.message : "Ameaça indisponível no momento.",
+          steps: [],
+          stepIdx: null,
+        });
+      })
+      .finally(() => {
+        if (threatAbortRef.current === controller) threatAbortRef.current = null;
+      });
+  }, [answered, closeReplay, closeThreat, currentDrill, isFullLine, replyPending, sessionFinished, threatView]);
+
+  const openReplay = useCallback((mode: DrillReplayMode) => {
+    if (!currentDrill || !answered || sessionFinished || isFullLine || replyPending) return;
+    if (replay?.mode === mode) {
+      closeReplay();
+      return;
+    }
+    closeThreat();
+    replayAbortRef.current?.abort();
+    replayAbortRef.current = null;
+    setPreviewPrefixIdx(null);
+    setHoverVisual(null);
+    setWhyLensHover(null);
+
+    const cacheKey = `${currentDrill.id}:${mode}`;
+    const cached = pvCacheRef.current.get(cacheKey);
+
+    let initialUci: string[] = [];
+    if (mode === "punish") {
+      if (!currentDrill.played_uci || currentDrill.played_uci.toLowerCase() === currentDrill.best_uci.toLowerCase()) {
+        return;
+      }
+      initialUci = cached ?? [currentDrill.played_uci, ...(currentDrill.refutation_pv_uci ?? [])];
+    } else {
+      if (!currentDrill.best_uci) return;
+      const bestPv = currentDrill.best_pv_uci;
+      initialUci = cached ?? (
+        bestPv && bestPv.length > 0 && bestPv[0].toLowerCase() === currentDrill.best_uci.toLowerCase()
+          ? bestPv
+          : [currentDrill.best_uci]
+      );
+    }
+
+    const steps = buildDrillReplaySteps(currentDrill.fen_before, initialUci);
+    if (steps.length === 0) return;
+
+    const minCompletePlies = mode === "punish" ? 3 : 2;
+    const needsFetch = !cached && steps.length < minCompletePlies;
+    setReplay({
+      mode,
+      steps,
+      stepIdx: 0,
+      playing: steps.length > 1,
+      loadingPv: needsFetch,
+    });
+
+    if (!needsFetch) return;
+    const controller = new AbortController();
+    replayAbortRef.current = controller;
+    const drillId = currentDrill.id;
+    const headUci = mode === "punish" ? currentDrill.played_uci! : currentDrill.best_uci;
+    const startFen = currentDrill.fen_before;
+
+    void api.analyzePosition(steps[0].fenAfter, controller.signal, true)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const tail = res.pv_uci && res.pv_uci.length > 0 ? res.pv_uci : [];
+        const fullUci = [headUci, ...tail];
+        pvCacheRef.current.set(cacheKey, fullUci);
+        const expandedSteps = buildDrillReplaySteps(startFen, fullUci);
+        setReplay((curr) => {
+          if (!curr || curr.mode !== mode) return curr;
+          if (expandedSteps.length <= curr.steps.length) {
+            return { ...curr, loadingPv: false };
+          }
+          const safeIdx = Math.min(curr.stepIdx, expandedSteps.length - 1);
+          const shouldAutoPlay = curr.stepIdx === 0 && expandedSteps.length > 1;
+          return {
+            ...curr,
+            steps: expandedSteps,
+            stepIdx: safeIdx,
+            playing: curr.playing || shouldAutoPlay,
+            loadingPv: false,
+          };
+        });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setReplay((curr) => (curr && curr.mode === mode && drillId === currentDrill.id
+          ? { ...curr, loadingPv: false }
+          : curr));
+      })
+      .finally(() => {
+        if (replayAbortRef.current === controller) {
+          replayAbortRef.current = null;
+        }
+      });
+  }, [answered, closeReplay, closeThreat, currentDrill, isFullLine, replay?.mode, replyPending, sessionFinished]);
+
+  useEffect(() => {
+    if (replayTimerRef.current !== null) {
+      window.clearTimeout(replayTimerRef.current);
+      replayTimerRef.current = null;
+    }
+    if (!replay || !replay.playing) return undefined;
+    if (replay.stepIdx >= replay.steps.length - 1) {
+      setReplay((curr) => (curr ? { ...curr, playing: false } : curr));
+      return undefined;
+    }
+    replayTimerRef.current = window.setTimeout(() => {
+      setReplay((curr) => {
+        if (!curr || !curr.playing) return curr;
+        const nextIdx = curr.stepIdx + 1;
+        return {
+          ...curr,
+          stepIdx: Math.min(nextIdx, curr.steps.length - 1),
+          playing: nextIdx < curr.steps.length - 1,
+        };
+      });
+    }, 850);
+    return () => {
+      if (replayTimerRef.current !== null) {
+        window.clearTimeout(replayTimerRef.current);
+        replayTimerRef.current = null;
+      }
+    };
+  }, [replay]);
+
+  const stepReplayPrev = useCallback(() => {
+    setReplay((curr) => {
+      if (!curr) return curr;
+      if (curr.stepIdx === 0) return null;
+      return { ...curr, stepIdx: curr.stepIdx - 1, playing: false };
+    });
+  }, []);
+
+  const stepReplayNext = useCallback(() => {
+    setReplay((curr) => {
+      if (!curr) return curr;
+      if (curr.stepIdx >= curr.steps.length - 1) return { ...curr, playing: false };
+      return { ...curr, stepIdx: curr.stepIdx + 1, playing: false };
+    });
+  }, []);
+
+  const toggleReplayPlay = useCallback(() => {
+    setReplay((curr) => {
+      if (!curr || curr.steps.length <= 1) return curr;
+      if (curr.playing) return { ...curr, playing: false };
+      const restart = curr.stepIdx >= curr.steps.length - 1;
+      return { ...curr, stepIdx: restart ? 0 : curr.stepIdx, playing: true };
+    });
+  }, []);
+
+  const hoverEnabled = Boolean(
+    answered && !previewEntry && !replay && !threatView && !blindLocked && currentDrill,
+  );
+  const hoverProps = hoverEnabled && currentDrill
+    ? {
+      onHoverMove: (san: string, targetSquare?: string) => {
+        setHoverVisual(resolveHoverVisual(
+          currentDrill.fen_before,
+          currentDrill.played_uci,
+          currentDrill.best_uci,
+          san,
+          targetSquare,
+        ));
+      },
+      onLeaveMove: () => setHoverVisual(null),
+      onHoverSquare: (sq: string) => {
+        setHoverVisual(resolveHoverVisual(
+          currentDrill.fen_before,
+          currentDrill.played_uci,
+          currentDrill.best_uci,
+          "",
+          sq,
+        ));
+      },
+      onLeaveSquare: () => setHoverVisual(null),
+    }
+    : {};
 
   const boardTurn = getTurnColor(activeFen);
   const boardCanPlay = Boolean(
@@ -611,6 +925,48 @@ export function DrillsScreen({
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (threatView) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeThreat();
+          return;
+        }
+        if (e.key === "ArrowRight" && threatView.steps.length > 0) {
+          e.preventDefault();
+          setThreatView((curr) => {
+            if (!curr || curr.steps.length === 0) return curr;
+            const next = curr.stepIdx === null ? 0 : Math.min(curr.stepIdx + 1, curr.steps.length - 1);
+            return { ...curr, stepIdx: next };
+          });
+          return;
+        }
+        if (e.key === "ArrowLeft" && threatView.steps.length > 0) {
+          e.preventDefault();
+          setThreatView((curr) => {
+            if (!curr) return curr;
+            if (curr.stepIdx === null) return curr;
+            return { ...curr, stepIdx: curr.stepIdx === 0 ? null : curr.stepIdx - 1 };
+          });
+          return;
+        }
+      }
+      if (replay) {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          stepReplayPrev();
+          return;
+        }
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          stepReplayNext();
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          closeReplay();
+          return;
+        }
+      }
       if (e.key === "ArrowLeft" && prefixTokens.length >= 2) {
         e.preventDefault();
         stepPrefixPrev();
@@ -630,7 +986,7 @@ export function DrillsScreen({
         if (e.key.toLowerCase() === "d" || e.key.toLowerCase() === "h") {
           handleHint();
         }
-      } else if (!submitting && !(blindEntry && tag === "BUTTON")) {
+      } else if (!submitting && tag !== "BUTTON") {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();
           void handleGrade(hadErrorOrReveal ? 1 : 4);
@@ -644,7 +1000,12 @@ export function DrillsScreen({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
-    blindEntry,
+    threatView,
+    closeThreat,
+    replay,
+    stepReplayPrev,
+    stepReplayNext,
+    closeReplay,
     replyPending,
     currentDrill,
     sessionFinished,
@@ -661,9 +1022,70 @@ export function DrillsScreen({
   ]);
 
   const arrows: BoardArrow[] = [];
-  if (currentDrill && answered && activeTargetUci && (!isFullLine || state?.revealed)) {
-    const best = splitUci(activeTargetUci);
-    if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+  const squareHighlights: BoardSquareHighlight[] = [];
+  const hasErrorLensVisuals = Boolean(
+    currentDrill &&
+    ((currentDrill.explanation_error_arrows?.length ?? 0) > 0 ||
+      (currentDrill.explanation_error_squares?.length ?? 0) > 0),
+  );
+  const hasBestLensVisuals = Boolean(
+    currentDrill &&
+    ((currentDrill.explanation_best_arrows?.length ?? 0) > 0 ||
+      (currentDrill.explanation_best_squares?.length ?? 0) > 0),
+  );
+  if (currentDrill && !previewEntry) {
+    if (threatView) {
+      if (activeThreatStep) {
+        const nextStep = threatView.steps[(threatView.stepIdx ?? 0) + 1];
+        if (nextStep) {
+          const isOppNext = nextStep.moverColor !== currentDrill.user_color;
+          arrows.push({
+            orig: nextStep.lastMove[0],
+            dest: nextStep.lastMove[1],
+            kind: isOppNext ? "err" : "opp",
+          });
+        }
+      } else if (threatView.data?.has_threat) {
+        for (const a of threatView.data.arrows.slice(0, 2)) {
+          arrows.push({ orig: a.orig as Key, dest: a.dest as Key, kind: a.kind });
+        }
+        if (threatView.data.target_square) {
+          squareHighlights.push({ square: threatView.data.target_square as Key, kind: "weak" });
+        }
+      }
+    } else if (replay && activeReplayStep) {
+      const nextStep = replay.steps[replay.stepIdx + 1];
+      if (nextStep) {
+        const isUserNext = nextStep.moverColor === currentDrill.user_color;
+        const kind: BoardArrow["kind"] = replay.mode === "punish"
+          ? (isUserNext ? "opp" : "err")
+          : (isUserNext ? "best" : "opp");
+        arrows.push({ orig: nextStep.lastMove[0], dest: nextStep.lastMove[1], kind });
+      }
+    } else if (hoverVisual) {
+      if (hoverVisual.arrow) arrows.push(hoverVisual.arrow);
+      if (hoverVisual.square) squareHighlights.push(hoverVisual.square);
+    } else if (answered && whyLensHover === "error" && hasErrorLensVisuals) {
+      for (const a of (currentDrill.explanation_error_arrows ?? []).slice(0, 2)) {
+        arrows.push({ orig: a.orig as Key, dest: a.dest as Key, kind: a.kind });
+      }
+      for (const s of (currentDrill.explanation_error_squares ?? []).slice(0, 2)) {
+        squareHighlights.push({ square: s.square as Key, kind: s.kind });
+      }
+    } else if (answered && (!isFullLine || state?.revealed)) {
+      const bestArrows = currentDrill.explanation_best_arrows ?? [];
+      if (bestArrows.length > 0) {
+        for (const a of bestArrows.slice(0, 2)) {
+          arrows.push({ orig: a.orig as Key, dest: a.dest as Key, kind: a.kind });
+        }
+      } else if (activeTargetUci) {
+        const best = splitUci(activeTargetUci);
+        if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+      }
+      for (const s of (currentDrill.explanation_best_squares ?? []).slice(0, 2)) {
+        squareHighlights.push({ square: s.square as Key, kind: s.kind });
+      }
+    }
   }
   const hintSquare =
     currentDrill && !blindLocked && hintShown && !answered && activeTargetUci
@@ -809,8 +1231,9 @@ export function DrillsScreen({
               interactive={boardCanPlay}
               turnColor={boardTurn}
               dests={legalDests}
-              arrows={previewEntry ? [] : arrows}
-              hintSquare={previewEntry ? null : hintSquare}
+              arrows={arrows}
+              squareHighlights={squareHighlights}
+              hintSquare={previewEntry || activeReplayStep ? null : hintSquare}
               lastMove={effectiveLastMove}
               onMove={handleBoardMove}
             />
@@ -821,13 +1244,143 @@ export function DrillsScreen({
               />
             )}
             <p className="board-cap">
-              <span>{currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}</span>
-              {!blindLocked && <span>
-                {currentDrill.opponent
-                  ? `vs ${currentDrill.opponent}`
-                  : `${currentDrill.opening_name || "Repertório"} · sem ritmo`}
-              </span>}
+              {threatView ? (
+                <>
+                  <span>
+                    {activeThreatStep
+                      ? `Ameaça · passo ${(threatView.stepIdx ?? 0) + 1}/${threatView.steps.length}`
+                      : "Ameaça adversária"}
+                  </span>
+                  <span>
+                    {currentDrill.user_color === "white" ? "Se brancas não reagirem" : "Se pretas não reagirem"}
+                  </span>
+                </>
+              ) : replay && activeReplayStep ? (
+                <>
+                  <span>{formatReplayStepCaption(replay.mode, activeReplayStep, replay.steps.length)}</span>
+                  <span>
+                    {activeReplayStep.moverColor === "white" ? "Brancas jogaram" : "Pretas jogaram"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>{currentDrill.user_color === "white" ? "Brancas jogam" : "Pretas jogam"}</span>
+                  {!blindLocked && <span>
+                    {currentDrill.opponent
+                      ? `vs ${currentDrill.opponent}`
+                      : `${currentDrill.opening_name || "Repertório"} · sem ritmo`}
+                  </span>}
+                </>
+              )}
             </p>
+            {threatView && (
+              <div className="drill-threat-strip" aria-label="Ameaça da posição">
+                <div className="drill-replay-bar">
+                  <span className="drill-replay-badge punish">Ameaça</span>
+                  <span className="drill-threat-summary">
+                    {threatView.loading ? (
+                      "Calculando ameaça…"
+                    ) : threatView.error ? (
+                      threatView.error
+                    ) : threatView.data ? (
+                      <RichChessText text={threatView.data.summary} iconSize={12} />
+                    ) : null}
+                  </span>
+                  <div className="drill-prefix-actions">
+                    <button
+                      type="button"
+                      className="drill-prefix-back"
+                      onClick={closeThreat}
+                    >
+                      ↩ Exercício (Esc)
+                    </button>
+                  </div>
+                </div>
+                {threatView.steps.length > 0 && (
+                  <div className="drill-replay-moves">
+                    <button
+                      type="button"
+                      className={`drill-replay-mv${threatView.stepIdx === null ? " active" : ""}`}
+                      onClick={() => setThreatView((curr) => (curr ? { ...curr, stepIdx: null } : curr))}
+                    >
+                      Posição
+                    </button>
+                    {threatView.steps.map((step) => (
+                      <button
+                        key={`${step.idx}-${step.uci}`}
+                        type="button"
+                        className={`drill-replay-mv${threatView.stepIdx === step.idx ? " active" : ""}`}
+                        onClick={() => setThreatView((curr) => (curr ? { ...curr, stepIdx: step.idx } : curr))}
+                      >
+                        <ChessMove san={step.label} iconSize={12} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {replay && (
+              <div className="drill-replay-strip" aria-label="Reprodução da linha no tabuleiro">
+                <div className="drill-replay-bar">
+                  <span className={`drill-replay-badge ${replay.mode}`}>
+                    {replay.mode === "punish" ? "Punição" : "Melhor"}
+                  </span>
+                  <button
+                    type="button"
+                    className="drill-prefix-nav-btn"
+                    title="Lance anterior (←)"
+                    aria-label="Lance anterior da linha"
+                    onClick={stepReplayPrev}
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    className="drill-prefix-nav-btn"
+                    disabled={replay.steps.length <= 1}
+                    title={replay.playing ? "Pausar" : "Reproduzir"}
+                    aria-label={replay.playing ? "Pausar linha" : "Reproduzir linha"}
+                    onClick={toggleReplayPlay}
+                  >
+                    {replay.playing ? "⏸" : "▶"}
+                  </button>
+                  <button
+                    type="button"
+                    className="drill-prefix-nav-btn"
+                    disabled={replay.stepIdx >= replay.steps.length - 1}
+                    title="Próximo lance (→)"
+                    aria-label="Próximo lance da linha"
+                    onClick={stepReplayNext}
+                  >
+                    ›
+                  </button>
+                  <div className="drill-replay-moves">
+                    {replay.steps.map((step) => (
+                      <button
+                        key={`${step.idx}-${step.uci}`}
+                        type="button"
+                        className={`drill-replay-mv${step.idx === replay.stepIdx ? " active" : ""}`}
+                        onClick={() => setReplay((curr) => (curr ? { ...curr, stepIdx: step.idx, playing: false } : curr))}
+                      >
+                        <ChessMove san={step.label} iconSize={12} />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="drill-prefix-actions">
+                    {replay.loadingPv && (
+                      <span className="drill-replay-status">Calculando…</span>
+                    )}
+                    <button
+                      type="button"
+                      className="drill-prefix-back"
+                      onClick={closeReplay}
+                    >
+                      ↩ Exercício (Esc)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {prefixTokens.length > 0 && (
               <div className="drill-prefix-strip" aria-label="Linha até esta posição">
                 <div className="drill-prefix-bar">
@@ -870,9 +1423,11 @@ export function DrillsScreen({
                             className={`drill-prefix-mv${
                               isActive ? " active" : isCurrentEnd ? " current-end" : ""
                             }`}
-                            onClick={() =>
-                              setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx)
-                            }
+                            onClick={() => {
+                              closeReplay();
+                              closeThreat();
+                              setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx);
+                            }}
                           >
                             <ChessMove san={displayLabel} iconSize={12} />
                           </button>
@@ -919,9 +1474,11 @@ export function DrillsScreen({
                           className={`drill-prefix-mv${
                             isActive ? " active" : isCurrentEnd ? " current-end" : ""
                           }`}
-                          onClick={() =>
-                            setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx)
-                          }
+                          onClick={() => {
+                            closeReplay();
+                            closeThreat();
+                            setPreviewPrefixIdx(tok.idx === lastPrefixIdx ? null : tok.idx);
+                          }}
                         >
                           <ChessMove san={tok.label} iconSize={12} />
                         </button>
@@ -975,38 +1532,87 @@ export function DrillsScreen({
                 {recording ? "Gravando ação…" : <RichChessText text={feedback.title} iconSize={14} />}
               </p>
               <p>
-                <RichChessText text={feedback.body} iconSize={13} />
+                <RichChessText text={feedback.body} iconSize={13} {...hoverProps} />
               </p>
             </div>
 
             {answered &&
-              (currentDrill.explanation_why_failed || currentDrill.explanation_why_best) && (
+              (currentDrill.explanation_why_failed ||
+                currentDrill.explanation_why_best ||
+                canReplayPunish ||
+                canReplayBest) && (
                 <div className="drill-why-card">
-                  <div className="drill-why-head">
-                    <span>Por quê?</span>
-                    {(currentDrill.occurrences_count ?? 1) > 1 && (
-                      <span className="drill-occ-badge">
-                        Ocorreu {currentDrill.occurrences_count}× nesta posição
-                      </span>
-                    )}
-                  </div>
-                  {currentDrill.explanation_why_failed && (
-                    <p>
-                      <strong>Erro:</strong>{" "}
-                      <RichChessText text={currentDrill.explanation_why_failed} iconSize={13} />
-                    </p>
+                  {(currentDrill.explanation_why_failed || currentDrill.explanation_why_best) && (
+                    <>
+                      <div className="drill-why-head">
+                        <span>Por quê?</span>
+                        {(currentDrill.occurrences_count ?? 1) > 1 && (
+                          <span className="drill-occ-badge">
+                            Ocorreu {currentDrill.occurrences_count}× nesta posição
+                          </span>
+                        )}
+                      </div>
+                      {currentDrill.explanation_why_failed && (
+                        <p
+                          className={`drill-why-row${hoverEnabled && hasErrorLensVisuals ? " is-interactive" : ""}`}
+                          onMouseEnter={() => hoverEnabled && hasErrorLensVisuals && setWhyLensHover("error")}
+                          onMouseLeave={() => setWhyLensHover((curr) => (curr === "error" ? null : curr))}
+                        >
+                          <strong>Erro:</strong>{" "}
+                          <RichChessText text={currentDrill.explanation_why_failed} iconSize={13} {...hoverProps} />
+                        </p>
+                      )}
+                      {currentDrill.explanation_why_best && (
+                        <p
+                          className={`drill-why-row${hoverEnabled && hasBestLensVisuals ? " is-interactive" : ""}`}
+                          onMouseEnter={() => hoverEnabled && hasBestLensVisuals && setWhyLensHover("best")}
+                          onMouseLeave={() => setWhyLensHover((curr) => (curr === "best" ? null : curr))}
+                        >
+                          <strong>Melhor:</strong>{" "}
+                          <RichChessText text={currentDrill.explanation_why_best} iconSize={13} {...hoverProps} />
+                        </p>
+                      )}
+                      {(currentDrill.explanation_themes?.length ?? 0) > 0 && (
+                        <div className="drill-theme-chips">
+                          {currentDrill.explanation_themes!.map((tag) => (
+                            <span key={tag}>{tag}</span>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   )}
-                  {currentDrill.explanation_why_best && (
-                    <p>
-                      <strong>Melhor:</strong>{" "}
-                      <RichChessText text={currentDrill.explanation_why_best} iconSize={13} />
-                    </p>
-                  )}
-                  {(currentDrill.explanation_themes?.length ?? 0) > 0 && (
-                    <div className="drill-theme-chips">
-                      {currentDrill.explanation_themes!.map((tag) => (
-                        <span key={tag}>{tag}</span>
-                      ))}
+                  {(canReplayPunish || canReplayBest) && (
+                    <div className="drill-why-actions">
+                      {canReplayPunish && (
+                        <button
+                          type="button"
+                          className={`action-chip punish${replay?.mode === "punish" ? " is-active" : ""}`}
+                          aria-pressed={replay?.mode === "punish"}
+                          onClick={() => openReplay("punish")}
+                        >
+                          ▶ Ver punição
+                        </button>
+                      )}
+                      {canReplayBest && (
+                        <button
+                          type="button"
+                          className={`action-chip best${replay?.mode === "best" ? " is-active" : ""}`}
+                          aria-pressed={replay?.mode === "best"}
+                          onClick={() => openReplay("best")}
+                        >
+                          ▶ Ver melhor
+                        </button>
+                      )}
+                      {canReplay && (
+                        <button
+                          type="button"
+                          className={`action-chip threat${threatView !== null ? " is-active" : ""}`}
+                          aria-pressed={threatView !== null}
+                          onClick={openThreat}
+                        >
+                          ⚡ Ver ameaça
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

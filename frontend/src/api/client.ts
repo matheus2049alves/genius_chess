@@ -23,6 +23,7 @@ import type {
   OpeningsHubResponse,
   Period,
   PositionAnalysisResponse,
+  PositionThreatResponse,
   ProgressCycle,
   ProgressCycleRequest,
   ReplyComparison,
@@ -48,7 +49,8 @@ import type {
 } from "./types";
 
 const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ??
+  (import.meta.env.DEV ? "http://localhost:8000" : "");
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -119,8 +121,15 @@ export const api = {
 
   getAnalysisStatus: () => requestJson<AnalysisStatusResponse>("/api/analysis/status"),
 
-  analyzePosition: (fen: string, signal?: AbortSignal) =>
+  analyzePosition: (fen: string, signal?: AbortSignal, requirePv = false) =>
     requestJson<PositionAnalysisResponse>("/api/analysis/position", {
+      method: "POST",
+      body: JSON.stringify(requirePv ? { fen, require_pv: true } : { fen }),
+      signal,
+    }),
+
+  analyzeThreat: (fen: string, signal?: AbortSignal) =>
+    requestJson<PositionThreatResponse>("/api/analysis/threat", {
       method: "POST",
       body: JSON.stringify({ fen }),
       signal,

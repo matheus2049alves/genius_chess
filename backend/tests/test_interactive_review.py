@@ -421,3 +421,86 @@ async def test_reply_prediction_uses_position_after_original_move(tmp_path, sour
         stored = await (await db.execute("SELECT fen FROM review_reply_predictions")).fetchone()
         assert stored["fen"] == after
         assert (await (await db.execute("SELECT COUNT(*) FROM review_attempts")).fetchone())[0] == 1
+
+
+async def test_position_analysis_require_pv_backfills_and_falls_back(tmp_path: Path) -> None:
+    db_path = tmp_path / "require_pv.db"
+    await init_db(db_path)
+
+    board1 = chess.Board()
+    board1.push_san("e4")
+    board1.push_san("e5")
+    fk1 = normalize_fen_key(board1)
+
+    board2 = chess.Board()
+    board2.push_san("d4")
+    board2.push_san("d5")
+    fk2 = normalize_fen_key(board2)
+
+    async with get_db(db_path) as db:
+        await db.execute(
+            "INSERT INTO positions (fen_key, eval_cp, best_move_uci, pv_uci) VALUES (?, ?, ?, NULL)",
+            (fk1, 25, "g1f3"),
+        )
+        await db.execute(
+            "INSERT INTO positions (fen_key, eval_cp, best_move_uci, pv_uci) VALUES (?, ?, ?, NULL)",
+            (fk2, 30, "c2c4"),
+        )
+        await db.commit()
+
+    class SelectiveEngine(FakeEngine):
+        async def analyze(self, board: chess.Board) -> PositionEval:
+            if normalize_fen_key(board) == fk2:
+                self.call_count += 1
+                raise RuntimeError("engine failure")
+            return await super().analyze(board)
+
+    fake_engine = SelectiveEngine(
+        evals_by_fen_key={
+            fk1: PositionEval(28, None, "g1f3", "g1f3 b8c6 f1b5"),
+        }
+    )
+    settings = Settings(
+        database_path=db_path,
+        auto_analyze_on_startup=False,
+        auto_analyze_after_sync=False,
+    )
+    app = create_app(settings=settings, engine=fake_engine)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    ) as api:
+        # require_pv=False retorna cache mesmo sem pv_uci completo
+        r_cached = await api.post("/api/analysis/position", json={"fen": board1.fen()})
+        assert r_cached.status_code == 200
+        assert r_cached.json()["cached"] is True
+        assert r_cached.json()["pv_uci"] == ["g1f3"]
+        assert fake_engine.call_count == 0
+
+        # require_pv=True reanalisa, grava pv_uci e devolve cached=False
+        r_fill = await api.post(
+            "/api/analysis/position", json={"fen": board1.fen(), "require_pv": True}
+        )
+        assert r_fill.status_code == 200
+        d_fill = r_fill.json()
+        assert d_fill["cached"] is False
+        assert d_fill["pv_uci"] == ["g1f3", "b8c6", "f1b5"]
+        assert fake_engine.call_count == 1
+
+        # Agora já há >=2 lances no cache: require_pv=True não chama o engine
+        r_hit = await api.post(
+            "/api/analysis/position", json={"fen": board1.fen(), "require_pv": True}
+        )
+        assert r_hit.status_code == 200
+        assert r_hit.json()["cached"] is True
+        assert r_hit.json()["pv_uci"] == ["g1f3", "b8c6", "f1b5"]
+        assert fake_engine.call_count == 1
+
+        # Falha do engine com cache parcial devolve fallback [best_uci]
+        r_fb = await api.post(
+            "/api/analysis/position", json={"fen": board2.fen(), "require_pv": True}
+        )
+        assert r_fb.status_code == 200
+        assert r_fb.json()["cached"] is True
+        assert r_fb.json()["pv_uci"] == ["c2c4"]
+        assert fake_engine.call_count == 2

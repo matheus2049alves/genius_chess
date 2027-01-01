@@ -27,20 +27,65 @@
   background-size: 25% 25%;
 }
 
-.cg-board-shell coords {
+.cg-board-shell .cg-wrap coords {
   font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.92;
+  line-height: 1;
 }
 
-.cg-board-shell coords.ranks coord:nth-child(odd),
-.cg-board-shell coords.files coord:nth-child(even) {
-  color: var(--sq-dark);
+.cg-board-shell .cg-wrap coords.ranks {
+  top: 0;
+  left: 0;
+  width: 12.5%;
+  height: 100%;
+  box-sizing: border-box;
 }
 
-.cg-board-shell coords.ranks coord:nth-child(even),
-.cg-board-shell coords.files coord:nth-child(odd) {
+.cg-board-shell .cg-wrap coords.ranks coord {
+  flex: 1 1 0%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 3px 0 0 4px;
+  transform: none;
+  box-sizing: border-box;
+}
+
+.cg-board-shell .cg-wrap coords.files {
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: auto;
+  text-transform: lowercase;
+  text-align: right;
+  box-sizing: border-box;
+}
+
+.cg-board-shell .cg-wrap coords.files coord {
+  flex: 1 1 0%;
+  padding: 0 4px 3px 0;
+  box-sizing: border-box;
+}
+
+/*
+ * Contraste com a casa sob cada coordenada (ranks à esquerda, files embaixo):
+ * - Brancas: a1 (1 e a, índices ímpares) é escura -> ímpares claros, pares escuros.
+ * - Pretas: h1 (1) e a8 (a, índices ímpares) são claras -> ímpares escuros, pares claros.
+ */
+.cg-board-shell .cg-wrap.orientation-white coords.ranks coord:nth-child(odd),
+.cg-board-shell .cg-wrap.orientation-white coords.files coord:nth-child(odd),
+.cg-board-shell .cg-wrap.orientation-black coords.ranks coord:nth-child(even),
+.cg-board-shell .cg-wrap.orientation-black coords.files coord:nth-child(even) {
   color: var(--sq-light);
+}
+
+.cg-board-shell .cg-wrap.orientation-white coords.ranks coord:nth-child(even),
+.cg-board-shell .cg-wrap.orientation-white coords.files coord:nth-child(even),
+.cg-board-shell .cg-wrap.orientation-black coords.ranks coord:nth-child(odd),
+.cg-board-shell .cg-wrap.orientation-black coords.files coord:nth-child(odd) {
+  color: var(--sq-dark);
 }
 
 .cg-board-shell cg-board square.selected {

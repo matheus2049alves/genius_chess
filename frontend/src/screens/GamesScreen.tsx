@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "chessground/types";
 import { api } from "../api/client";
-import type { DecisionGameScope, DecisionRhythm, GameDetail, GameMoveItem, GameSummary } from "../api/types";
+import type {
+  DecisionGameScope,
+  DecisionRhythm,
+  GameDetail,
+  GameMoveItem,
+  GameSummary,
+  PositionThreatResponse,
+} from "../api/types";
 import type { GlobalTimeClass } from "../App";
-import { ChessBoard, type BoardArrow, type BoardBadge } from "../components/ChessBoard";
-import { ChessLine, ChessMove } from "../components/ChessMove";
+import { ChessBoard, type BoardArrow, type BoardBadge, type BoardSquareHighlight } from "../components/ChessBoard";
+import { ChessLine, ChessMove, RichChessText } from "../components/ChessMove";
 import { EvalBar } from "../components/EvalBar";
 import { DECISION_THEME_LABELS } from "../components/MiddlegameFocusPanel";
 import { MoveBadge } from "../components/MoveBadge";
@@ -118,6 +125,10 @@ export function GamesScreen({
   const [boardOrientation, setBoardOrientation] = useState<"white" | "black">("white");
   const [pendingPromo, setPendingPromo] = useState<{ orig: Key; dest: Key } | null>(null);
   const [analyzingPos, setAnalyzingPos] = useState(false);
+  const [showThreat, setShowThreat] = useState(false);
+  const [threatData, setThreatData] = useState<PositionThreatResponse | null>(null);
+  const [loadingThreat, setLoadingThreat] = useState(false);
+  const [threatError, setThreatError] = useState<string | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -133,6 +144,8 @@ export function GamesScreen({
   );
   const listRhythm = decisionScope?.rhythm ?? timeClasses;
   const analysisAbortRef = useRef<AbortController | null>(null);
+  const threatAbortRef = useRef<AbortController | null>(null);
+  const threatCacheRef = useRef<Map<string, PositionThreatResponse>>(new Map());
 
   useEffect(() => {
     setEcoFilter(initialEco);
@@ -271,6 +284,9 @@ export function GamesScreen({
       } else if (e.key === "Escape" && !activeNode.isMainline) {
         e.preventDefault();
         goToNode(getMainlineAncestor(tree, activeNode.id).id);
+      } else if (e.key.toLowerCase() === "x") {
+        e.preventDefault();
+        setShowThreat((v) => !v);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -314,6 +330,59 @@ export function GamesScreen({
       controller.abort();
     };
   }, [activeNode]);
+
+  // Busca sob demanda de ameaça (null-move) quando o toggle está ativo
+  useEffect(() => {
+    threatAbortRef.current?.abort();
+    threatAbortRef.current = null;
+
+    if (!showThreat || !activeNode) {
+      setLoadingThreat(false);
+      setThreatError(null);
+      return undefined;
+    }
+
+    const cached = threatCacheRef.current.get(activeNode.fen);
+    if (cached) {
+      setThreatData(cached);
+      setLoadingThreat(false);
+      setThreatError(null);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    threatAbortRef.current = controller;
+    const targetFen = activeNode.fen;
+    setThreatData(null);
+    setThreatError(null);
+
+    const timer = window.setTimeout(() => {
+      setLoadingThreat(true);
+      api
+        .analyzeThreat(targetFen, controller.signal)
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          threatCacheRef.current.set(targetFen, res);
+          setThreatData(res);
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          setThreatError(err instanceof Error ? err.message : "Ameaça indisponível no momento.");
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoadingThreat(false);
+        });
+    }, 80);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showThreat, activeNode]);
+
+  useEffect(() => () => {
+    threatAbortRef.current?.abort();
+  }, []);
 
   useEffect(() => {
     const container = movesScrollRef.current;
@@ -400,6 +469,10 @@ export function GamesScreen({
 
   const handleBackToList = () => {
     analysisAbortRef.current?.abort();
+    threatAbortRef.current?.abort();
+    setShowThreat(false);
+    setThreatData(null);
+    setThreatError(null);
     setSelectedGameId(null);
     setDetail(null);
     setTree(null);
@@ -419,8 +492,17 @@ export function GamesScreen({
       if (tree.nodes[`m-${target}`]) goToNode(`m-${target}`);
     };
 
-    // Apenas 1 seta verde discreta para o melhor lance (sem seta vermelha redundante)
+    // Apenas 1 seta verde discreta para o melhor lance + seta(s) de ameaça se toggle ativo
     const arrows: BoardArrow[] = [];
+    const threatArrows: BoardArrow[] =
+      showThreat && threatData?.has_threat
+        ? threatData.arrows.map((a) => ({
+            orig: a.orig as Key,
+            dest: a.dest as Key,
+            kind: a.kind,
+          }))
+        : [];
+    let bestArrow: BoardArrow | null = null;
     if (
       activeMove &&
       activeMove.judgment &&
@@ -429,11 +511,27 @@ export function GamesScreen({
       activeMove.best_uci !== activeMove.played_uci
     ) {
       const best = splitUci(activeMove.best_uci);
-      if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+      if (best) bestArrow = { orig: best[0], dest: best[1], kind: "best" };
     } else if (activeNode && !activeNode.isMainline && activeNode.bestUci) {
       const best = splitUci(activeNode.bestUci);
-      if (best) arrows.push({ orig: best[0], dest: best[1], kind: "best" });
+      if (best) bestArrow = { orig: best[0], dest: best[1], kind: "best" };
     }
+    if (threatArrows.length > 0) {
+      arrows.push(...threatArrows.slice(0, 2));
+      if (
+        bestArrow &&
+        arrows.length < 2 &&
+        !arrows.some((a) => a.orig === bestArrow!.orig && a.dest === bestArrow!.dest)
+      ) {
+        arrows.push(bestArrow);
+      }
+    } else if (bestArrow) {
+      arrows.push(bestArrow);
+    }
+    const threatHighlights: BoardSquareHighlight[] =
+      showThreat && threatData?.has_threat && threatData.target_square
+        ? [{ square: threatData.target_square as Key, kind: "weak" }]
+        : [];
 
     const lastMovePair = activeNode?.uci ? splitUci(activeNode.uci) : null;
     let boardBadge: BoardBadge | null = null;
@@ -649,6 +747,7 @@ export function GamesScreen({
                     turnColor={getTurnColor(activeNode.fen)}
                     dests={legalDests}
                     arrows={arrows}
+                    squareHighlights={threatHighlights}
                     lastMove={lastMovePair}
                     badge={boardBadge}
                     onMove={(orig, dest) => handleBoardMove(orig, dest)}
@@ -712,6 +811,15 @@ export function GamesScreen({
                     >
                       ⇅
                     </button>
+                    <button
+                      type="button"
+                      className="threat-toggle-btn"
+                      aria-pressed={showThreat}
+                      title="Mostrar ameaça do adversário (X)"
+                      onClick={() => setShowThreat((v) => !v)}
+                    >
+                      ⚡ Ameaça
+                    </button>
                   </div>
                   {keyMoments.length > 0 && (
                     <button type="button" className="next-err-btn" onClick={nextKeyMoment}>
@@ -719,6 +827,27 @@ export function GamesScreen({
                     </button>
                   )}
                 </div>
+
+                {showThreat && (
+                  <div className="game-threat-strip" role="status" aria-live="polite">
+                    <span className="drill-replay-badge punish">Ameaça</span>
+                    {loadingThreat ? (
+                      <span className="game-threat-text">Calculando ameaça…</span>
+                    ) : threatError ? (
+                      <span className="game-threat-text">{threatError}</span>
+                    ) : threatData ? (
+                      <span className="game-threat-text">
+                        <RichChessText text={threatData.summary} iconSize={12} />
+                        {threatData.pv_san && threatData.pv_uci.length > 1 && (
+                          <>
+                            {" "}
+                            · Linha: <ChessLine line={threatData.pv_san} iconSize={12} />
+                          </>
+                        )}
+                      </span>
+                    ) : null}
+                  </div>
+                )}
 
                 {winPoints.length > 1 && (
                   <div className="game-graph-wrap">

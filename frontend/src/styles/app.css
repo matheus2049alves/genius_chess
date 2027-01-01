@@ -3035,6 +3035,18 @@ td.num {
   line-height: 1.4;
 }
 
+.drill-why-row {
+  padding: 2px 4px;
+  margin-left: -4px;
+  margin-right: -4px;
+  border-radius: 2px;
+  transition: background-color 120ms ease;
+}
+
+.drill-why-row.is-interactive:hover {
+  background: rgba(30, 34, 30, 0.05);
+}
+
 .drill-why-head {
   display: flex;
   justify-content: space-between;
@@ -3070,6 +3082,165 @@ td.num {
   border-radius: 2px;
   background: rgba(30, 34, 30, 0.07);
   color: var(--ink-2);
+}
+
+.drill-why-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.action-chip.punish.is-active {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.action-chip.best.is-active {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green-deep);
+  font-weight: 600;
+}
+
+.drill-replay-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  background: rgba(255, 255, 255, 0.56);
+  border-radius: 3px;
+}
+
+.drill-replay-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.drill-replay-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 2px;
+  margin-right: 2px;
+}
+
+.drill-replay-badge.punish {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.drill-replay-badge.best {
+  background: var(--green-soft);
+  color: var(--green-deep);
+}
+
+.drill-replay-moves {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.drill-replay-mv {
+  min-height: 24px;
+  background: none;
+  border: 0;
+  padding: 2px 5px;
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.drill-replay-mv:hover {
+  background: rgba(30, 34, 30, 0.08);
+  color: var(--ink);
+}
+
+.drill-replay-mv.active {
+  background: var(--ink);
+  color: var(--sheet);
+}
+
+.drill-replay-status {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.stepper button.threat-toggle-btn[aria-pressed="true"] {
+  border-color: var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.game-threat-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(168, 68, 42, 0.28);
+  background: rgba(243, 226, 218, 0.42);
+  border-radius: 3px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.game-threat-text {
+  line-height: 1.35;
+}
+
+.action-chip.threat {
+  background: rgba(154, 122, 46, 0.1);
+  border-color: rgba(154, 122, 46, 0.36);
+  color: var(--ink);
+}
+
+.action-chip.threat:hover {
+  border-color: var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.action-chip.threat.is-active {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+  font-weight: 600;
+}
+
+.drill-threat-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border: 1px solid rgba(168, 68, 42, 0.32);
+  background: rgba(243, 226, 218, 0.38);
+  border-radius: 3px;
+}
+
+.drill-threat-summary {
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.35;
+  flex: 1;
+  min-width: 140px;
 }
 
 /* ---------- Sprint 14: Nova aba 03 Aberturas (Foco, Repertório, Trilha & Sub-abas) ---------- */

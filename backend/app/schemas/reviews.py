@@ -20,6 +20,17 @@ class ReviewGenerateResponse(BaseModel):
     by_kind: dict[str, int]
 
 
+class ExplanationArrowResponse(BaseModel):
+    orig: str
+    dest: str
+    kind: Literal["err", "best", "opp", "plan"]
+
+
+class ExplanationSquareResponse(BaseModel):
+    square: str
+    kind: Literal["strong", "weak", "target"]
+
+
 class ReviewDrillItemResponse(BaseModel):
     id: int
     kind: ReviewKind
@@ -56,6 +67,12 @@ class ReviewDrillItemResponse(BaseModel):
     explanation_why_best: str | None = None
     explanation_themes: list[str] = Field(default_factory=list)
     occurrences_count: int = 1
+    best_pv_uci: list[str] = Field(default_factory=list)
+    refutation_pv_uci: list[str] = Field(default_factory=list)
+    explanation_error_arrows: list[ExplanationArrowResponse] = Field(default_factory=list)
+    explanation_error_squares: list[ExplanationSquareResponse] = Field(default_factory=list)
+    explanation_best_arrows: list[ExplanationArrowResponse] = Field(default_factory=list)
+    explanation_best_squares: list[ExplanationSquareResponse] = Field(default_factory=list)
 
 
 class OpeningTrailReviewSummaryResponse(BaseModel):

@@ -4,7 +4,7 @@ import hashlib
 import io
 import json
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -94,6 +94,12 @@ class ReviewDrillItem:
     explanation_why_best: str | None = None
     explanation_themes: list[str] = field(default_factory=list)
     occurrences_count: int = 1
+    best_pv_uci: list[str] = field(default_factory=list)
+    refutation_pv_uci: list[str] = field(default_factory=list)
+    explanation_error_arrows: list[dict[str, str]] = field(default_factory=list)
+    explanation_error_squares: list[dict[str, str]] = field(default_factory=list)
+    explanation_best_arrows: list[dict[str, str]] = field(default_factory=list)
+    explanation_best_squares: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -1006,6 +1012,9 @@ async def _resolve_review_item(
         best_pv, ref_pv, short_plan = await _fetch_position_pv_and_plan(
             db, fen_before, played_uci, eco_str
         )
+        best_pv_out = (
+            best_pv if (best_pv and best_pv[0].lower() == best_uci.lower()) else [best_uci]
+        )
         expl = explain_drill_position(
             fen_before=fen_before,
             played_uci=played_uci,
@@ -1055,6 +1064,12 @@ async def _resolve_review_item(
             explanation_why_best=expl.why_best_works,
             explanation_themes=expl.theme_tags,
             occurrences_count=occurrences,
+            best_pv_uci=best_pv_out,
+            refutation_pv_uci=ref_pv,
+            explanation_error_arrows=[asdict(a) for a in expl.error_arrows],
+            explanation_error_squares=[asdict(s) for s in expl.error_squares],
+            explanation_best_arrows=[asdict(a) for a in expl.best_arrows],
+            explanation_best_squares=[asdict(s) for s in expl.best_squares],
         )
 
     if ref_id.startswith("move:"):
@@ -1117,6 +1132,9 @@ async def _resolve_review_item(
         best_pv, ref_pv, short_plan = await _fetch_position_pv_and_plan(
             db, fen_before, played_uci, eco_str
         )
+        best_pv_out = (
+            best_pv if (best_pv and best_pv[0].lower() == best_uci.lower()) else [best_uci]
+        )
         expl = explain_drill_position(
             fen_before=fen_before,
             played_uci=played_uci,
@@ -1166,6 +1184,12 @@ async def _resolve_review_item(
             explanation_why_best=expl.why_best_works,
             explanation_themes=expl.theme_tags,
             occurrences_count=1,
+            best_pv_uci=best_pv_out,
+            refutation_pv_uci=ref_pv,
+            explanation_error_arrows=[asdict(a) for a in expl.error_arrows],
+            explanation_error_squares=[asdict(s) for s in expl.error_squares],
+            explanation_best_arrows=[asdict(a) for a in expl.best_arrows],
+            explanation_best_squares=[asdict(s) for s in expl.best_squares],
         )
 
     if ref_id.startswith("crushing:"):

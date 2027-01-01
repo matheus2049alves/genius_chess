@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -46,6 +48,7 @@ class AnalysisStatusResponse(BaseModel):
 
 class PositionAnalysisRequest(BaseModel):
     fen: str = Field(..., min_length=10, max_length=200)
+    require_pv: bool = False
 
 
 class PositionAnalysisResponse(BaseModel):
@@ -57,3 +60,31 @@ class PositionAnalysisResponse(BaseModel):
     pv_uci: list[str] = Field(default_factory=list)
     pv_san: str | None = None
     cached: bool = False
+
+
+class PositionThreatRequest(BaseModel):
+    fen: str = Field(..., min_length=10, max_length=200)
+
+
+class ThreatArrowResponse(BaseModel):
+    orig: str
+    dest: str
+    kind: Literal["err", "opp"] = "err"
+
+
+class PositionThreatResponse(BaseModel):
+    fen: str
+    null_fen: str | None = None
+    has_threat: bool
+    threat_kind: Literal["mate", "capture", "check", "tactic", "initiative", "none"]
+    threat_uci: str | None = None
+    threat_san: str | None = None
+    pv_uci: list[str] = Field(default_factory=list)
+    pv_san: str | None = None
+    arrows: list[ThreatArrowResponse] = Field(default_factory=list)
+    target_square: str | None = None
+    summary: str
+    eval_cp: int | None = None
+    mate_in: int | None = None
+    cached: bool = False
+    source: Literal["check", "cached", "engine", "geometric", "terminal"]

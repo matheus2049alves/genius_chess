@@ -210,6 +210,30 @@ export interface PositionAnalysisResponse {
   cached: boolean;
 }
 
+export interface ThreatArrow {
+  orig: string;
+  dest: string;
+  kind: "err" | "opp";
+}
+
+export interface PositionThreatResponse {
+  fen: string;
+  null_fen: string | null;
+  has_threat: boolean;
+  threat_kind: "mate" | "capture" | "check" | "tactic" | "initiative" | "none";
+  threat_uci: string | null;
+  threat_san: string | null;
+  pv_uci: string[];
+  pv_san: string | null;
+  arrows: ThreatArrow[];
+  target_square: string | null;
+  summary: string;
+  eval_cp: number | null;
+  mate_in: number | null;
+  cached: boolean;
+  source: "check" | "cached" | "engine" | "geometric" | "terminal";
+}
+
 export interface GameMoveItem {
   id: number;
   ply: number;
@@ -613,6 +637,12 @@ export interface ReviewDrillItem {
   explanation_why_best?: string | null;
   explanation_themes?: string[];
   occurrences_count?: number;
+  best_pv_uci?: string[];
+  refutation_pv_uci?: string[];
+  explanation_error_arrows?: Array<{ orig: string; dest: string; kind: "err" | "best" | "opp" | "plan" }>;
+  explanation_error_squares?: Array<{ square: string; kind: "strong" | "weak" | "target" }>;
+  explanation_best_arrows?: Array<{ orig: string; dest: string; kind: "err" | "best" | "opp" | "plan" }>;
+  explanation_best_squares?: Array<{ square: string; kind: "strong" | "weak" | "target" }>;
 }
 
 export interface OpeningTrailReviewSummary {
